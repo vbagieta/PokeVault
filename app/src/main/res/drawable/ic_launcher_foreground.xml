@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist single-line card outline (2.5:3.5 aspect) -->
+    <path
+        android:pathData="M39,27.5 H69 A4,4 0 0 1 73,31.5 V76.5 A4,4 0 0 1 69,80.5 H39 A4,4 0 0 1 35,76.5 V31.5 A4,4 0 0 1 39,27.5 Z"
+        android:strokeWidth="3.0"
+        android:strokeColor="#FAFAFA"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Minimalist Pokeball outer circle -->
+    <path
+        android:pathData="M54,43.5 A10.5,10.5 0 1 0 54,64.5 A10.5,10.5 0 1 0 54,43.5 Z"
+        android:strokeWidth="2.6"
+        android:strokeColor="#FAFAFA" />
+    <!-- Minimalist Pokeball center ring -->
+    <path
+        android:pathData="M54,50.8 A3.2,3.2 0 1 0 54,57.2 A3.2,3.2 0 1 0 54,50.8 Z"
+        android:strokeWidth="2.6"
+        android:strokeColor="#FAFAFA" />
+    <!-- Minimalist Pokeball equator line -->
+    <path
+        android:pathData="M43.5,54 H50.8 M57.2,54 H64.5"
+        android:strokeWidth="2.6"
+        android:strokeColor="#FAFAFA"
+        android:strokeLineCap="round" />
+</vector>

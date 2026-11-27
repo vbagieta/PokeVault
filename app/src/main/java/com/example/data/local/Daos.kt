@@ -1,0 +1,253 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SetDao {
+    @Query("SELECT * FROM sets_cache ORDER BY releaseDate DESC, name ASC")
+    fun observeAllSets(): Flow<List<SetEntity>>
+
+    @Query("SELECT * FROM sets_cache")
+    suspend fun getAllSetsOnce(): List<SetEntity>
+
+    @Query("SELECT * FROM sets_cache WHERE setId = :setId LIMIT 1")
+    suspend fun getSetById(setId: String): SetEntity?
+
+    @Query("SELECT * FROM sets_cache WHERE language = :language")
+    suspend fun getSetsByApiLanguageOnce(language: String): List<SetEntity>
+
+    @Query("SELECT COUNT(*) FROM sets_cache")
+    suspend fun getSetCount(): Int
+
+    @Query("SELECT COUNT(*) FROM sets_cache WHERE language = :language")
+    suspend fun countSetsByApiLanguage(language: String): Int
+
+    @Query("SELECT COUNT(*) FROM sets_cache WHERE symbolUrl IS NOT NULL AND symbolUrl != ''")
+    suspend fun countSetsWithSymbol(): Int
+
+    @Upsert
+    suspend fun upsertSets(sets: List<SetEntity>)
+
+    @Query("UPDATE sets_cache SET cardsSynced = :synced, updatedAt = :updatedAt WHERE setId = :setId")
+    suspend fun markSetSynced(setId: String, synced: Boolean, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM sets_cache WHERE setId IN (:setIds)")
+    suspend fun deleteSetsByIds(setIds: List<String>)
+}
+
+@Dao
+interface CardCatalogDao {
+    @Query(
+        """
+        SELECT * FROM cards_catalog
+        WHERE language IN (:languages)
+          AND (:setId IS NULL OR setId = :setId)
+          AND (
+            :query = ''
+            OR LOWER(name) LIKE '%' || LOWER(:query) || '%'
+            OR LOWER(displayNumber) LIKE '%' || LOWER(:query) || '%'
+            OR LOWER(localId) LIKE '%' || LOWER(:query) || '%'
+            OR LOWER(apiCardId) LIKE '%' || LOWER(:query) || '%'
+            OR (:altQuery != '' AND (
+                LOWER(displayNumber) LIKE '%' || LOWER(:altQuery) || '%'
+                OR LOWER(localId) = LOWER(:altQuery)
+            ))
+            OR (:localOnly != '' AND setCardCount = 0 AND (
+                LOWER(localId) = LOWER(:localOnly)
+                OR (:altLocalOnly != '' AND LOWER(localId) = LOWER(:altLocalOnly))
+            ))
+          )
+        ORDER BY
+          CASE WHEN LOWER(displayNumber) = LOWER(:query) THEN 0
+               WHEN :altQuery != '' AND LOWER(displayNumber) = LOWER(:altQuery) THEN 0
+               WHEN LOWER(localId) = LOWER(:query) THEN 1
+               WHEN :altQuery != '' AND LOWER(localId) = LOWER(:altQuery) THEN 1
+               WHEN LOWER(name) = LOWER(:query) THEN 1
+               WHEN LOWER(name) LIKE LOWER(:query) || '%' THEN 2
+               ELSE 3 END,
+          setName ASC,
+          LENGTH(localId) ASC,
+          localId ASC
+        LIMIT 600
+        """
+    )
+    fun searchCards(
+        query: String,
+        setId: String? = null,
+        languages: List<String> = listOf("en"),
+        altQuery: String = "",
+        localOnly: String = "",
+        altLocalOnly: String = ""
+    ): Flow<List<CardCatalogEntity>>
+
+    @Query("SELECT COUNT(*) FROM cards_catalog")
+    suspend fun getCatalogCount(): Int
+
+    @Query("SELECT * FROM cards_catalog WHERE cardId = :cardId LIMIT 1")
+    suspend fun getCardById(cardId: String): CardCatalogEntity?
+
+    @Query("SELECT * FROM cards_catalog WHERE cardId IN (:cardIds)")
+    suspend fun getCardsByIds(cardIds: List<String>): List<CardCatalogEntity>
+
+    @Query("SELECT * FROM cards_catalog WHERE setId = :setId")
+    suspend fun getCardsBySetIdOnce(setId: String): List<CardCatalogEntity>
+
+    @Query("SELECT * FROM cards_catalog WHERE setId = :setId ORDER BY LENGTH(localId) ASC, localId ASC")
+    fun observeCardsBySetId(setId: String): Flow<List<CardCatalogEntity>>
+
+    @Query(
+        """
+        SELECT * FROM cards_catalog
+        WHERE setId = :setId
+          AND (rarity = 'Unknown' OR priceUpdatedAt = 0)
+        """
+    )
+    suspend fun getCardsMissingDetailsInSet(setId: String): List<CardCatalogEntity>
+
+    @Query(
+        """
+        SELECT * FROM cards_catalog
+        WHERE language IN (:languages)
+          AND (
+            LOWER(displayNumber) IN (:fullCandidates)
+            OR LOWER(localId) IN (:localCandidates)
+          )
+        LIMIT 80
+        """
+    )
+    suspend fun findByOcrCodeCandidates(
+        fullCandidates: List<String>,
+        localCandidates: List<String>,
+        languages: List<String> = listOf("en")
+    ): List<CardCatalogEntity>
+
+    @Query(
+        """
+        SELECT * FROM cards_catalog
+        WHERE language IN (:languages)
+          AND LOWER(name) LIKE '%' || LOWER(:nameToken) || '%'
+        LIMIT 25
+        """
+    )
+    suspend fun findByNameSnippetOnce(
+        nameToken: String,
+        languages: List<String> = listOf("en")
+    ): List<CardCatalogEntity>
+
+    @Upsert
+    suspend fun upsertCards(cards: List<CardCatalogEntity>)
+
+    @Upsert
+    suspend fun upsertCard(card: CardCatalogEntity)
+
+    @Query("SELECT DISTINCT setId FROM cards_catalog")
+    suspend fun getDistinctSetIds(): List<String>
+
+    @Query(
+        """
+        DELETE FROM cards_catalog
+        WHERE setId IN (:setIds)
+          AND cardId NOT IN (SELECT DISTINCT cardId FROM collection_items)
+        """
+    )
+    suspend fun deleteUnownedCardsBySetIds(setIds: List<String>)
+
+    @Query(
+        """
+        UPDATE cards_catalog
+        SET trendEur = COALESCE(:trendEur, trendEur),
+            trendHoloEur = COALESCE(:trendHoloEur, trendHoloEur),
+            avg7Eur = COALESCE(:avg7Eur, avg7Eur),
+            lowEur = COALESCE(:lowEur, lowEur),
+            lowHoloEur = COALESCE(:lowHoloEur, lowHoloEur),
+            cardmarketUpdated = COALESCE(:cardmarketUpdated, cardmarketUpdated),
+            priceUpdatedAt = :priceUpdatedAt
+        WHERE cardId = :cardId
+        """
+    )
+    suspend fun updateCardPricingSafe(
+        cardId: String,
+        trendEur: Double?,
+        trendHoloEur: Double?,
+        avg7Eur: Double?,
+        lowEur: Double?,
+        lowHoloEur: Double?,
+        cardmarketUpdated: String?,
+        priceUpdatedAt: Long
+    )
+}
+
+data class SetOwnedCountTuple(
+    val setId: String,
+    val uniqueOwnedCount: Int,
+    val totalCopies: Int
+)
+
+@Dao
+interface CollectionDao {
+    @Transaction
+    @Query("SELECT * FROM collection_items ORDER BY addedAt DESC")
+    fun observeCollectionWithCards(): Flow<List<CollectionItemWithCard>>
+
+    @Query(
+        """
+        SELECT c.setId AS setId,
+               COUNT(DISTINCT ci.cardId) AS uniqueOwnedCount,
+               COALESCE(SUM(ci.quantity), 0) AS totalCopies
+        FROM collection_items ci
+        INNER JOIN cards_catalog c ON c.cardId = ci.cardId
+        GROUP BY c.setId
+        """
+    )
+    fun observeSetOwnedCounts(): Flow<List<SetOwnedCountTuple>>
+
+    @Transaction
+    @Query("SELECT * FROM collection_items")
+    suspend fun getCollectionWithCardsOnce(): List<CollectionItemWithCard>
+
+    @Query("SELECT DISTINCT cardId FROM collection_items")
+    suspend fun getOwnedCardIds(): List<String>
+
+    @Query("SELECT * FROM collection_items WHERE id = :id LIMIT 1")
+    suspend fun getItemById(id: Long): CollectionItemEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertItem(item: CollectionItemEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertItems(items: List<CollectionItemEntity>)
+
+    @Update
+    suspend fun updateItem(item: CollectionItemEntity)
+
+    @Query("DELETE FROM collection_items WHERE id = :id")
+    suspend fun deleteItemById(id: Long)
+
+    @Query("DELETE FROM collection_items")
+    suspend fun clearCollection()
+}
+
+@Dao
+interface SnapshotDao {
+    @Query("SELECT * FROM portfolio_snapshots ORDER BY dateKey ASC")
+    fun observeAllSnapshots(): Flow<List<PortfolioSnapshotEntity>>
+
+    @Query("SELECT * FROM portfolio_snapshots ORDER BY dateKey ASC")
+    suspend fun getAllSnapshotsOnce(): List<PortfolioSnapshotEntity>
+
+    @Upsert
+    suspend fun upsertSnapshot(snapshot: PortfolioSnapshotEntity)
+
+    @Upsert
+    suspend fun upsertSnapshots(snapshots: List<PortfolioSnapshotEntity>)
+
+    @Query("DELETE FROM portfolio_snapshots")
+    suspend fun clearSnapshots()
+}

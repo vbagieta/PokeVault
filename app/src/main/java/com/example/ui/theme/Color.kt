@@ -1,0 +1,27 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Monochromatic obsidian / dark technical catalog palette
+val ObsidianBg = Color(0xFF09090B)
+val VaultSurface = Color(0xFF121214)
+val VaultSurfaceElevated = Color(0xFF1A1A1D)
+val VaultSurfaceHighest = Color(0xFF242428)
+val VaultBorder = Color(0xFF27272A)
+val VaultBorderSubtle = Color(0xFF1E1E22)
+
+// High-contrast monochrome accent (white primary fill / crisp highlights)
+val CyanAccent = Color(0xFFFAFAFA)
+val CyanAccentDim = Color(0xFF27272A)
+
+// Semantic indicators (P&L only)
+val ProfitEmerald = Color(0xFF34D399)
+val ProfitEmeraldBg = Color(0xFF0F241C)
+val LossCoral = Color(0xFFF87171)
+val LossCoralBg = Color(0xFF281517)
+val AmberNotice = Color(0xFFD4D4D8)
+val ReverseHoloViolet = Color(0xFFE4E4E7)
+
+val TextPrimary = Color(0xFFFAFAFA)
+val TextSecondary = Color(0xFFA1A1AA)
+val TextMuted = Color(0xFF71717A)

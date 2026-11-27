@@ -1,0 +1,6 @@
+{
+  "name": "PokéVault",
+  "description": "Lokalny menedżer kolekcji angielskich kart Pokémon TCG z wyceną Cardmarket Trend, kursem NBP, skanerem OCR i wykresem wartości.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
