@@ -6,21 +6,18 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.repository.PokeVaultRepository
 import com.example.domain.model.ChartPoint
 import com.example.domain.model.ChartRange
-import com.example.domain.model.DisplayCurrency
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 data class ChartUiState(
     val selectedRange: ChartRange = ChartRange.D30,
     val points: List<ChartPoint> = emptyList(),
-    val selectedPointIndex: Int? = null,
-    val preferredCurrency: DisplayCurrency = DisplayCurrency.PLN
+    val selectedPointIndex: Int? = null
 )
 
 class ChartViewModel(
@@ -33,16 +30,14 @@ class ChartViewModel(
     val uiState: StateFlow<ChartUiState> = combine(
         repository.observeChartPoints(),
         rangeFlow,
-        selectedIndexFlow,
-        repository.prefsFlow
-    ) { allPoints, range, selectedIdx, prefs ->
+        selectedIndexFlow
+    ) { allPoints, range, selectedIdx ->
         val filtered = filterByRange(allPoints, range)
         val clampedIdx = selectedIdx?.takeIf { it in filtered.indices } ?: filtered.lastIndex.takeIf { it >= 0 }
         ChartUiState(
             selectedRange = range,
             points = filtered,
-            selectedPointIndex = clampedIdx,
-            preferredCurrency = prefs.preferredCurrency
+            selectedPointIndex = clampedIdx
         )
     }.stateIn(
         scope = viewModelScope,
@@ -57,17 +52,6 @@ class ChartViewModel(
 
     fun selectPoint(index: Int?) {
         selectedIndexFlow.value = index
-    }
-
-    fun toggleCurrency() {
-        viewModelScope.launch {
-            val next = if (uiState.value.preferredCurrency == DisplayCurrency.PLN) {
-                DisplayCurrency.EUR
-            } else {
-                DisplayCurrency.PLN
-            }
-            repository.setPreferredCurrency(next)
-        }
     }
 
     private fun filterByRange(points: List<ChartPoint>, range: ChartRange): List<ChartPoint> {

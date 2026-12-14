@@ -61,16 +61,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.ChartPoint
 import com.example.domain.model.ChartRange
-import com.example.domain.model.DisplayCurrency
 import com.example.ui.components.AmoledBlack
 import com.example.ui.components.AmoledNeutralFallback
-import com.example.ui.components.ProfitLossBadge
 import com.example.ui.components.VaultTopHeader
 import com.example.ui.components.amoledTileGradient
 import com.example.ui.theme.CyanAccent
-import com.example.ui.theme.LossCoral
 import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.ProfitEmerald
 import com.example.ui.theme.TabularNumberStyle
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -99,8 +95,8 @@ fun ChartScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         VaultTopHeader(
-            title = "Wykres portfela",
-            subtitle = "Historia wyceny oraz zysku/straty",
+            title = "Wykres kolekcji",
+            subtitle = "Historia liczby kart w kolekcji",
             onOpenSettings = onNavigateToSettings
         )
 
@@ -115,10 +111,7 @@ fun ChartScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Selected Day Inspection Card
-            SelectedPointCard(
-                point = selectedPoint,
-                currency = state.preferredCurrency
-            )
+            SelectedPointCard(point = selectedPoint)
 
             // Interactive Line / Area Chart Canvas
             Surface(
@@ -144,10 +137,9 @@ fun ChartScreen(
                         )
                     }
                 } else {
-                    PortfolioHistoryCanvas(
+                    CollectionHistoryCanvas(
                         points = state.points,
                         selectedIndex = state.selectedPointIndex,
-                        currency = state.preferredCurrency,
                         onSelectIndex = viewModel::selectPoint,
                         modifier = Modifier
                             .fillMaxSize()
@@ -239,11 +231,6 @@ fun ChartScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         state.points.asReversed().take(10).forEach { pt ->
-                            val valShown = if (state.preferredCurrency == DisplayCurrency.PLN) {
-                                pt.totalValuePln
-                            } else {
-                                pt.totalValueEur
-                            }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = VaultSurface,
@@ -257,35 +244,19 @@ fun ChartScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column {
-                                        Text(
-                                            text = pt.displayDate,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = TextPrimary
-                                        )
-                                        Text(
-                                            text = "${pt.totalCardsCount} szt. · 1 EUR = ${Formatters.formatRate(pt.eurPlnRate)} zł",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TextMuted
-                                        )
-                                    }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = Formatters.formatMoney(valShown, state.preferredCurrency),
-                                            style = TabularNumberStyle.copy(
-                                                fontSize = MaterialTheme.typography.labelLarge.fontSize,
-                                                fontWeight = FontWeight.SemiBold
-                                            ),
-                                            color = TextPrimary
-                                        )
-                                        ProfitLossBadge(
-                                            profitLossPln = pt.profitLossPln,
-                                            profitLossPercent = pt.profitLossPercent,
-                                            currency = state.preferredCurrency,
-                                            eurPlnRate = pt.eurPlnRate,
-                                            compact = true
-                                        )
-                                    }
+                                    Text(
+                                        text = pt.displayDate,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "${pt.totalCardsCount} szt.",
+                                        style = TabularNumberStyle.copy(
+                                            fontSize = MaterialTheme.typography.labelLarge.fontSize,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = CyanAccent
+                                    )
                                 }
                             }
                         }
@@ -298,21 +269,15 @@ fun ChartScreen(
 
 @Composable
 private fun SelectedPointCard(
-    point: ChartPoint?,
-    currency: DisplayCurrency
+    point: ChartPoint?
 ) {
-    val trendAccent: Color? = when {
-        point == null -> null
-        point.profitLossPln > 0.005 || point.profitLossPercent > 0.05 -> ProfitEmerald
-        point.profitLossPln < -0.005 || point.profitLossPercent < -0.05 -> LossCoral
-        else -> null
-    }
+    val accent: Color? = if (point != null && point.totalCardsCount > 0) CyanAccent else null
     val animatedGlow by animateColorAsState(
-        targetValue = trendAccent ?: AmoledNeutralFallback,
+        targetValue = accent ?: AmoledNeutralFallback,
         animationSpec = tween(durationMillis = 320),
         label = "chart_summary_tile_glow"
     )
-    val borderColor = trendAccent?.copy(alpha = 0.28f) ?: VaultBorderSubtle
+    val borderColor = accent?.copy(alpha = 0.28f) ?: VaultBorderSubtle
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -325,7 +290,7 @@ private fun SelectedPointCard(
                 .fillMaxWidth()
                 .amoledTileGradient(
                     glowColor = animatedGlow,
-                    hasAccent = trendAccent != null
+                    hasAccent = accent != null
                 )
         ) {
             if (point == null) {
@@ -336,54 +301,24 @@ private fun SelectedPointCard(
                     modifier = Modifier.padding(16.dp)
                 )
             } else {
-                val primaryValue = if (currency == DisplayCurrency.PLN) {
-                    point.totalValuePln
-                } else {
-                    point.totalValueEur
-                }
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Snapshot: ${point.displayDate}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = CyanAccent
-                        )
-                        Text(
-                            text = "${point.totalCardsCount} egzemplarzy",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = Formatters.formatMoney(primaryValue, currency),
-                            style = MaterialTheme.typography.headlineMedium.merge(TabularNumberStyle),
-                            color = TextPrimary,
-                            modifier = Modifier.testTag("chart_selected_value")
-                        )
-                        ProfitLossBadge(
-                            profitLossPln = point.profitLossPln,
-                            profitLossPercent = point.profitLossPercent,
-                            currency = currency,
-                            eurPlnRate = point.eurPlnRate
-                        )
-                    }
                     Text(
-                        text = "Koszt zakupu: ${Formatters.formatMoney(point.totalCostPln, DisplayCurrency.PLN)} · Kurs NBP: ${Formatters.formatRate(point.eurPlnRate)} zł",
-                        style = TabularNumberStyle.copy(
-                            fontSize = MaterialTheme.typography.bodySmall.fontSize
-                        ),
+                        text = "Snapshot: ${point.displayDate}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CyanAccent
+                    )
+                    Text(
+                        text = "${point.totalCardsCount} szt.",
+                        style = MaterialTheme.typography.headlineMedium.merge(TabularNumberStyle),
+                        color = TextPrimary,
+                        modifier = Modifier.testTag("chart_selected_value")
+                    )
+                    Text(
+                        text = "Łączna liczba egzemplarzy kart w kolekcji",
+                        style = MaterialTheme.typography.bodySmall,
                         color = TextMuted
                     )
                 }
@@ -393,16 +328,13 @@ private fun SelectedPointCard(
 }
 
 @Composable
-private fun PortfolioHistoryCanvas(
+private fun CollectionHistoryCanvas(
     points: List<ChartPoint>,
     selectedIndex: Int?,
-    currency: DisplayCurrency,
     onSelectIndex: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val values = points.map { pt ->
-        if (currency == DisplayCurrency.PLN) pt.totalValuePln else pt.totalValueEur
-    }
+    val values = points.map { it.totalCardsCount.toDouble() }
     val minVal = values.minOrNull() ?: 0.0
     val maxVal = values.maxOrNull() ?: 0.0
     val hasRange = (maxVal - minVal) > 0.001
@@ -415,13 +347,13 @@ private fun PortfolioHistoryCanvas(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = Formatters.formatMoney(maxVal, currency),
+                text = "${maxVal.roundToInt()} szt.",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextMuted
             )
             if (hasRange) {
                 Text(
-                    text = "min: ${Formatters.formatMoney(minVal, currency)}",
+                    text = "min: ${minVal.roundToInt()} szt.",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextMuted
                 )

@@ -10,7 +10,6 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
-import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.Executor
@@ -53,11 +52,6 @@ class CameraScannerAnalyzer(
 
     @Volatile
     private var japaneseRecognizer: TextRecognizer? = null
-
-    @Volatile
-    private var chineseRecognizer: TextRecognizer? = null
-
-    private var cjkToggleCounter: Int = 0
 
     fun updateCardFrame(frame: NormalizedCardFrame) {
         if (frame.right > frame.left && frame.bottom > frame.top) {
@@ -112,13 +106,12 @@ class CameraScannerAnalyzer(
         val activeLanguages = enabledLanguages
         val inputImage = InputImage.fromBitmap(prepared.bitmap, 0)
 
-        // Single-language mode: skip language detection completely and run only that language's recognizer
+        // Single-language mode: run only that language's recognizer
         val singleLang = activeLanguages.singleOrNull()
         if (singleLang != null) {
             val singleClient = when (singleLang) {
                 CardLanguage.ENGLISH -> getLatinRecognizer()
                 CardLanguage.JAPANESE -> getJapaneseRecognizer()
-                CardLanguage.CHINESE -> getChineseRecognizer()
             }
             if (singleClient == null) {
                 finishFrame(prepared.bitmap)
@@ -137,51 +130,7 @@ class CameraScannerAnalyzer(
             return
         }
 
-        // Dual CJK mode (JP + ZH without EN): run Japanese first; fall back to Chinese when no Kana/JP-promo is found
-        if (CardLanguage.ENGLISH !in activeLanguages) {
-            val jpClient = getJapaneseRecognizer()
-            if (jpClient == null) {
-                finishFrame(prepared.bitmap)
-                return
-            }
-            jpClient.process(inputImage)
-                .addOnSuccessListener(processingExecutor) { jpVisionText ->
-                    if (isClosed.get()) {
-                        finishFrame(prepared.bitmap)
-                        return@addOnSuccessListener
-                    }
-                    val jpLines = extractRoiLines(jpVisionText, prepared.cardBoundsInCrop)
-                    val hasExplicitJapaneseMarkers = hasJapaneseKanaOrPromoMarkers(jpLines)
-                    val zhClient = if (hasExplicitJapaneseMarkers) null else getChineseRecognizer()
-                    if (zhClient == null) {
-                        emitOrderedLines(jpLines)
-                        finishFrame(prepared.bitmap)
-                    } else {
-                        zhClient.process(inputImage)
-                            .addOnSuccessListener(processingExecutor) { zhVisionText ->
-                                if (!isClosed.get()) {
-                                    val zhLines = extractRoiLines(zhVisionText, prepared.cardBoundsInCrop)
-                                    val merged = mergeCjkLines(primaryLines = zhLines, fallbackLines = jpLines)
-                                    emitOrderedLines(merged)
-                                }
-                            }
-                            .addOnFailureListener(processingExecutor) {
-                                if (!isClosed.get()) {
-                                    emitOrderedLines(jpLines)
-                                }
-                            }
-                            .addOnCompleteListener(processingExecutor) {
-                                finishFrame(prepared.bitmap)
-                            }
-                    }
-                }
-                .addOnFailureListener(processingExecutor) {
-                    finishFrame(prepared.bitmap)
-                }
-            return
-        }
-
-        // Multi-language mode with English enabled (EN+JP, EN+ZH, or EN+JP+ZH)
+        // Multi-language mode (EN + JP)
         val latin = getLatinRecognizer()
         if (latin == null) {
             finishFrame(prepared.bitmap)
@@ -195,26 +144,22 @@ class CameraScannerAnalyzer(
                     return@addOnSuccessListener
                 }
                 val latinLines = extractRoiLines(latinVisionText, prepared.cardBoundsInCrop)
-                val cjkTarget = chooseSecondaryCjkTarget(latinLines, activeLanguages)
+                val shouldRunJapanese = shouldRunSecondaryJapanese(latinLines, activeLanguages)
 
-                if (cjkTarget == CjkPassTarget.NONE) {
+                if (!shouldRunJapanese) {
                     emitOrderedLines(latinLines)
                     finishFrame(prepared.bitmap)
                 } else {
-                    val cjkClient = when (cjkTarget) {
-                        CjkPassTarget.JAPANESE -> getJapaneseRecognizer()
-                        CjkPassTarget.CHINESE -> getChineseRecognizer()
-                        CjkPassTarget.NONE -> null
-                    }
-                    if (cjkClient == null) {
+                    val jpClient = getJapaneseRecognizer()
+                    if (jpClient == null) {
                         emitOrderedLines(latinLines)
                         finishFrame(prepared.bitmap)
                     } else {
-                        cjkClient.process(inputImage)
-                            .addOnSuccessListener(processingExecutor) { cjkVisionText ->
+                        jpClient.process(inputImage)
+                            .addOnSuccessListener(processingExecutor) { jpVisionText ->
                                 if (!isClosed.get()) {
-                                    val cjkLines = extractRoiLines(cjkVisionText, prepared.cardBoundsInCrop)
-                                    val merged = mergeMultilingualLines(latinLines, cjkLines)
+                                    val jpLines = extractRoiLines(jpVisionText, prepared.cardBoundsInCrop)
+                                    val merged = mergeMultilingualLines(latinLines, jpLines)
                                     emitOrderedLines(merged)
                                 }
                             }
@@ -255,10 +200,8 @@ class CameraScannerAnalyzer(
         synchronized(recognizerLock) {
             runCatching { latinRecognizer?.close() }
             runCatching { japaneseRecognizer?.close() }
-            runCatching { chineseRecognizer?.close() }
             latinRecognizer = null
             japaneseRecognizer = null
-            chineseRecognizer = null
         }
     }
 
@@ -276,21 +219,13 @@ class CameraScannerAnalyzer(
         }
     }
 
-    private fun getChineseRecognizer(): TextRecognizer? = synchronized(recognizerLock) {
-        if (isClosed.get()) return null
-        chineseRecognizer ?: TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()).also {
-            chineseRecognizer = it
-        }
-    }
+    private fun shouldRunSecondaryJapanese(
+        latinLines: List<OcrObservedLine>,
+        activeLanguages: Set<CardLanguage>
+    ): Boolean {
+        if (CardLanguage.JAPANESE !in activeLanguages) return false
 
-    private enum class CjkPassTarget {
-        NONE,
-        JAPANESE,
-        CHINESE
-    }
-
-    private fun hasJapaneseKanaOrPromoMarkers(lines: List<OcrObservedLine>): Boolean {
-        val numberText = lines
+        val numberText = latinLines
             .filter { it.roiZone == OcrRoiZone.NUMBER_LEFT || it.roiZone == OcrRoiZone.NUMBER_RIGHT }
             .joinToString(" ") { it.text }
         if (Regex("""/(?:SV|S|SM|XY|BW|DPT|DP|L|ADV|PCG|M)-P\b""", RegexOption.IGNORE_CASE)
@@ -298,75 +233,24 @@ class CameraScannerAnalyzer(
         ) {
             return true
         }
-        return lines.any { line ->
-            line.roiZone == OcrRoiZone.TITLE && line.text.any { ch ->
-                ch in '\u3040'..'\u309F' || ch in '\u30A0'..'\u30FF' || ch in '\uFF65'..'\uFF9F'
-            }
-        }
-    }
-
-    private fun chooseSecondaryCjkTarget(
-        latinLines: List<OcrObservedLine>,
-        activeLanguages: Set<CardLanguage>
-    ): CjkPassTarget {
-        val hasJa = CardLanguage.JAPANESE in activeLanguages
-        val hasZh = CardLanguage.CHINESE in activeLanguages
-        if (!hasJa && !hasZh) return CjkPassTarget.NONE
-
-        val numberText = latinLines
-            .filter { it.roiZone == OcrRoiZone.NUMBER_LEFT || it.roiZone == OcrRoiZone.NUMBER_RIGHT }
-            .joinToString(" ") { it.text }
-        if (hasJa && Regex("""/(?:SV|S|SM|XY|BW|DPT|DP|L|ADV|PCG|M)-P\b""", RegexOption.IGNORE_CASE)
-                .containsMatchIn(numberText)
-        ) {
-            return CjkPassTarget.JAPANESE
-        }
 
         val titleLines = latinLines.filter { it.roiZone == OcrRoiZone.TITLE }
         val hasStrongLatinTitle = titleLines.any { line ->
             val letters = line.text.count { it in 'A'..'Z' || it in 'a'..'z' }
             letters >= 3
         }
-        if (hasStrongLatinTitle) {
-            return CjkPassTarget.NONE
-        }
-
-        return when {
-            hasJa && hasZh -> {
-                val useJapanese = (cjkToggleCounter++ % 2 == 0)
-                if (useJapanese) CjkPassTarget.JAPANESE else CjkPassTarget.CHINESE
-            }
-            hasJa -> CjkPassTarget.JAPANESE
-            else -> CjkPassTarget.CHINESE
-        }
-    }
-
-    private fun mergeCjkLines(
-        primaryLines: List<OcrObservedLine>,
-        fallbackLines: List<OcrObservedLine>
-    ): List<OcrObservedLine> {
-        val primaryTitles = primaryLines.filter {
-            it.roiZone == OcrRoiZone.TITLE && it.text.any { ch -> CardOcrParser.isCjkOrKanaChar(ch) }
-        }
-        val mergedTitles = primaryTitles.ifEmpty {
-            fallbackLines.filter { it.roiZone == OcrRoiZone.TITLE }
-        }
-        val numbers = (primaryLines + fallbackLines)
-            .filter { it.roiZone == OcrRoiZone.NUMBER_LEFT || it.roiZone == OcrRoiZone.NUMBER_RIGHT }
-            .distinctBy { "${it.roiZone}:${it.text}" }
-        val otherInside = primaryLines.filter { it.roiZone == OcrRoiZone.OTHER_INSIDE }
-        return mergedTitles + numbers + otherInside
+        return !hasStrongLatinTitle
     }
 
     private fun mergeMultilingualLines(
         latinLines: List<OcrObservedLine>,
-        cjkLines: List<OcrObservedLine>
+        jpLines: List<OcrObservedLine>
     ): List<OcrObservedLine> {
-        val cjkTitleLines = cjkLines.filter {
+        val jpTitleLines = jpLines.filter {
             it.roiZone == OcrRoiZone.TITLE && it.text.any { ch -> CardOcrParser.isCjkOrKanaChar(ch) }
         }
-        val mergedTitles = if (cjkTitleLines.isNotEmpty()) {
-            cjkTitleLines + latinLines.filter {
+        val mergedTitles = if (jpTitleLines.isNotEmpty()) {
+            jpTitleLines + latinLines.filter {
                 it.roiZone == OcrRoiZone.TITLE &&
                     it.text.count { ch -> ch in 'A'..'Z' || ch in 'a'..'z' } >= 4
             }
@@ -377,10 +261,10 @@ class CameraScannerAnalyzer(
         val latinNumberLines = latinLines.filter {
             it.roiZone == OcrRoiZone.NUMBER_LEFT || it.roiZone == OcrRoiZone.NUMBER_RIGHT
         }
-        val cjkNumberLines = cjkLines.filter {
+        val jpNumberLines = jpLines.filter {
             it.roiZone == OcrRoiZone.NUMBER_LEFT || it.roiZone == OcrRoiZone.NUMBER_RIGHT
         }
-        val mergedNumbers = (latinNumberLines + cjkNumberLines).distinctBy { "${it.roiZone}:${it.text}" }
+        val mergedNumbers = (latinNumberLines + jpNumberLines).distinctBy { "${it.roiZone}:${it.text}" }
         val otherInside = latinLines.filter { it.roiZone == OcrRoiZone.OTHER_INSIDE }
 
         return (mergedNumbers + mergedTitles + otherInside)
@@ -521,10 +405,7 @@ class CameraScannerAnalyzer(
             for (line in block.lines) {
                 val rawText = line.text.trim()
                 if (rawText.isEmpty()) continue
-                val box = line.boundingBox
-                if (box == null) {
-                    continue
-                }
+                val box = line.boundingBox ?: continue
 
                 var metrics = measureBoxInCardFrame(box, cardBounds)
                 if (metrics.cx !in 0f..1f ||
@@ -535,8 +416,6 @@ class CameraScannerAnalyzer(
                 }
 
                 var effectiveText = rawText
-                // If ML Kit merged a card name on the left with "330 HP" on the right in the Title Y-band,
-                // keep only elements whose centers lie inside the Title X-range (<= 0.75).
                 if (metrics.cy in CardOcrParser.TITLE_Y_MIN..CardOcrParser.TITLE_Y_MAX &&
                     metrics.left < CardOcrParser.TITLE_X_MAX &&
                     metrics.right > 0.78f &&

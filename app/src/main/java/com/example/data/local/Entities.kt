@@ -102,3 +102,17 @@ data class CollectionItemWithCard(
     )
     val card: CardCatalogEntity
 )
+
+@Entity(
+    tableName = "sealed_products",
+    indices = [Index(value = ["setId"])]
+)
+data class SealedProductEntity(
+    @PrimaryKey val sealedId: String,
+    val setId: String,
+    val setName: String,
+    val setCode: String,
+    val name: String,
+    val imageUrl: String?,
+    val language: String = "en"
+)

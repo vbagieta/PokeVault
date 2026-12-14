@@ -8,8 +8,6 @@ import com.example.data.repository.PokeVaultRepository
 import com.example.domain.model.CardCondition
 import com.example.domain.model.CardLanguage
 import com.example.domain.model.CardVariant
-import com.example.domain.model.CardmarketPriceType
-import com.example.domain.model.DisplayCurrency
 import com.example.domain.model.OcrMatchCandidate
 import com.example.domain.model.OcrMatchResolution
 import com.example.domain.model.ScoredOcrCandidate
@@ -57,9 +55,6 @@ data class ScannerUiState(
     val ambiguousReason: String? = null,
     val autoAddedBanner: AutoAddedToastState? = null,
     val hudStatus: String = "Tryb potwierdzania",
-    val eurPlnRate: Double = 4.30,
-    val cardmarketPriceType: CardmarketPriceType = CardmarketPriceType.TREND,
-    val preferredCurrency: DisplayCurrency = DisplayCurrency.PLN,
     val enabledLanguages: Set<CardLanguage> = CardLanguage.entries.toSet()
 )
 
@@ -154,9 +149,6 @@ class ScannerViewModel(
             ambiguousReason = ambiguousReason,
             autoAddedBanner = autoBanner,
             hudStatus = rawStatus ?: modeStatus,
-            eurPlnRate = prefs.eurPlnRate,
-            cardmarketPriceType = prefs.cardmarketPriceType,
-            preferredCurrency = prefs.preferredCurrency,
             enabledLanguages = prefs.enabledLanguages
         )
     }.stateIn(
@@ -295,10 +287,7 @@ class ScannerViewModel(
                     }
 
                     is OcrMatchResolution.Confident -> {
-                        val matched = resolution.candidate.card
-                        val enriched = withContext(Dispatchers.IO) {
-                            repository.fetchCardDetailAndCache(matched.cardId) ?: matched
-                        }
+                        val enriched = resolution.candidate.card
                         if (enriched.isBasicEnergy()) {
                             hudStatusFlow.value = "Pominięto Basic Energy — dodaj ręcznie w wyszukiwarce"
                             return@launch
@@ -337,9 +326,7 @@ class ScannerViewModel(
         viewModelScope.launch {
             ambiguousCandidatesFlow.value = emptyList()
             ambiguousReasonFlow.value = null
-            val enriched = withContext(Dispatchers.IO) {
-                repository.fetchCardDetailAndCache(candidate.card.cardId) ?: candidate.card
-            }
+            val enriched = candidate.card
             if (enriched.isBasicEnergy()) {
                 stabilizer.reset()
                 hudStatusFlow.value = "Pominięto Basic Energy — dodaj ręcznie w wyszukiwarce"
@@ -375,9 +362,7 @@ class ScannerViewModel(
                 card = card,
                 variant = defaultVariant,
                 condition = CardCondition.NM,
-                quantity = 1,
-                purchasePricePln = 0.0,
-                queuePriceFetch = true
+                quantity = 1
             )
         }
         lastAutoAddedCardId = card.cardId
@@ -394,7 +379,7 @@ class ScannerViewModel(
                 availableVariants = variants
             )
         )
-        hudStatusFlow.value = "Dodano +1: ${card.name} · kolejka Cardmarket"
+        hudStatusFlow.value = "Dodano +1: ${card.name}"
     }
 
     fun changeLastAutoAddedVariant(newVariant: CardVariant) {
@@ -410,8 +395,7 @@ class ScannerViewModel(
                 entryId = current.entryId,
                 variant = newVariant,
                 condition = CardCondition.NM,
-                quantity = 1,
-                purchasePricePln = 0.0
+                quantity = 1
             )
             hudStatusFlow.value = "Zmieniono wariant na ${newVariant.labelPl}: ${current.cardName}"
         }
@@ -445,23 +429,20 @@ class ScannerViewModel(
         card: CardCatalogEntity,
         variant: CardVariant,
         condition: CardCondition,
-        quantity: Int,
-        purchasePricePln: Double
+        quantity: Int
     ) {
         viewModelScope.launch {
             repository.addCardToCollection(
                 card = card,
                 variant = variant,
                 condition = condition,
-                quantity = quantity,
-                purchasePricePln = purchasePricePln,
-                queuePriceFetch = true
+                quantity = quantity
             )
             matchedCandidateFlow.value = null
             stabilizer.reset()
             leftFrameSinceAutoAdd = true
             zoneTelemetryFlow.value = ZoneTelemetry()
-            hudStatusFlow.value = "Dodano ${card.name} ×$quantity · kolejka Cardmarket"
+            hudStatusFlow.value = "Dodano ${card.name} ×$quantity"
         }
     }
 

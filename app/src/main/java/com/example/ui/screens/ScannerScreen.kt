@@ -107,11 +107,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.domain.model.CardVariant
-import com.example.domain.model.CardmarketPriceType
-import com.example.domain.model.DisplayCurrency
 import com.example.domain.model.ScoredOcrCandidate
 import com.example.domain.model.availableVariants
-import com.example.domain.model.priceEurForVariant
 import com.example.scanner.CameraScannerAnalyzer
 import com.example.scanner.CardOcrParser
 import com.example.scanner.NormalizedCardFrame
@@ -131,7 +128,6 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VaultBorder
 import com.example.ui.theme.VaultSurface
 import com.example.ui.theme.VaultSurfaceElevated
-import com.example.ui.util.Formatters
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
@@ -255,9 +251,6 @@ fun ScannerScreen(
         AmbiguousOcrCandidatesSheet(
             candidates = state.ambiguousCandidates,
             reason = state.ambiguousReason,
-            eurPlnRate = state.eurPlnRate,
-            priceType = state.cardmarketPriceType,
-            currency = state.preferredCurrency,
             onSelectCandidate = viewModel::selectAmbiguousCandidate,
             onDismiss = viewModel::dismissAmbiguousCandidates
         )
@@ -267,13 +260,11 @@ fun ScannerScreen(
     if (candidate != null) {
         AddOrEditCardSheet(
             card = candidate.card,
-            eurPlnRate = state.eurPlnRate,
-            priceType = state.cardmarketPriceType,
             title = "Potwierdź zeskanowaną kartę",
             showLanguageBadge = state.enabledLanguages.size > 1,
             onDismiss = viewModel::dismissMatch,
-            onConfirm = { variant, condition, qty, pricePln ->
-                viewModel.confirmMatchedCard(candidate.card, variant, condition, qty, pricePln)
+            onConfirm = { variant, condition, qty ->
+                viewModel.confirmMatchedCard(candidate.card, variant, condition, qty)
             }
         )
     }
@@ -565,7 +556,6 @@ private fun LiveCameraScannerBody(
             val liveReadout = state.liveDetectedNumber.orEmpty()
             val scriptTag = when (state.detectedTitleScript) {
                 OcrTitleScript.JAPANESE -> "JP"
-                OcrTitleScript.CHINESE -> "ZH"
                 OcrTitleScript.LATIN -> "EN"
                 OcrTitleScript.NONE -> null
             }
@@ -722,9 +712,6 @@ private fun LiveCameraScannerBody(
 private fun AmbiguousOcrCandidatesSheet(
     candidates: List<ScoredOcrCandidate>,
     reason: String?,
-    eurPlnRate: Double,
-    priceType: CardmarketPriceType,
-    currency: DisplayCurrency,
     onSelectCandidate: (ScoredOcrCandidate) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -733,7 +720,7 @@ private fun AmbiguousOcrCandidatesSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = VaultSurface,
+        containerColor = ObsidianBg,
         contentColor = TextPrimary
     ) {
         Column(
@@ -786,9 +773,6 @@ private fun AmbiguousOcrCandidatesSheet(
             ) {
                 candidates.forEach { scored ->
                     val card = scored.card
-                    val defaultVariant = card.availableVariants().first()
-                    val priceEur = card.priceEurForVariant(defaultVariant, priceType)
-                    val displayPrice = if (currency == DisplayCurrency.PLN) priceEur * eurPlnRate else priceEur
 
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -857,28 +841,6 @@ private fun AmbiguousOcrCandidatesSheet(
                                         }
                                     }
                                 }
-                            }
-                            Column(
-                                horizontalAlignment = Alignment.End,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = if (priceEur > 0.0) {
-                                        Formatters.formatMoney(displayPrice, currency)
-                                    } else {
-                                        "—"
-                                    },
-                                    style = TabularNumberStyle.copy(
-                                        fontSize = MaterialTheme.typography.labelLarge.fontSize,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = if (priceEur > 0.0) CyanAccent else TextMuted
-                                )
-                                Text(
-                                    text = priceType.shortLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextMuted
-                                )
                             }
                         }
                     }

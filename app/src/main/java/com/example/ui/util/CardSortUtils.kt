@@ -77,42 +77,4 @@ object CardSortUtils {
         val cmp = rb.compareTo(ra)
         return if (cmp != 0) cmp else compareByNumber(a, b)
     }
-
-    fun comparePositivePricesAsc(
-        priceA: Double,
-        priceB: Double,
-        cardA: CardCatalogEntity,
-        cardB: CardCatalogEntity
-    ): Int {
-        val hasA = priceA > 0.0
-        val hasB = priceB > 0.0
-        return when {
-            !hasA && !hasB -> compareByNumber(cardA, cardB)
-            !hasA -> 1
-            !hasB -> -1
-            else -> {
-                val cmp = priceA.compareTo(priceB)
-                if (cmp != 0) cmp else compareByNumber(cardA, cardB)
-            }
-        }
-    }
-
-    fun comparePositivePricesDesc(
-        priceA: Double,
-        priceB: Double,
-        cardA: CardCatalogEntity,
-        cardB: CardCatalogEntity
-    ): Int {
-        val hasA = priceA > 0.0
-        val hasB = priceB > 0.0
-        return when {
-            !hasA && !hasB -> compareByNumber(cardA, cardB)
-            !hasA -> 1
-            !hasB -> -1
-            else -> {
-                val cmp = priceB.compareTo(priceA)
-                if (cmp != 0) cmp else compareByNumber(cardA, cardB)
-            }
-        }
-    }
 }

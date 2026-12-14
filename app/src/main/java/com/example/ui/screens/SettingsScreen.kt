@@ -27,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,8 +58,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.domain.model.CardLanguage
-import com.example.domain.model.CardmarketPriceType
-import com.example.domain.model.DisplayCurrency
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.LossCoral
 import com.example.ui.theme.ObsidianBg
@@ -104,6 +101,14 @@ fun SettingsScreen(
         pendingImportReplaceMode = null
         if (uri != null) {
             viewModel.importBackup(context, uri, replaceExisting = replace)
+        }
+    }
+
+    val databaseZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importDatabaseZip(context, uri)
         }
     }
 
@@ -152,7 +157,7 @@ fun SettingsScreen(
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            state.backupStatusMessage?.let { msg ->
+            state.statusMessage?.let { msg ->
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = VaultSurfaceElevated,
@@ -168,8 +173,8 @@ fun SettingsScreen(
                 }
             }
 
-            // 1. Sync Cardmarket & NBP
-            SettingsSectionCard(title = "Synchronizacja cen i kursu NBP") {
+            // 1. Database & Languages
+            SettingsSectionCard(title = "Baza danych i języki kart") {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = ObsidianBg.copy(alpha = 0.55f),
@@ -183,49 +188,45 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         SettingsInfoRow(
-                            label = "Aktualny kurs NBP",
-                            value = "1 EUR = ${Formatters.formatRate(state.summary.eurPlnRate)} zł" +
-                                (state.summary.nbpEffectiveDate?.let { " · $it" } ?: " · lokalny"),
+                            label = "Źródło katalogu",
+                            value = "Archiwum .zip (Room)",
                             valueColor = CyanAccent
                         )
                         HorizontalDivider(color = VaultBorder.copy(alpha = 0.45f))
+                        val dbStatsLabel = buildString {
+                            append("${state.databaseSetsCount} setów · ${state.databaseCardsCount} kart")
+                            if (state.databaseSealedCount > 0) {
+                                append(" · ${state.databaseSealedCount} sealed")
+                            }
+                        }
                         SettingsInfoRow(
-                            label = "Ostatnia synchronizacja",
-                            value = Formatters.formatTimestamp(state.summary.lastPriceSyncMillis),
-                            valueColor = TextPrimary
+                            label = "Wgrany katalog",
+                            value = dbStatsLabel,
+                            valueColor = ProfitEmerald
                         )
-                    }
-                }
-
-                Text(
-                    text = "Ceny odświeżają się automatycznie w tle raz dziennie; przy błędzie API zachowujemy ostatnie dane.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted
-                )
-
-                state.syncStatus.message?.takeIf { it.isNotBlank() }?.let { syncMsg ->
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = VaultSurfaceElevated,
-                        border = BorderStroke(
-                            1.dp,
-                            if (state.syncStatus.isOfflineOrError) LossCoral.copy(alpha = 0.45f)
-                            else CyanAccent.copy(alpha = 0.45f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = syncMsg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (state.syncStatus.isOfflineOrError) LossCoral else TextPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                        )
+                        if (state.databaseImportedAtMillis > 0L) {
+                            HorizontalDivider(color = VaultBorder.copy(alpha = 0.45f))
+                            SettingsInfoRow(
+                                label = "Ostatni import",
+                                value = Formatters.formatTimestamp(state.databaseImportedAtMillis),
+                                valueColor = TextPrimary
+                            )
+                        }
                     }
                 }
 
                 Button(
-                    onClick = viewModel::syncPricesNow,
-                    enabled = !state.isBusy && !state.syncStatus.isSyncing,
+                    onClick = {
+                        databaseZipLauncher.launch(
+                            arrayOf(
+                                "application/zip",
+                                "application/x-zip-compressed",
+                                "application/octet-stream",
+                                "*/*"
+                            )
+                        )
+                    },
+                    enabled = !state.isBusy,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = CyanAccent,
                         contentColor = ObsidianBg
@@ -234,28 +235,26 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
-                        .testTag("settings_sync_prices_button")
+                        .testTag("settings_import_database_zip_button")
                 ) {
-                    if (state.activeSyncAction == SettingsSyncAction.PRICES ||
-                        (state.syncStatus.isSyncing && state.activeSyncAction == SettingsSyncAction.NONE)
-                    ) {
+                    if (state.isBusy) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
                             color = ObsidianBg
                         )
                     } else {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(VaultIcons.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Odśwież ceny", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Wgraj / aktualizuj bazę (.zip)", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
                 HorizontalDivider(color = VaultBorder.copy(alpha = 0.55f))
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Aktywne języki kart i katalogów (EN, JP, ZH)",
+                        text = "Aktywne języki kart (EN, JP)",
                         style = MaterialTheme.typography.labelLarge,
                         color = TextSecondary
                     )
@@ -275,110 +274,22 @@ fun SettingsScreen(
                         }
                     }
 
-                    val selectedLangLabels = CardLanguage.entries
-                        .filter { state.selectedCatalogLanguages.contains(it) }
-                        .map { it.shortBadge }
                     val singleLang = CardLanguage.entries
                         .singleOrNull { state.selectedCatalogLanguages.contains(it) }
                     Text(
                         text = if (singleLang != null) {
-                            "Aktywny tylko język ${singleLang.shortBadge} — pobieranie z API, skaner i widoki działają wyłącznie dla tego języka (bez przełączników języków)."
+                            "Aktywny tylko język ${singleLang.shortBadge} — katalog, skaner i widoki działają wyłącznie dla tego języka (bez przełączników języków)."
                         } else {
-                            "Tylko zaznaczone języki są wczytywane z API TCGdex oraz dostępne w setach, wyszukiwarce, filtrach i skanerze."
+                            "Tylko zaznaczone języki są aktywne w katalogu setów, wyszukiwarce, filtrach i skanerze."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = TextMuted
                     )
-
-                    val catalogButtonText = if (selectedLangLabels.size == CardLanguage.entries.size) {
-                        "Załaduj katalogi (EN, JP, ZH)"
-                    } else {
-                        "Załaduj katalog (${selectedLangLabels.joinToString(", ")})"
-                    }
-
-                    OutlinedButton(
-                        onClick = viewModel::syncCatalogNow,
-                        enabled = !state.isBusy && !state.syncStatus.isSyncing,
-                        border = BorderStroke(1.dp, VaultBorder),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("settings_sync_catalog_button")
-                    ) {
-                        if (state.activeSyncAction == SettingsSyncAction.CATALOG) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = CyanAccent
-                            )
-                        } else {
-                            Icon(
-                                VaultIcons.CloudDownload,
-                                contentDescription = null,
-                                tint = CyanAccent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(catalogButtonText, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
                 }
             }
 
-            // 2. Display & Scanner Preferences
-            SettingsSectionCard(title = "Preferencje portfela i skanera") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Domyślna waluta główna",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextSecondary
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        DisplayCurrency.entries.forEach { curr ->
-                            SettingsOptionPill(
-                                label = "${curr.code} (${curr.symbol})",
-                                selected = state.preferredCurrency == curr,
-                                onClick = { viewModel.setPreferredCurrency(curr) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Wycena Cardmarket do obliczeń i wyświetlania",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextSecondary
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CardmarketPriceType.entries.forEach { priceType ->
-                            SettingsOptionPill(
-                                label = priceType.label,
-                                selected = state.cardmarketPriceType == priceType,
-                                onClick = { viewModel.setCardmarketPriceType(priceType) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("settings_price_type_${priceType.name.lowercase()}")
-                            )
-                        }
-                    }
-                    Text(
-                        text = "Wybrana stawka jest natychmiast stosowana do wartości kolekcji, zysku/straty i cen kart.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted
-                    )
-                }
-
-                HorizontalDivider(color = VaultBorder.copy(alpha = 0.55f))
-
+            // 2. Scanner Preferences
+            SettingsSectionCard(title = "Preferencje skanera") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -416,7 +327,7 @@ fun SettingsScreen(
             // 3. JSON Backup Export / Import
             SettingsSectionCard(title = "Lokalny backup kolekcji (JSON)") {
                 Text(
-                    text = "Eksportuj całą kolekcję (warianty, ceny zakupu, stany i historię portfela) do pliku JSON lub odtwórz kopię z pamięci urządzenia.",
+                    text = "Eksportuj całą kolekcję (warianty, stany, ilości i historię kolekcji) do pliku JSON lub odtwórz kopię z pamięci urządzenia.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )

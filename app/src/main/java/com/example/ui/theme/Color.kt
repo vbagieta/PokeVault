@@ -2,8 +2,8 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Monochromatic obsidian / dark technical catalog palette
-val ObsidianBg = Color(0xFF09090B)
+// Pure OLED black background with dark technical catalog surfaces
+val ObsidianBg = Color(0xFF000000)
 val VaultSurface = Color(0xFF121214)
 val VaultSurfaceElevated = Color(0xFF1A1A1D)
 val VaultSurfaceHighest = Color(0xFF242428)

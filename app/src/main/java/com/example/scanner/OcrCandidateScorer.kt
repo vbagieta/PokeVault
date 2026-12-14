@@ -3,6 +3,7 @@ package com.example.scanner
 import com.example.data.local.CardCatalogEntity
 import com.example.domain.model.OcrMatchResolution
 import com.example.domain.model.ScoredOcrCandidate
+import com.example.domain.model.effectiveApiCardId
 import com.example.domain.model.effectiveApiSetId
 import com.example.domain.model.isBasicEnergy
 import java.text.Normalizer
@@ -12,6 +13,11 @@ import kotlin.math.min
 object OcrCandidateScorer {
 
     private val shortOrSuffixRegex = Regex("""\s+(?:ex|gx|v|vmax|vstar|lv\.?x)$""")
+    private val subsetAlphaPrefixRegex = Regex("""^([A-Z]{1,4})\d+$""")
+    private val combiningMarksRegex = Regex("""\p{Mn}+""")
+    private val nonLatinAlnumSpaceRegex = Regex("""[^a-z0-9\s]""")
+    private val whitespaceRegex = Regex("""\s+""")
+    private val cjkPunctuationRegex = Regex("""[\s・\-:：.。、,「」『』()\[\]【】]""")
 
     fun evaluate(
         parsed: ParsedOcrFrame,
@@ -38,7 +44,7 @@ object OcrCandidateScorer {
         val normLocalLower = (parsed.normalizedLocalNumber ?: parsed.localNumber?.let(CardOcrParser::normalizeCardCode))
             ?.trim()?.lowercase().orEmpty()
         val denominatorUpper = parsed.rawSetDenominator?.trim()?.uppercase().orEmpty()
-        val subsetAlphaPrefix = Regex("""^([A-Z]{1,4})\d+$""").find(denominatorUpper)?.groupValues?.get(1)?.lowercase()
+        val subsetAlphaPrefix = subsetAlphaPrefixRegex.find(denominatorUpper)?.groupValues?.get(1)?.lowercase()
         val setHintLower = parsed.setCodeHint?.trim()?.lowercase()
 
         val inferredScript = if (parsed.detectedTitleScript != OcrTitleScript.NONE) {
@@ -46,7 +52,7 @@ object OcrCandidateScorer {
         } else {
             CardOcrParser.classifyListScript(parsed.nameCandidates)
         }
-        val isCjkOcrTitle = inferredScript == OcrTitleScript.JAPANESE || inferredScript == OcrTitleScript.CHINESE
+        val isCjkOcrTitle = inferredScript == OcrTitleScript.JAPANESE
 
         val cleanLatinOcrNames = parsed.nameCandidates
             .filter { !containsCjkOrKana(it) }
@@ -80,14 +86,21 @@ object OcrCandidateScorer {
 
             var setMatched = false
             val setLower = card.effectiveApiSetId().lowercase()
-            if (setLower in preferredSetIds || (setHintLower != null && setLower == setHintLower)) {
+            val apiCardSetPrefix = card.effectiveApiCardId().substringBefore("-", "").lowercase()
+            if (setLower in preferredSetIds ||
+                (apiCardSetPrefix.isNotEmpty() && apiCardSetPrefix in preferredSetIds) ||
+                (setHintLower != null && (setLower == setHintLower || apiCardSetPrefix == setHintLower))
+            ) {
                 score += 85
                 setMatched = true
-                reasons.add("set:$setLower")
+                reasons.add("set:${apiCardSetPrefix.ifEmpty { setLower }}")
             }
 
             if (parsed.expectedSetCount != null && parsed.expectedSetCount > 0) {
-                if (card.setCardCount == parsed.expectedSetCount || setLower in countMatchingSetIds) {
+                if (card.setCardCount == parsed.expectedSetCount ||
+                    setLower in countMatchingSetIds ||
+                    (apiCardSetPrefix.isNotEmpty() && apiCardSetPrefix in countMatchingSetIds)
+                ) {
                     score += 65
                     setMatched = true
                     reasons.add("liczba:${parsed.expectedSetCount}")
@@ -137,8 +150,7 @@ object OcrCandidateScorer {
                 // treat as positive title presence confirmation without penalizing lack of Latin match.
                 if (numberEval.matched) {
                     score += 16
-                    val scriptBadge = if (inferredScript == OcrTitleScript.JAPANESE) "JA" else "ZH"
-                    reasons.add("tytuł:$scriptBadge")
+                    reasons.add("tytuł:JA")
                 }
             } else if (!cardHasCjkName && cleanLatinOcrNames.isNotEmpty()) {
                 val normalizedCardName = normalizeNameText(card.name)
@@ -310,18 +322,18 @@ object OcrCandidateScorer {
 
     internal fun normalizeNameText(input: String): String {
         val decomposed = Normalizer.normalize(input, Normalizer.Form.NFD)
-            .replace(Regex("""\p{Mn}+"""), "")
+            .replace(combiningMarksRegex, "")
             .lowercase()
         return decomposed
-            .replace(Regex("""[^a-z0-9\s]"""), " ")
-            .replace(Regex("""\s+"""), " ")
+            .replace(nonLatinAlnumSpaceRegex, " ")
+            .replace(whitespaceRegex, " ")
             .trim()
     }
 
     internal fun normalizeCjkNameText(input: String): String {
         val nfkc = Normalizer.normalize(input, Normalizer.Form.NFKC).lowercase()
         return nfkc
-            .replace(Regex("""[\s・\-:：.。、,「」『』()\[\]【】]"""), "")
+            .replace(cjkPunctuationRegex, "")
             .trim()
     }
 

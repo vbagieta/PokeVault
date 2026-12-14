@@ -8,8 +8,7 @@
     <string name="nav_settings">Ustawienia</string>
 
     <!-- Kolekcja -->
-    <string name="portfolio_value_label">Wartość kolekcji</string>
-    <string name="portfolio_cost_label">Koszt zakupu</string>
+    <string name="portfolio_collection_label">Twoja kolekcja</string>
     <string name="portfolio_cards_total">Egzemplarze</string>
     <string name="portfolio_unique_cards">Unikalne</string>
     <string name="empty_vault_title">Twój skarbiec jest pusty</string>
@@ -18,7 +17,7 @@
 
     <!-- Skaner -->
     <string name="scanner_permission_title">Wymagany dostęp do aparatu</string>
-    <string name="scanner_permission_rationale">PokéVault używa aparatu wyłącznie na urządzeniu do rozpoznawania angielskich kart Pokémon bez wysyłania obrazu w sieć.</string>
+    <string name="scanner_permission_rationale">PokéVault używa aparatu wyłącznie na urządzeniu do rozpoznawania kart Pokémon bez wysyłania obrazu w sieć.</string>
     <string name="scanner_permission_grant">Zezwól na aparat</string>
     <string name="scanner_permission_settings">Otwórz ustawienia</string>
     <string name="scanner_undo">COFNIJ</string>

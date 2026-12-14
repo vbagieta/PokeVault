@@ -9,11 +9,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -26,12 +27,15 @@ import com.example.ui.screens.ChartScreen
 import com.example.ui.screens.ChartViewModel
 import com.example.ui.screens.CollectionScreen
 import com.example.ui.screens.CollectionViewModel
+import com.example.ui.screens.DatabaseGateViewModel
+import com.example.ui.screens.DatabaseRequiredScreen
 import com.example.ui.screens.ScannerScreen
 import com.example.ui.screens.ScannerViewModel
 import com.example.ui.screens.SetsScreen
 import com.example.ui.screens.SetsViewModel
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SettingsViewModel
+import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.PokeVaultTheme
 
@@ -54,13 +58,39 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun PokeVaultRoot(container: AppContainer) {
+    val isDatabaseReady by container.repository.isDatabaseReady
+        .collectAsStateWithLifecycle(initialValue = null)
+
+    when (isDatabaseReady) {
+        null -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ObsidianBg),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = CyanAccent)
+            }
+        }
+
+        false -> {
+            val gateVm: DatabaseGateViewModel = viewModel(
+                factory = DatabaseGateViewModel.Factory(container.repository)
+            )
+            DatabaseRequiredScreen(viewModel = gateVm)
+        }
+
+        true -> {
+            PokeVaultUnlockedContent(container = container)
+        }
+    }
+}
+
+@Composable
+private fun PokeVaultUnlockedContent(container: AppContainer) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-
-    LaunchedEffect(Unit) {
-        container.repository.syncIfStaleOnLaunch(staleThresholdHours = 8L)
-    }
 
     val navigateTab: (String) -> Unit = { route ->
         if (currentRoute != route) {

@@ -11,32 +11,30 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface SetDao {
-    @Query("SELECT * FROM sets_cache ORDER BY releaseDate DESC, name ASC")
+    @Query(
+        """
+        SELECT * FROM sets_cache
+        ORDER BY CASE WHEN releaseDate IS NULL OR releaseDate = '' THEN 1 ELSE 0 END ASC,
+                 releaseDate DESC,
+                 name ASC
+        """
+    )
     fun observeAllSets(): Flow<List<SetEntity>>
+
+    @Query("SELECT COUNT(*) FROM sets_cache")
+    fun observeSetCount(): Flow<Int>
 
     @Query("SELECT * FROM sets_cache")
     suspend fun getAllSetsOnce(): List<SetEntity>
 
-    @Query("SELECT * FROM sets_cache WHERE setId = :setId LIMIT 1")
-    suspend fun getSetById(setId: String): SetEntity?
+    @Query("SELECT setId FROM sets_cache")
+    suspend fun getAllSetIdsOnce(): List<String>
 
     @Query("SELECT * FROM sets_cache WHERE language = :language")
     suspend fun getSetsByApiLanguageOnce(language: String): List<SetEntity>
 
-    @Query("SELECT COUNT(*) FROM sets_cache")
-    suspend fun getSetCount(): Int
-
-    @Query("SELECT COUNT(*) FROM sets_cache WHERE language = :language")
-    suspend fun countSetsByApiLanguage(language: String): Int
-
-    @Query("SELECT COUNT(*) FROM sets_cache WHERE symbolUrl IS NOT NULL AND symbolUrl != ''")
-    suspend fun countSetsWithSymbol(): Int
-
     @Upsert
     suspend fun upsertSets(sets: List<SetEntity>)
-
-    @Query("UPDATE sets_cache SET cardsSynced = :synced, updatedAt = :updatedAt WHERE setId = :setId")
-    suspend fun markSetSynced(setId: String, synced: Boolean, updatedAt: Long = System.currentTimeMillis())
 
     @Query("DELETE FROM sets_cache WHERE setId IN (:setIds)")
     suspend fun deleteSetsByIds(setIds: List<String>)
@@ -87,29 +85,17 @@ interface CardCatalogDao {
         altLocalOnly: String = ""
     ): Flow<List<CardCatalogEntity>>
 
-    @Query("SELECT COUNT(*) FROM cards_catalog")
-    suspend fun getCatalogCount(): Int
+    @Query("SELECT cardId FROM cards_catalog")
+    suspend fun getAllCardIdsOnce(): List<String>
 
     @Query("SELECT * FROM cards_catalog WHERE cardId = :cardId LIMIT 1")
     suspend fun getCardById(cardId: String): CardCatalogEntity?
-
-    @Query("SELECT * FROM cards_catalog WHERE cardId IN (:cardIds)")
-    suspend fun getCardsByIds(cardIds: List<String>): List<CardCatalogEntity>
 
     @Query("SELECT * FROM cards_catalog WHERE setId = :setId")
     suspend fun getCardsBySetIdOnce(setId: String): List<CardCatalogEntity>
 
     @Query("SELECT * FROM cards_catalog WHERE setId = :setId ORDER BY LENGTH(localId) ASC, localId ASC")
     fun observeCardsBySetId(setId: String): Flow<List<CardCatalogEntity>>
-
-    @Query(
-        """
-        SELECT * FROM cards_catalog
-        WHERE setId = :setId
-          AND (rarity = 'Unknown' OR priceUpdatedAt = 0)
-        """
-    )
-    suspend fun getCardsMissingDetailsInSet(setId: String): List<CardCatalogEntity>
 
     @Query(
         """
@@ -147,41 +133,14 @@ interface CardCatalogDao {
     @Upsert
     suspend fun upsertCard(card: CardCatalogEntity)
 
-    @Query("SELECT DISTINCT setId FROM cards_catalog")
-    suspend fun getDistinctSetIds(): List<String>
-
     @Query(
         """
         DELETE FROM cards_catalog
-        WHERE setId IN (:setIds)
+        WHERE cardId IN (:cardIds)
           AND cardId NOT IN (SELECT DISTINCT cardId FROM collection_items)
         """
     )
-    suspend fun deleteUnownedCardsBySetIds(setIds: List<String>)
-
-    @Query(
-        """
-        UPDATE cards_catalog
-        SET trendEur = COALESCE(:trendEur, trendEur),
-            trendHoloEur = COALESCE(:trendHoloEur, trendHoloEur),
-            avg7Eur = COALESCE(:avg7Eur, avg7Eur),
-            lowEur = COALESCE(:lowEur, lowEur),
-            lowHoloEur = COALESCE(:lowHoloEur, lowHoloEur),
-            cardmarketUpdated = COALESCE(:cardmarketUpdated, cardmarketUpdated),
-            priceUpdatedAt = :priceUpdatedAt
-        WHERE cardId = :cardId
-        """
-    )
-    suspend fun updateCardPricingSafe(
-        cardId: String,
-        trendEur: Double?,
-        trendHoloEur: Double?,
-        avg7Eur: Double?,
-        lowEur: Double?,
-        lowHoloEur: Double?,
-        cardmarketUpdated: String?,
-        priceUpdatedAt: Long
-    )
+    suspend fun deleteUnownedCardsByIds(cardIds: List<String>)
 }
 
 data class SetOwnedCountTuple(
@@ -250,4 +209,19 @@ interface SnapshotDao {
 
     @Query("DELETE FROM portfolio_snapshots")
     suspend fun clearSnapshots()
+}
+
+@Dao
+interface SealedProductDao {
+    @Query("SELECT * FROM sealed_products WHERE setId = :setId ORDER BY name ASC")
+    fun observeSealedBySetId(setId: String): Flow<List<SealedProductEntity>>
+
+    @Query("SELECT sealedId FROM sealed_products")
+    suspend fun getAllSealedIdsOnce(): List<String>
+
+    @Upsert
+    suspend fun upsertSealedProducts(items: List<SealedProductEntity>)
+
+    @Query("DELETE FROM sealed_products WHERE sealedId IN (:sealedIds)")
+    suspend fun deleteSealedByIds(sealedIds: List<String>)
 }

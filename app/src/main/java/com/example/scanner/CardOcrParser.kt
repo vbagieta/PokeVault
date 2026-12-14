@@ -5,8 +5,7 @@ import java.text.Normalizer
 enum class OcrTitleScript {
     NONE,
     LATIN,
-    JAPANESE,
-    CHINESE
+    JAPANESE
 }
 
 enum class OcrRoiZone {
@@ -134,7 +133,6 @@ class OcrStabilizer(
         val bestDenominator = frames.lastNotNullOfOrNull { it.rawSetDenominator }
         val mergedNames = frames.flatMap { it.nameCandidates }.distinct().take(4)
         val mergedScript = frames.map { it.detectedTitleScript }.firstOrNull { it == OcrTitleScript.JAPANESE }
-            ?: frames.map { it.detectedTitleScript }.firstOrNull { it == OcrTitleScript.CHINESE }
             ?: frames.map { it.detectedTitleScript }.firstOrNull { it != OcrTitleScript.NONE }
             ?: CardOcrParser.classifyListScript(mergedNames)
         val hasTitle = frames.any { it.hasTitleZoneText } || mergedNames.isNotEmpty()
@@ -251,6 +249,21 @@ object CardOcrParser {
         """^基本.+(?:エネルギー|能量)$"""
     )
 
+    private val jaPromoDenomRegex = Regex("""^([A-Z]{1,4})\s*-\s*P$""")
+    private val codeSeparatorRegex = Regex("""[\s\-]+""")
+    private val codeLeadingZeroPartsRegex = Regex("""^([A-Z]*)0*(\d+)([A-Z]*)$""")
+    private val pureNumericThreeDigitsRegex = Regex("""^\d{1,3}$""")
+    private val standaloneLeadingZeroTokenRegex = Regex("""(?<![A-Za-z0-9/.-])(0*\d{1,3})(?![A-Za-z0-9/.-])""")
+    private val hpPrefixRegex = Regex("""\bHP\s*\d+\b""", RegexOption.IGNORE_CASE)
+    private val hpSuffixRegex = Regex("""\b\d+\s*HP\b""", RegexOption.IGNORE_CASE)
+    private val stagePrefixRegex = Regex("""^(?:Basic|Stage\s*[12]|Restored)\s+""", RegexOption.IGNORE_CASE)
+    private val trainerPrefixRegex = Regex("""^(?:Trainer|Item|Supporter|Stadium|Pok[eé]mon\s*Tool|Ace\s*Spec)\s*[-–:]?\s*""", RegexOption.IGNORE_CASE)
+    private val stageSuffixRegex = Regex("""\s+(?:Basic|Stage\s*[12])$""", RegexOption.IGNORE_CASE)
+    private val cjkStagePrefixRegex = Regex("""^(?:たね|1進化|2進化|基礎|基础|1階進化|1阶进化|2階進化|2阶进化)\s+""")
+    private val whitespaceCollapseRegex = Regex("""\s+""")
+    private val trailingAttackDamageRegex = Regex("""\s+(\d{2,3})[+×x-]?$""")
+    private val copyrightYearRegex = Regex("""\b(?:199\d|20[0-3]\d)\b""")
+
     private val ignoredNameLineKeywords = listOf(
         "illus", "©", "nintendo", "creatures", "game freak", "weakness", "resistance",
         "retreat", "evolves from", "put this card", "during your turn", "flip a coin",
@@ -326,7 +339,7 @@ object CardOcrParser {
         }
         return when {
             hasKana -> OcrTitleScript.JAPANESE
-            hanCount > 0 && hanCount >= latinCount -> OcrTitleScript.CHINESE
+            hanCount > 0 && hanCount >= latinCount -> OcrTitleScript.JAPANESE
             latinCount > 0 -> OcrTitleScript.LATIN
             else -> OcrTitleScript.NONE
         }
@@ -337,7 +350,6 @@ object CardOcrParser {
         val scripts = candidates.map { classifyTextScript(it) }
         return when {
             OcrTitleScript.JAPANESE in scripts -> OcrTitleScript.JAPANESE
-            OcrTitleScript.CHINESE in scripts -> OcrTitleScript.CHINESE
             OcrTitleScript.LATIN in scripts -> OcrTitleScript.LATIN
             else -> OcrTitleScript.NONE
         }
@@ -357,12 +369,12 @@ object CardOcrParser {
 
     private fun normalizeSingleCodePart(part: String): String {
         val trimmedUpper = part.trim().uppercase()
-        val jaPromoDenom = Regex("""^([A-Z]{1,4})\s*-\s*P$""").find(trimmedUpper)
+        val jaPromoDenom = jaPromoDenomRegex.find(trimmedUpper)
         if (jaPromoDenom != null) {
             return "${jaPromoDenom.groupValues[1]}-P"
         }
-        val compact = trimmedUpper.replace(Regex("""[\s\-]+"""), "")
-        val match = Regex("""^([A-Z]*)0*(\d+)([A-Z]*)$""").find(compact)
+        val compact = trimmedUpper.replace(codeSeparatorRegex, "")
+        val match = codeLeadingZeroPartsRegex.find(compact)
         return if (match != null) {
             val prefix = match.groupValues[1]
             val digits = match.groupValues[2].trimStart('0').ifEmpty { "0" }
@@ -609,7 +621,7 @@ object CardOcrParser {
         // Restricted strictly to Number Zone when spatial info is present, or isolated numeric lines without spatial info.
         for ((line, idx, zone) in candidates) {
             val inStrictNumberZone = zone == OcrRoiZone.NUMBER_LEFT || zone == OcrRoiZone.NUMBER_RIGHT
-            val isPureNumericLine = Regex("""^\d{1,3}$""").matches(line.trim())
+            val isPureNumericLine = pureNumericThreeDigitsRegex.matches(line.trim())
             if (!inStrictNumberZone && !isPureNumericLine) continue
             if (isCopyrightLine(line)) continue
 
@@ -618,7 +630,7 @@ object CardOcrParser {
             val numericValue = rawDigits.toIntOrNull() ?: continue
             if (numericValue !in 1..999) continue
             // Preserve leading zeros if present in raw matched substring
-            val fullTokenMatch = Regex("""(?<![A-Za-z0-9/.-])(0*\d{1,3})(?![A-Za-z0-9/.-])""").find(line)
+            val fullTokenMatch = standaloneLeadingZeroTokenRegex.find(line)
             val rawToken = fullTokenMatch?.groupValues?.get(1) ?: rawDigits
             val setHint = findNearbySetCode(line, rawTexts.getOrNull(idx - 1), rawTexts.getOrNull(idx + 1))
             return ParsedOcrFrame(
@@ -680,13 +692,13 @@ object CardOcrParser {
         if (setCodeTagRegex.containsMatchIn(trimmed.uppercase())) return null
 
         var candidate = trimmed
-            .replace(Regex("""\bHP\s*\d+\b""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""\b\d+\s*HP\b""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""^(?:Basic|Stage\s*[12]|Restored)\s+""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""^(?:Trainer|Item|Supporter|Stadium|Pok[eé]mon\s*Tool|Ace\s*Spec)\s*[-–:]?\s*""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s+(?:Basic|Stage\s*[12])$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""^(?:たね|1進化|2進化|基礎|基础|1階進化|1阶进化|2階進化|2阶进化)\s+"""), "")
-            .replace(Regex("""\s+"""), " ")
+            .replace(hpPrefixRegex, " ")
+            .replace(hpSuffixRegex, " ")
+            .replace(stagePrefixRegex, "")
+            .replace(trainerPrefixRegex, "")
+            .replace(stageSuffixRegex, "")
+            .replace(cjkStagePrefixRegex, "")
+            .replace(whitespaceCollapseRegex, " ")
             .trim()
             .trim('-', ':', '.', '•', '|', '・')
 
@@ -699,8 +711,9 @@ object CardOcrParser {
         if (cjkBasicEnergyLineRegex.matches(candidate.replace(" ", ""))) return null
         if (candidate.all { !it.isLetter() }) return null
         // Ignore pure attack cost/damage lines like "Flamethrower 120" when numeric tail dominates
-        if (Regex(""".*\s+\d{2,3}[+×x-]?$""").matches(candidate)) {
-            val trailingNum = Regex("""\s+(\d{2,3})[+×x-]?$""").find(candidate)?.groupValues?.get(1)?.toIntOrNull()
+        val trailingMatch = trailingAttackDamageRegex.find(candidate)
+        if (trailingMatch != null) {
+            val trailingNum = trailingMatch.groupValues[1].toIntOrNull()
             if (trailingNum != null && trailingNum >= 10) {
                 return null
             }
@@ -718,7 +731,7 @@ object CardOcrParser {
             lines
         }
         return targetLines.any { line ->
-            val cleaned = line.text.trim().replace(Regex("""\s+"""), " ")
+            val cleaned = line.text.trim().replace(whitespaceCollapseRegex, " ")
             basicEnergyLineRegex.matches(cleaned) ||
                 cjkBasicEnergyLineRegex.matches(cleaned.replace(" ", ""))
         }
@@ -733,7 +746,7 @@ object CardOcrParser {
             lower.contains("pokémon") ||
             lower.contains("pokemon") ||
             lower.contains("wizards") ||
-            Regex("""\b(?:199\d|20[0-3]\d)\b""").containsMatchIn(line)
+            copyrightYearRegex.containsMatchIn(line)
     }
 
     private fun isPlausibleCardFraction(

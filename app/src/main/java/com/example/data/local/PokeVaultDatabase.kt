@@ -12,9 +12,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SetEntity::class,
         CardCatalogEntity::class,
         CollectionItemEntity::class,
-        PortfolioSnapshotEntity::class
+        PortfolioSnapshotEntity::class,
+        SealedProductEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class PokeVaultDatabase : RoomDatabase() {
@@ -22,6 +23,7 @@ abstract class PokeVaultDatabase : RoomDatabase() {
     abstract fun cardCatalogDao(): CardCatalogDao
     abstract fun collectionDao(): CollectionDao
     abstract fun snapshotDao(): SnapshotDao
+    abstract fun sealedProductDao(): SealedProductDao
 
     companion object {
         @Volatile
@@ -45,6 +47,25 @@ abstract class PokeVaultDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS sealed_products (
+                        sealedId TEXT NOT NULL PRIMARY KEY,
+                        setId TEXT NOT NULL,
+                        setName TEXT NOT NULL,
+                        setCode TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        imageUrl TEXT,
+                        language TEXT NOT NULL DEFAULT 'en'
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sealed_products_setId ON sealed_products(setId)")
+            }
+        }
+
         fun getInstance(context: Context): PokeVaultDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -52,7 +73,7 @@ abstract class PokeVaultDatabase : RoomDatabase() {
                     PokeVaultDatabase::class.java,
                     "pokevault_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

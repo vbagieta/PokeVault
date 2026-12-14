@@ -19,16 +19,6 @@ enum class CardCondition(val label: String, val fullNamePl: String) {
     DMG("DMG", "Damaged")
 }
 
-enum class DisplayCurrency(val code: String, val symbol: String) {
-    PLN("PLN", "zł"),
-    EUR("EUR", "€")
-}
-
-enum class CardmarketPriceType(val label: String, val shortLabel: String) {
-    TREND("Trend price", "Trend"),
-    LOW("Low price", "Low")
-}
-
 enum class ChartRange(val label: String, val days: Int?) {
     D7("7d", 7),
     D30("30d", 30),
@@ -42,17 +32,12 @@ enum class CardLanguage(
     val apiLanguages: List<String>
 ) {
     ENGLISH("Angielskie", "EN", listOf("en")),
-    JAPANESE("Japońskie", "JP", listOf("ja")),
-    CHINESE("Chińskie", "ZH", listOf("zh-tw", "zh-cn"));
+    JAPANESE("Japońskie", "JP", listOf("ja"));
 
     companion object {
         fun fromApiLanguage(lang: String?): CardLanguage {
             val clean = lang?.trim()?.lowercase().orEmpty()
-            return when {
-                clean == "ja" -> JAPANESE
-                clean.startsWith("zh") -> CHINESE
-                else -> ENGLISH
-            }
+            return if (clean == "ja") JAPANESE else ENGLISH
         }
     }
 }
@@ -65,10 +50,7 @@ fun scopedCardId(apiLang: String, rawCardId: String): String =
 
 fun inferApiLanguageFromScopedId(scopedId: String): String {
     val prefix = scopedId.substringBefore(":", "")
-    return when (prefix.lowercase()) {
-        "ja", "zh-tw", "zh-cn" -> prefix.lowercase()
-        else -> "en"
-    }
+    return if (prefix.equals("ja", ignoreCase = true)) "ja" else "en"
 }
 
 fun SetEntity.effectiveApiSetId(): String =
@@ -88,8 +70,6 @@ fun CardCatalogEntity.cardLanguage(): CardLanguage = CardLanguage.fromApiLanguag
 
 fun CardCatalogEntity.languageBadgeLabel(): String? = when (language.lowercase()) {
     "ja" -> "JP"
-    "zh-tw" -> "TW"
-    "zh-cn" -> "CN"
     else -> null
 }
 
@@ -100,12 +80,15 @@ data class CardSearchQueryParts(
     val altLocalOnly: String
 )
 
+private val SLASH_QUERY_REGEX = Regex("""^([A-Za-z0-9-]+)/([A-Za-z0-9-]+)$""")
+private val WHITESPACE_COLLAPSE_REGEX = Regex("""\s+""")
+
 fun buildCardSearchQueryParts(rawQuery: String): CardSearchQueryParts {
     val clean = rawQuery.trim()
     if (clean.isEmpty()) {
         return CardSearchQueryParts("", "", "", "")
     }
-    val slashMatch = Regex("""^([A-Za-z0-9-]+)/([A-Za-z0-9-]+)$""").find(clean)
+    val slashMatch = SLASH_QUERY_REGEX.find(clean)
     if (slashMatch != null) {
         val num = slashMatch.groupValues[1]
         val denom = slashMatch.groupValues[2]
@@ -148,27 +131,14 @@ fun buildCardSearchQueryParts(rawQuery: String): CardSearchQueryParts {
 }
 
 data class CollectionEntryDetail(
-    val item: CollectionItemEntity,
-    val unitPriceEur: Double,
-    val unitPricePln: Double,
-    val totalValueEur: Double,
-    val totalValuePln: Double,
-    val totalCostPln: Double,
-    val profitLossPln: Double,
-    val profitLossPercent: Double
+    val item: CollectionItemEntity
 )
 
 data class GroupedCollectionCard(
     val card: CardCatalogEntity,
     val entries: List<CollectionEntryDetail>,
     val totalQuantity: Int,
-    val unitDisplayPriceEur: Double,
-    val unitDisplayPricePln: Double,
-    val totalValueEur: Double,
-    val totalValuePln: Double,
-    val totalCostPln: Double,
-    val profitLossPln: Double,
-    val profitLossPercent: Double
+    val latestAddedAt: Long
 )
 
 data class RarityBreakdownItem(
@@ -182,17 +152,8 @@ data class FinishBreakdownItem(
 )
 
 data class PortfolioSummary(
-    val totalValuePln: Double = 0.0,
-    val totalValueEur: Double = 0.0,
-    val totalCostPln: Double = 0.0,
-    val profitLossPln: Double = 0.0,
-    val profitLossPercent: Double = 0.0,
     val totalCopies: Int = 0,
     val uniqueCards: Int = 0,
-    val eurPlnRate: Double = 4.30,
-    val nbpEffectiveDate: String? = null,
-    val lastPriceSyncMillis: Long = 0L,
-    val priceType: CardmarketPriceType = CardmarketPriceType.TREND,
     val rarityBreakdown: List<RarityBreakdownItem> = emptyList(),
     val finishBreakdown: List<FinishBreakdownItem> = emptyList()
 )
@@ -200,13 +161,7 @@ data class PortfolioSummary(
 data class ChartPoint(
     val dateKey: String,
     val displayDate: String,
-    val totalValuePln: Double,
-    val totalValueEur: Double,
-    val totalCostPln: Double,
-    val profitLossPln: Double,
-    val profitLossPercent: Double,
-    val totalCardsCount: Int,
-    val eurPlnRate: Double
+    val totalCardsCount: Int
 )
 
 data class OcrMatchCandidate(
@@ -235,13 +190,6 @@ sealed interface OcrMatchResolution {
     data object NoMatch : OcrMatchResolution
 }
 
-data class SyncStatus(
-    val isSyncing: Boolean = false,
-    val message: String? = null,
-    val isOfflineOrError: Boolean = false,
-    val lastUpdatedMillis: Long = 0L
-)
-
 private val BASIC_ENERGY_ELEMENT_NAMES = setOf(
     "grass",
     "fire",
@@ -262,15 +210,13 @@ fun CardCatalogEntity.isBasicEnergy(): Boolean {
     if (normalizedRarity == "basic energy") return true
 
     val normalizedName = name.trim().lowercase()
-        .replace(Regex("""\s+"""), " ")
+        .replace(WHITESPACE_COLLAPSE_REGEX, " ")
     if (normalizedName.startsWith("basic ") && normalizedName.contains("energy")) {
         return true
     }
 
     val compactName = normalizedName.replace(" ", "")
-    if (compactName.startsWith("基本") &&
-        (compactName.endsWith("エネルギー") || compactName.endsWith("能量"))
-    ) {
+    if (compactName.startsWith("基本") && compactName.endsWith("エネルギー")) {
         return true
     }
 
@@ -293,58 +239,44 @@ fun CardCatalogEntity.availableVariants(): List<CardVariant> {
     return list
 }
 
-fun CardCatalogEntity.priceEurForVariant(
-    variant: CardVariant,
-    priceType: CardmarketPriceType = CardmarketPriceType.TREND
-): Double {
-    val isHoloFinish = when (variant) {
-        CardVariant.HOLO, CardVariant.REVERSE_HOLO, CardVariant.FIRST_EDITION -> true
-        CardVariant.NORMAL -> false
-    }
-    return when (priceType) {
-        CardmarketPriceType.TREND -> {
-            if (isHoloFinish) {
-                trendHoloEur ?: trendEur ?: lowHoloEur ?: lowEur ?: 0.0
-            } else {
-                trendEur ?: trendHoloEur ?: lowEur ?: lowHoloEur ?: 0.0
-            }
-        }
-        CardmarketPriceType.LOW -> {
-            if (isHoloFinish) {
-                lowHoloEur ?: lowEur ?: trendHoloEur ?: trendEur ?: 0.0
-            } else {
-                lowEur ?: lowHoloEur ?: trendEur ?: trendHoloEur ?: 0.0
-            }
-        }
-    }
-}
-
 fun SetEntity.iconUrl(): String? {
     val raw = symbolUrl?.takeIf { it.isNotBlank() }
         ?: logoUrl?.takeIf { it.isNotBlank() }
         ?: return null
-    return if (raw.endsWith(".webp") || raw.endsWith(".png") || raw.endsWith(".jpg")) raw else "$raw.webp"
+    return if (raw.endsWith(".webp") || raw.endsWith(".png") || raw.endsWith(".jpg") || raw.endsWith(".jpeg")) {
+        raw
+    } else {
+        "$raw.webp"
+    }
 }
 
 fun SetEntity.logoImageUrl(): String? {
     val raw = logoUrl?.takeIf { it.isNotBlank() } ?: return null
-    return if (raw.endsWith(".webp") || raw.endsWith(".png") || raw.endsWith(".jpg")) raw else "$raw.webp"
+    return if (raw.endsWith(".webp") || raw.endsWith(".png") || raw.endsWith(".jpg") || raw.endsWith(".jpeg")) {
+        raw
+    } else {
+        "$raw.webp"
+    }
 }
 
 fun SetEntity.symbolImageUrl(): String? {
     val raw = symbolUrl?.takeIf { it.isNotBlank() } ?: return null
-    return if (raw.endsWith(".webp") || raw.endsWith(".png") || raw.endsWith(".jpg")) raw else "$raw.webp"
+    return if (raw.endsWith(".webp") || raw.endsWith(".png") || raw.endsWith(".jpg") || raw.endsWith(".jpeg")) {
+        raw
+    } else {
+        "$raw.webp"
+    }
 }
 
 fun CardCatalogEntity.thumbnailImageUrl(): String? =
     imageUrl?.takeIf { it.isNotBlank() }?.let { base ->
-        if (base.endsWith(".webp") || base.endsWith(".png") || base.endsWith(".jpg")) base
+        if (base.endsWith(".webp") || base.endsWith(".png") || base.endsWith(".jpg") || base.endsWith(".jpeg")) base
         else "$base/low.webp"
     }
 
 fun CardCatalogEntity.highResImageUrl(): String? =
     imageUrl?.takeIf { it.isNotBlank() }?.let { base ->
-        if (base.endsWith(".webp") || base.endsWith(".png") || base.endsWith(".jpg")) base
+        if (base.endsWith(".webp") || base.endsWith(".png") || base.endsWith(".jpg") || base.endsWith(".jpeg")) base
         else "$base/high.webp"
     }
 
@@ -358,42 +290,29 @@ fun CardCatalogEntity.isPromoCard(): Boolean {
         idLower == "p-a"
 }
 
+/**
+ * Preserves the exact rarity string written in the database (e.g. "Black Star Promo", "Promo").
+ */
 fun CardCatalogEntity.normalizedRarityBucket(): String {
     val r = rarity.trim()
     val lower = r.lowercase()
-    if (isPromoCard() && (r.isEmpty() || lower == "unknown" || lower == "none" || lower.contains("promo") || lower == "common" || lower == "rare")) {
-        return "Black Star Promos"
-    }
-    return when {
-        r.isEmpty() || lower == "unknown" || lower == "none" -> "Other"
-        lower.contains("promo") -> "Black Star Promos"
-        lower == "special illustration rare" -> "Special Illustration Rare"
-        lower == "illustration rare" -> "Illustration Rare"
-        lower == "hyper rare" -> "Hyper Rare"
-        lower == "secret rare" -> "Secret Rare"
-        lower == "ultra rare" -> "Ultra Rare"
-        lower == "double rare" -> "Double Rare"
-        lower == "shiny ultra rare" -> "Shiny Ultra Rare"
-        lower == "shiny rare" -> "Shiny Rare"
-        lower == "radiant rare" -> "Radiant Rare"
-        lower == "amazing rare" -> "Amazing Rare"
-        lower == "full art trainer" -> "Full Art Trainer"
-        lower == "ace spec rare" -> "ACE SPEC Rare"
-        lower == "holo rare" || lower == "rare holo" -> "Rare Holo"
-        else -> r
+    return if (r.isEmpty() || lower == "unknown" || lower == "none") {
+        "Other"
+    } else {
+        r
     }
 }
 
 fun rarityDisplayPriority(bucket: String): Int = when (bucket.lowercase()) {
     "special illustration rare" -> 0
-    "black star promos" -> 1
+    "black star promo", "black star promos", "promo" -> 1
     "hyper rare", "secret rare", "mega hyper rare", "crown", "black white rare" -> 2
     "illustration rare" -> 3
-    "ultra rare", "shiny ultra rare", "full art trainer", "classic collection" -> 4
+    "ultra rare", "shiny ultra rare", "full art trainer", "classic collection", "classic" -> 4
     "ace spec rare", "radiant rare", "amazing rare", "shiny rare", "shiny rare v", "shiny rare vmax",
     "mega attack rare", "legend", "rare prime", "rare holo lv.x" -> 5
     "double rare", "holo rare v", "holo rare vmax", "holo rare vstar" -> 6
-    "rare holo", "rare" -> 7
+    "holo rare", "rare holo", "rare" -> 7
     "uncommon" -> 8
     "common" -> 9
     else -> 10
@@ -488,5 +407,3 @@ object PhysicalSetFilter {
         symbolUrl = set.symbolUrl
     )
 }
-
-

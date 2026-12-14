@@ -36,25 +36,20 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.data.local.CardCatalogEntity
 import com.example.data.local.CollectionItemEntity
 import com.example.domain.model.CardVariant
-import com.example.domain.model.CardmarketPriceType
-import com.example.domain.model.DisplayCurrency
 import com.example.domain.model.GroupedCollectionCard
 import com.example.domain.model.availableVariants
 import com.example.domain.model.cardLanguage
 import com.example.domain.model.effectiveApiCardId
 import com.example.domain.model.effectiveApiSetId
 import com.example.domain.model.normalizedRarityBucket
-import com.example.domain.model.priceEurForVariant
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.LossCoral
 import com.example.ui.theme.ObsidianBg
@@ -66,7 +61,6 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VaultBorder
-import com.example.ui.theme.VaultBorderSubtle
 import com.example.ui.util.Formatters
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -74,9 +68,6 @@ import com.example.ui.util.Formatters
 fun SetCardDetailSheet(
     card: CardCatalogEntity,
     ownedGroup: GroupedCollectionCard?,
-    preferredCurrency: DisplayCurrency,
-    eurPlnRate: Double,
-    priceType: CardmarketPriceType = CardmarketPriceType.TREND,
     showLanguageRow: Boolean = true,
     onDismiss: () -> Unit,
     onAddCopy: () -> Unit,
@@ -194,150 +185,14 @@ fun SetCardDetailSheet(
                         CardMetaRow(label = "Rzadkość", value = normalizedRarity)
                         CardMetaRow(label = "Kategoria", value = card.category)
                         if (showLanguageRow) {
-                            val langText = when (card.language.lowercase()) {
-                                "ja" -> "Japoński (JP)"
-                                "zh-tw" -> "Chiński trad. (TW)"
-                                "zh-cn" -> "Chiński uproszcz. (CN)"
-                                else -> "${card.cardLanguage().labelPl} (EN)"
+                            val langText = if (card.language.equals("ja", ignoreCase = true)) {
+                                "Japoński (JP)"
+                            } else {
+                                "${card.cardLanguage().labelPl} (EN)"
                             }
                             CardMetaRow(label = "Język", value = langText)
                         }
                         CardMetaRow(label = "ID", value = card.effectiveApiCardId())
-                    }
-                }
-            }
-
-            // Full-width Cardmarket pricing card for clean PLN & EUR alignment without cramped wrapping
-            val primaryVariant = if (card.hasNormal) CardVariant.NORMAL else CardVariant.HOLO
-            val activeEur = card.priceEurForVariant(primaryVariant, priceType)
-            val secondaryCurrency = if (preferredCurrency == DisplayCurrency.PLN) {
-                DisplayCurrency.EUR
-            } else {
-                DisplayCurrency.PLN
-            }
-            val shownPrimary = if (preferredCurrency == DisplayCurrency.PLN) {
-                activeEur * eurPlnRate
-            } else {
-                activeEur
-            }
-            val shownSecondary = if (secondaryCurrency == DisplayCurrency.PLN) {
-                activeEur * eurPlnRate
-            } else {
-                activeEur
-            }
-
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = AmoledBlack,
-                border = BorderStroke(
-                    1.dp,
-                    if (activeEur > 0.0) ProfitEmerald.copy(alpha = 0.28f) else VaultBorder
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = "Wycena Cardmarket (${priceType.shortLabel})",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary
-                            )
-                            Text(
-                                text = "Aktualizacja: ${Formatters.formatTimestamp(card.priceUpdatedAt)}",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                color = TextMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(1.dp)
-                        ) {
-                            Text(
-                                text = if (activeEur > 0.0) {
-                                    Formatters.formatMoney(shownPrimary, preferredCurrency)
-                                } else {
-                                    "—"
-                                },
-                                style = TabularNumberStyle.copy(
-                                    fontSize = MaterialTheme.typography.titleLarge.fontSize,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = if (activeEur > 0.0) ProfitEmerald else TextMuted,
-                                maxLines = 1
-                            )
-                            if (activeEur > 0.0) {
-                                Text(
-                                    text = "≈ ${Formatters.formatMoney(shownSecondary, secondaryCurrency)}",
-                                    style = TabularNumberStyle.copy(fontSize = 11.sp),
-                                    color = TextSecondary,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-
-                    val stdEur = card.trendEur?.takeIf { it > 0.0 }
-                    val holoEur = card.trendHoloEur?.takeIf { it > 0.0 }
-                    val lowStdEur = card.lowEur?.takeIf { it > 0.0 }
-                    val lowHoloEur = card.lowHoloEur?.takeIf { it > 0.0 }
-                    val avg7Eur = card.avg7Eur?.takeIf { it > 0.0 }
-
-                    if (stdEur != null || holoEur != null || lowStdEur != null || lowHoloEur != null || avg7Eur != null) {
-                        HorizontalDivider(color = VaultBorderSubtle)
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            if (stdEur != null) {
-                                CardmarketPriceRow(
-                                    label = "Trend Std",
-                                    eurAmount = stdEur,
-                                    eurPlnRate = eurPlnRate,
-                                    highlight = priceType == CardmarketPriceType.TREND
-                                )
-                            }
-                            if (holoEur != null) {
-                                CardmarketPriceRow(
-                                    label = "Trend Holo",
-                                    eurAmount = holoEur,
-                                    eurPlnRate = eurPlnRate,
-                                    accentColor = TextPrimary
-                                )
-                            }
-                            if (lowStdEur != null) {
-                                CardmarketPriceRow(
-                                    label = "Low Std",
-                                    eurAmount = lowStdEur,
-                                    eurPlnRate = eurPlnRate,
-                                    highlight = priceType == CardmarketPriceType.LOW
-                                )
-                            }
-                            if (lowHoloEur != null) {
-                                CardmarketPriceRow(
-                                    label = "Low Holo",
-                                    eurAmount = lowHoloEur,
-                                    eurPlnRate = eurPlnRate
-                                )
-                            }
-                            if (avg7Eur != null) {
-                                CardmarketPriceRow(
-                                    label = "Śr. 7 dni",
-                                    eurAmount = avg7Eur,
-                                    eurPlnRate = eurPlnRate
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -372,24 +227,11 @@ fun SetCardDetailSheet(
             if (ownedGroup != null && ownedGroup.entries.isNotEmpty()) {
                 HorizontalDivider(color = VaultBorder)
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Twoje egzemplarze (${ownedGroup.entries.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary
-                    )
-                    ProfitLossBadge(
-                        profitLossPln = ownedGroup.profitLossPln,
-                        profitLossPercent = ownedGroup.profitLossPercent,
-                        currency = preferredCurrency,
-                        eurPlnRate = eurPlnRate,
-                        compact = true
-                    )
-                }
+                Text(
+                    text = "Twoje egzemplarze (${ownedGroup.entries.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary
+                )
 
                 ownedGroup.entries.forEach { detail ->
                     val entry = detail.item
@@ -416,14 +258,9 @@ fun SetCardDetailSheet(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (variant == CardVariant.REVERSE_HOLO) ReverseHoloViolet else CyanAccent
                                 )
-                                val shownVal = if (preferredCurrency == DisplayCurrency.PLN) {
-                                    detail.totalValuePln
-                                } else {
-                                    detail.totalValueEur
-                                }
                                 Text(
-                                    text = "Wycena: ${Formatters.formatMoney(shownVal, preferredCurrency)} · Zakup: ${Formatters.formatMoney(entry.purchasePricePln, DisplayCurrency.PLN)}/szt.",
-                                    style = TabularNumberStyle.copy(fontSize = MaterialTheme.typography.bodySmall.fontSize),
+                                    text = "Dodano: ${Formatters.formatTimestamp(entry.addedAt)}",
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
                             }
@@ -500,53 +337,6 @@ fun SetCardDetailSheet(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun CardmarketPriceRow(
-    label: String,
-    eurAmount: Double,
-    eurPlnRate: Double,
-    highlight: Boolean = false,
-    accentColor: Color = TextSecondary
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (highlight) TextPrimary else TextMuted,
-            modifier = Modifier.padding(end = 8.dp)
-        )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = Formatters.formatMoney(eurAmount * eurPlnRate, DisplayCurrency.PLN),
-                style = TabularNumberStyle.copy(
-                    fontSize = 12.sp,
-                    fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Medium
-                ),
-                color = if (highlight) ProfitEmerald else accentColor,
-                maxLines = 1
-            )
-            Text(
-                text = "·",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextMuted
-            )
-            Text(
-                text = Formatters.formatMoney(eurAmount, DisplayCurrency.EUR),
-                style = TabularNumberStyle.copy(fontSize = 12.sp),
-                color = TextSecondary,
-                maxLines = 1
-            )
         }
     }
 }

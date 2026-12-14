@@ -7,7 +7,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,21 +30,16 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Warning
-import com.example.ui.theme.VaultIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -61,7 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -74,27 +67,22 @@ import com.example.R
 import com.example.data.local.CardCatalogEntity
 import com.example.domain.model.CardLanguage
 import com.example.domain.model.CardVariant
-import com.example.domain.model.DisplayCurrency
 import com.example.domain.model.GroupedCollectionCard
 import com.example.domain.model.PortfolioSummary
-import com.example.domain.model.SyncStatus
 import com.example.domain.model.cardLanguage
 import com.example.domain.model.isSpecialRarityBucket
 import com.example.domain.model.languageBadgeLabel
-import com.example.domain.model.priceEurForVariant
+import com.example.domain.model.normalizedRarityBucket
 import com.example.ui.components.AddOrEditCardSheet
 import com.example.ui.components.AmoledBlack
 import com.example.ui.components.AmoledNeutralFallback
 import com.example.ui.components.CardArtwork
-import com.example.ui.components.ProfitLossBadge
 import com.example.ui.components.SetCardDetailSheet
 import com.example.ui.components.VaultTopHeader
 import com.example.ui.components.amoledTileGradient
 import com.example.ui.theme.AmberNotice
 import com.example.ui.theme.CyanAccent
-import com.example.ui.theme.LossCoral
 import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.ProfitEmerald
 import com.example.ui.theme.ReverseHoloViolet
 import com.example.ui.theme.TabularNumberStyle
 import com.example.ui.theme.TextMuted
@@ -102,10 +90,10 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VaultBorder
 import com.example.ui.theme.VaultBorderSubtle
+import com.example.ui.theme.VaultIcons
 import com.example.ui.theme.VaultSurface
 import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultSurfaceHighest
-import com.example.ui.util.Formatters
 
 @Composable
 fun CollectionScreen(
@@ -136,9 +124,7 @@ fun CollectionScreen(
         ) {
             if (!state.hasAnyCards) {
                 EmptyCollectionState(
-                    summary = state.summary,
                     spotlightCard = state.emptySpotlightCard,
-                    preferredCurrency = state.preferredCurrency,
                     onOpenSearch = onNavigateToSearch,
                     onOpenScanner = onNavigateToScanner
                 )
@@ -176,12 +162,7 @@ fun CollectionScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     item(span = { GridItemSpan(3) }) {
-                        PortfolioSummaryCard(
-                            summary = state.summary,
-                            preferredCurrency = state.preferredCurrency,
-                            syncStatus = state.syncStatus,
-                            onRefreshClick = viewModel::manualRefreshPrices
-                        )
+                        PortfolioSummaryCard(summary = state.summary)
                     }
 
                     item(span = { GridItemSpan(3) }) {
@@ -221,7 +202,6 @@ fun CollectionScreen(
                         ) { grouped ->
                             CollectionGridCardItem(
                                 grouped = grouped,
-                                currency = state.preferredCurrency,
                                 showLanguageBadge = showMultiLangUi || grouped.card.cardLanguage() != singleActiveLang,
                                 onClick = { viewModel.selectCard(grouped.card.cardId) }
                             )
@@ -240,9 +220,6 @@ fun CollectionScreen(
         SetCardDetailSheet(
             card = selectedGroup.card,
             ownedGroup = selectedGroup,
-            preferredCurrency = state.preferredCurrency,
-            eurPlnRate = state.summary.eurPlnRate,
-            priceType = state.summary.priceType,
             showLanguageRow = showMultiLangUi || selectedGroup.card.cardLanguage() != singleActiveLang,
             onDismiss = { viewModel.selectCard(null) },
             onAddCopy = { viewModel.startAddCard(selectedGroup.card) },
@@ -255,12 +232,10 @@ fun CollectionScreen(
     if (cardToAdd != null) {
         AddOrEditCardSheet(
             card = cardToAdd,
-            eurPlnRate = state.summary.eurPlnRate,
-            priceType = state.summary.priceType,
             showLanguageBadge = showMultiLangUi || cardToAdd.cardLanguage() != singleActiveLang,
             onDismiss = viewModel::dismissAddCard,
-            onConfirm = { variant, condition, qty, pricePln ->
-                viewModel.confirmAddCard(cardToAdd, variant, condition, qty, pricePln)
+            onConfirm = { variant, condition, qty ->
+                viewModel.confirmAddCard(cardToAdd, variant, condition, qty)
             }
         )
     }
@@ -272,18 +247,15 @@ fun CollectionScreen(
     if (editingEntry != null && editingCard != null) {
         AddOrEditCardSheet(
             card = editingCard,
-            eurPlnRate = state.summary.eurPlnRate,
-            priceType = state.summary.priceType,
             initialEntry = editingEntry,
             showLanguageBadge = showMultiLangUi || editingCard.cardLanguage() != singleActiveLang,
             onDismiss = { viewModel.startEditingEntry(null) },
-            onConfirm = { variant, condition, qty, pricePln ->
+            onConfirm = { variant, condition, qty ->
                 viewModel.updateEntry(
                     entryId = editingEntry.id,
                     variant = variant,
                     condition = condition,
-                    quantity = qty,
-                    purchasePricePln = pricePln
+                    quantity = qty
                 )
             }
         )
@@ -306,7 +278,6 @@ private fun CollectionFilterSortRow(
             add(CollectionLanguageFilter.ALL)
             if (CardLanguage.ENGLISH in availableLanguages) add(CollectionLanguageFilter.EN)
             if (CardLanguage.JAPANESE in availableLanguages) add(CollectionLanguageFilter.JA)
-            if (CardLanguage.CHINESE in availableLanguages) add(CollectionLanguageFilter.ZH)
         }
     }
 
@@ -326,7 +297,6 @@ private fun CollectionFilterSortRow(
                         CollectionLanguageFilter.ALL -> "Wszystkie"
                         CollectionLanguageFilter.EN -> "EN"
                         CollectionLanguageFilter.JA -> "JA"
-                        CollectionLanguageFilter.ZH -> "ZH"
                     }
                     CollectionBarChip(
                         label = label,
@@ -472,40 +442,16 @@ private fun CollectionBarChip(
 
 @Composable
 private fun PortfolioSummaryCard(
-    summary: PortfolioSummary,
-    preferredCurrency: DisplayCurrency,
-    syncStatus: SyncStatus,
-    onRefreshClick: () -> Unit
+    summary: PortfolioSummary
 ) {
     var isExpanded by rememberSaveable { mutableStateOf(false) }
-
-    val primaryAmount = if (preferredCurrency == DisplayCurrency.PLN) {
-        summary.totalValuePln
-    } else {
-        summary.totalValueEur
-    }
-    val secondaryCurrency = if (preferredCurrency == DisplayCurrency.PLN) {
-        DisplayCurrency.EUR
-    } else {
-        DisplayCurrency.PLN
-    }
-    val secondaryAmount = if (secondaryCurrency == DisplayCurrency.PLN) {
-        summary.totalValuePln
-    } else {
-        summary.totalValueEur
-    }
-
-    val trendAccent: Color? = when {
-        summary.profitLossPln > 0.005 || summary.profitLossPercent > 0.05 -> ProfitEmerald
-        summary.profitLossPln < -0.005 || summary.profitLossPercent < -0.05 -> LossCoral
-        else -> null
-    }
+    val hasCards = summary.totalCopies > 0
     val animatedGlow by animateColorAsState(
-        targetValue = trendAccent ?: AmoledNeutralFallback,
+        targetValue = if (hasCards) CyanAccent else AmoledNeutralFallback,
         animationSpec = tween(durationMillis = 320),
         label = "portfolio_tile_glow"
     )
-    val borderColor = trendAccent?.copy(alpha = 0.28f) ?: VaultBorderSubtle
+    val borderColor = if (hasCards) CyanAccent.copy(alpha = 0.28f) else VaultBorderSubtle
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -523,216 +469,138 @@ private fun PortfolioSummaryCard(
                 .fillMaxWidth()
                 .amoledTileGradient(
                     glowColor = animatedGlow,
-                    hasAccent = trendAccent != null
+                    hasAccent = hasCards
                 )
         ) {
             Column(
                 modifier = Modifier.padding(16.dp)
             ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.portfolio_collection_label),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                            Icon(
+                                imageVector = if (isExpanded) VaultIcons.ExpandLess else VaultIcons.ExpandMore,
+                                contentDescription = if (isExpanded) "Zwiń szczegóły kolekcji" else "Rozwiń szczegóły kolekcji",
+                                tint = TextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                         Text(
-                            text = stringResource(R.string.portfolio_value_label),
+                            text = "${summary.totalCopies} szt.",
+                            style = MaterialTheme.typography.displaySmall,
+                            color = TextPrimary,
+                            modifier = Modifier.testTag("portfolio_total_cards")
+                        )
+                        Text(
+                            text = "${summary.uniqueCards} unikalnych kart",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
-                        Icon(
-                            imageVector = if (isExpanded) VaultIcons.ExpandLess else VaultIcons.ExpandMore,
-                            contentDescription = if (isExpanded) "Zwiń szczegóły kolekcji" else "Rozwiń szczegóły kolekcji",
-                            tint = TextMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    Text(
-                        text = Formatters.formatMoney(primaryAmount, preferredCurrency),
-                        style = MaterialTheme.typography.displaySmall,
-                        color = TextPrimary,
-                        modifier = Modifier.testTag("portfolio_total_value")
-                    )
-                }
-
-                IconButton(
-                    onClick = onRefreshClick,
-                    enabled = !syncStatus.isSyncing,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .border(1.dp, VaultBorder, CircleShape)
-                        .background(VaultSurfaceElevated, CircleShape)
-                        .testTag("refresh_prices_button")
-                ) {
-                    if (syncStatus.isSyncing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = CyanAccent
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "Odśwież ceny Cardmarket i NBP",
-                            tint = CyanAccent,
-                            modifier = Modifier.size(20.dp)
-                        )
                     }
                 }
-            }
 
-            AnimatedVisibility(
-                visible = isExpanded,
-                enter = expandVertically(),
-                exit = shrinkVertically()
-            ) {
-                Column(
-                    modifier = Modifier.padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                AnimatedVisibility(
+                    visible = isExpanded,
+                    enter = expandVertically(),
+                    exit = shrinkVertically()
                 ) {
-                    Text(
-                        text = "≈ ${Formatters.formatMoney(secondaryAmount, secondaryCurrency)} · NBP 1 EUR = ${Formatters.formatRate(summary.eurPlnRate)} zł · ${summary.priceType.label}",
-                        style = TabularNumberStyle.copy(
-                            fontSize = MaterialTheme.typography.bodySmall.fontSize
-                        ),
-                        color = TextSecondary
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        ProfitLossBadge(
-                            profitLossPln = summary.profitLossPln,
-                            profitLossPercent = summary.profitLossPercent,
-                            currency = preferredCurrency,
-                            eurPlnRate = summary.eurPlnRate
-                        )
-                        Text(
-                            text = "Koszt: ${Formatters.formatMoney(summary.totalCostPln, DisplayCurrency.PLN)}",
-                            style = TabularNumberStyle.copy(
-                                fontSize = MaterialTheme.typography.bodySmall.fontSize
-                            ),
-                            color = TextSecondary
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        StatPill(
-                            label = stringResource(R.string.portfolio_cards_total),
-                            value = summary.totalCopies.toString(),
-                            modifier = Modifier.weight(1f)
-                        )
-                        StatPill(
-                            label = stringResource(R.string.portfolio_unique_cards),
-                            value = summary.uniqueCards.toString(),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    if (summary.finishBreakdown.isNotEmpty()) {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            items(summary.finishBreakdown) { finish ->
-                                val tint = when (finish.variant) {
-                                    CardVariant.REVERSE_HOLO -> ReverseHoloViolet
-                                    CardVariant.HOLO -> CyanAccent
-                                    CardVariant.FIRST_EDITION -> AmberNotice
-                                    CardVariant.NORMAL -> TextSecondary
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = VaultSurfaceElevated,
-                                    border = BorderStroke(1.dp, VaultBorder)
-                                ) {
-                                    Text(
-                                        text = "${finish.variant.labelPl}: ${finish.count}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = tint,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (summary.rarityBreakdown.isNotEmpty()) {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            items(summary.rarityBreakdown) { item ->
-                                val isPromo = item.rarity.equals("Black Star Promos", ignoreCase = true)
-                                val isSpecial = isSpecialRarityBucket(item.rarity)
-                                val labelColor = when {
-                                    isPromo -> AmberNotice
-                                    isSpecial -> CyanAccent
-                                    else -> TextSecondary
-                                }
-                                val borderColor = when {
-                                    isPromo -> AmberNotice.copy(alpha = 0.5f)
-                                    isSpecial -> CyanAccent.copy(alpha = 0.45f)
-                                    else -> VaultBorder
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = VaultSurfaceHighest,
-                                    border = BorderStroke(1.dp, borderColor)
-                                ) {
-                                    Text(
-                                        text = "${item.rarity} · ${item.count}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = labelColor,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val syncLabel = if (syncStatus.isOfflineOrError) {
-                            "Ostatnie znane ceny: ${Formatters.formatTimestamp(summary.lastPriceSyncMillis)}"
-                        } else {
-                            "Sync: ${Formatters.formatTimestamp(summary.lastPriceSyncMillis)}"
-                        }
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (syncStatus.isOfflineOrError) {
-                                Icon(
-                                    imageVector = Icons.Filled.Warning,
-                                    contentDescription = "Tryb offline",
-                                    tint = AmberNotice,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            Text(
-                                text = syncLabel,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (syncStatus.isOfflineOrError) AmberNotice else TextMuted
+                            StatPill(
+                                label = stringResource(R.string.portfolio_cards_total),
+                                value = summary.totalCopies.toString(),
+                                modifier = Modifier.weight(1f)
+                            )
+                            StatPill(
+                                label = stringResource(R.string.portfolio_unique_cards),
+                                value = summary.uniqueCards.toString(),
+                                modifier = Modifier.weight(1f)
                             )
                         }
+
+                        if (summary.finishBreakdown.isNotEmpty()) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(summary.finishBreakdown) { finish ->
+                                    val tint = when (finish.variant) {
+                                        CardVariant.REVERSE_HOLO -> ReverseHoloViolet
+                                        CardVariant.HOLO -> CyanAccent
+                                        CardVariant.FIRST_EDITION -> AmberNotice
+                                        CardVariant.NORMAL -> TextSecondary
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = VaultSurfaceElevated,
+                                        border = BorderStroke(1.dp, VaultBorder)
+                                    ) {
+                                        Text(
+                                            text = "${finish.variant.labelPl}: ${finish.count}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = tint,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (summary.rarityBreakdown.isNotEmpty()) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(summary.rarityBreakdown) { item ->
+                                    val isPromo = item.rarity.contains("promo", ignoreCase = true)
+                                    val isSpecial = isSpecialRarityBucket(item.rarity)
+                                    val labelColor = when {
+                                        isPromo -> AmberNotice
+                                        isSpecial -> CyanAccent
+                                        else -> TextSecondary
+                                    }
+                                    val borderColorChip = when {
+                                        isPromo -> AmberNotice.copy(alpha = 0.5f)
+                                        isSpecial -> CyanAccent.copy(alpha = 0.45f)
+                                        else -> VaultBorder
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = VaultSurfaceHighest,
+                                        border = BorderStroke(1.dp, borderColorChip)
+                                    ) {
+                                        Text(
+                                            text = "${item.rarity} · ${item.count}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = labelColor,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
         }
     }
 }
@@ -774,15 +642,9 @@ private fun StatPill(
 @Composable
 private fun CollectionGridCardItem(
     grouped: GroupedCollectionCard,
-    currency: DisplayCurrency,
     showLanguageBadge: Boolean,
     onClick: () -> Unit
 ) {
-    val shownUnitPrice = if (currency == DisplayCurrency.PLN) {
-        grouped.unitDisplayPricePln
-    } else {
-        grouped.unitDisplayPriceEur
-    }
     val hasReverse = grouped.entries.any { it.item.variant == CardVariant.REVERSE_HOLO.name }
 
     Column(
@@ -858,11 +720,18 @@ private fun CollectionGridCardItem(
             }
         }
 
-        val hasPrice = grouped.unitDisplayPriceEur > 0.0
         Text(
-            text = if (hasPrice) Formatters.formatMoney(shownUnitPrice, currency) else "Brak wyceny",
+            text = grouped.card.name,
             style = MaterialTheme.typography.labelSmall,
-            color = if (hasPrice) ProfitEmerald else TextMuted,
+            color = TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = grouped.card.displayNumber,
+            style = TabularNumberStyle.copy(fontSize = 10.sp),
+            color = CyanAccent,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
@@ -872,9 +741,7 @@ private fun CollectionGridCardItem(
 
 @Composable
 private fun EmptyCollectionState(
-    summary: PortfolioSummary,
     spotlightCard: CardCatalogEntity?,
-    preferredCurrency: DisplayCurrency,
     onOpenSearch: () -> Unit,
     onOpenScanner: () -> Unit
 ) {
@@ -909,21 +776,6 @@ private fun EmptyCollectionState(
                 contentAlignment = Alignment.Center
             ) {
                 if (spotlightCard != null) {
-                    val unitEur = spotlightCard.priceEurForVariant(
-                        if (spotlightCard.hasNormal) CardVariant.NORMAL else CardVariant.HOLO,
-                        summary.priceType
-                    )
-                    val priceLabel = if (unitEur > 0.0) {
-                        val amount = if (preferredCurrency == DisplayCurrency.PLN) {
-                            unitEur * summary.eurPlnRate
-                        } else {
-                            unitEur
-                        }
-                        Formatters.formatMoney(amount, preferredCurrency)
-                    } else {
-                        "—"
-                    }
-
                     Row(
                         modifier = Modifier
                             .wrapContentWidth()
@@ -954,17 +806,14 @@ private fun EmptyCollectionState(
                             Text(
                                 text = spotlightCard.displayNumber,
                                 style = TabularNumberStyle.copy(fontSize = 13.sp),
-                                color = TextSecondary,
+                                color = CyanAccent,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = priceLabel,
-                                style = TabularNumberStyle.copy(
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = TextPrimary,
+                                text = spotlightCard.normalizedRarityBucket(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -995,20 +844,6 @@ private fun EmptyCollectionState(
             color = TextSecondary,
             textAlign = TextAlign.Center
         )
-
-        Spacer(modifier = Modifier.height(10.dp))
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = VaultSurface,
-            border = BorderStroke(1.dp, VaultBorder)
-        ) {
-            Text(
-                text = "NBP · 1 EUR = ${Formatters.formatRate(summary.eurPlnRate)} zł",
-                style = MaterialTheme.typography.labelMedium,
-                color = TextSecondary,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-            )
-        }
 
         Spacer(modifier = Modifier.height(24.dp))
 

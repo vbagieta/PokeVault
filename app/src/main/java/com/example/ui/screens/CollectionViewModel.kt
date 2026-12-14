@@ -9,10 +9,8 @@ import com.example.data.repository.PokeVaultRepository
 import com.example.domain.model.CardCondition
 import com.example.domain.model.CardLanguage
 import com.example.domain.model.CardVariant
-import com.example.domain.model.DisplayCurrency
 import com.example.domain.model.GroupedCollectionCard
 import com.example.domain.model.PortfolioSummary
-import com.example.domain.model.SyncStatus
 import com.example.domain.model.cardLanguage
 import com.example.domain.model.isSpecialRarityBucket
 import com.example.domain.model.normalizedRarityBucket
@@ -29,8 +27,7 @@ import kotlinx.coroutines.launch
 enum class CollectionLanguageFilter(val label: String) {
     ALL("Wszystkie"),
     EN("EN"),
-    JA("JA"),
-    ZH("ZH")
+    JA("JA")
 }
 
 enum class CollectionCardsFilter(val label: String) {
@@ -42,11 +39,9 @@ enum class CollectionCardsFilter(val label: String) {
 }
 
 enum class CollectionCardsSort(val label: String, val shortLabel: String) {
-    DEFAULT("Domyślnie (wartość)", "Wartość"),
+    DEFAULT("Domyślnie (ostatnio dodane)", "Ostatnie"),
     RARITY_ASC("Rzadkość rosnąco", "Rzadkość ↑"),
     RARITY_DESC("Rzadkość malejąco", "Rzadkość ↓"),
-    PRICE_ASC("Cena rosnąco", "Cena ↑"),
-    PRICE_DESC("Cena malejąco", "Cena ↓"),
     NUMBER("Numer karty", "Numer")
 }
 
@@ -58,11 +53,9 @@ data class CollectionUiState(
     val languageFilter: CollectionLanguageFilter = CollectionLanguageFilter.ALL,
     val cardsFilter: CollectionCardsFilter = CollectionCardsFilter.ALL,
     val cardsSort: CollectionCardsSort = CollectionCardsSort.DEFAULT,
-    val preferredCurrency: DisplayCurrency = DisplayCurrency.PLN,
     val selectedCardId: String? = null,
     val cardToAdd: CardCatalogEntity? = null,
     val editingEntry: CollectionItemEntity? = null,
-    val syncStatus: SyncStatus = SyncStatus(),
     val emptySpotlightCard: CardCatalogEntity? = null
 ) {
     val hasAnyCards: Boolean get() = allCards.isNotEmpty()
@@ -94,23 +87,12 @@ class CollectionViewModel(
                     }
                 }
         }
-        viewModelScope.launch {
-            repository.observeGroupedCollection().collect { groupedList ->
-                val unpricedCards = groupedList
-                    .map { it.card }
-                    .filter { it.priceUpdatedAt == 0L }
-                if (unpricedCards.isNotEmpty()) {
-                    repository.hydrateCardsMissingPrices(unpricedCards)
-                }
-            }
-        }
     }
 
     val uiState: StateFlow<CollectionUiState> = combine(
         repository.observePortfolioSummary(),
         repository.observeGroupedCollection(),
         repository.prefsFlow,
-        repository.syncStatus,
         selectedCardId,
         cardToAddFlow,
         editingEntry,
@@ -123,14 +105,13 @@ class CollectionViewModel(
         @Suppress("UNCHECKED_CAST")
         val allCards = values[1] as List<GroupedCollectionCard>
         val prefs = values[2] as com.example.data.local.VaultPrefsSnapshot
-        val sync = values[3] as SyncStatus
-        val selId = values[4] as String?
-        val addCard = values[5] as CardCatalogEntity?
-        val editItem = values[6] as CollectionItemEntity?
-        val spotlight = values[7] as CardCatalogEntity?
-        val langFilter = values[8] as CollectionLanguageFilter
-        val filter = values[9] as CollectionCardsFilter
-        val sort = values[10] as CollectionCardsSort
+        val selId = values[3] as String?
+        val addCard = values[4] as CardCatalogEntity?
+        val editItem = values[5] as CollectionItemEntity?
+        val spotlight = values[6] as CardCatalogEntity?
+        val langFilter = values[7] as CollectionLanguageFilter
+        val filter = values[8] as CollectionCardsFilter
+        val sort = values[9] as CollectionCardsSort
 
         val availableLanguages = prefs.orderedEnabledLanguages()
         val effectiveLanguageFilter = if (
@@ -156,11 +137,9 @@ class CollectionViewModel(
             languageFilter = effectiveLanguageFilter,
             cardsFilter = filter,
             cardsSort = sort,
-            preferredCurrency = prefs.preferredCurrency,
             selectedCardId = selId,
             cardToAdd = addCard,
             editingEntry = editItem,
-            syncStatus = sync,
             emptySpotlightCard = spotlight
         )
     }.stateIn(
@@ -181,37 +160,16 @@ class CollectionViewModel(
         cardsSortFlow.value = sort
     }
 
-    fun toggleCurrency() {
-        viewModelScope.launch {
-            val next = if (uiState.value.preferredCurrency == DisplayCurrency.PLN) {
-                DisplayCurrency.EUR
-            } else {
-                DisplayCurrency.PLN
-            }
-            repository.setPreferredCurrency(next)
-        }
-    }
-
     fun selectCard(cardId: String?) {
         selectedCardId.value = cardId
         if (cardId == null) {
             cardToAddFlow.value = null
             editingEntry.value = null
-        } else {
-            viewModelScope.launch {
-                repository.fetchCardDetailAndCache(cardId)
-            }
         }
     }
 
     fun startAddCard(card: CardCatalogEntity) {
         cardToAddFlow.value = card
-        viewModelScope.launch {
-            val fresh = repository.fetchCardDetailAndCache(card.cardId)
-            if (fresh != null && cardToAddFlow.value?.cardId == card.cardId) {
-                cardToAddFlow.value = fresh
-            }
-        }
     }
 
     fun dismissAddCard() {
@@ -222,17 +180,14 @@ class CollectionViewModel(
         card: CardCatalogEntity,
         variant: CardVariant,
         condition: CardCondition,
-        quantity: Int,
-        purchasePricePln: Double
+        quantity: Int
     ) {
         viewModelScope.launch {
             repository.addCardToCollection(
                 card = card,
                 variant = variant,
                 condition = condition,
-                quantity = quantity,
-                purchasePricePln = purchasePricePln,
-                queuePriceFetch = true
+                quantity = quantity
             )
             cardToAddFlow.value = null
         }
@@ -246,11 +201,10 @@ class CollectionViewModel(
         entryId: Long,
         variant: CardVariant,
         condition: CardCondition,
-        quantity: Int,
-        purchasePricePln: Double
+        quantity: Int
     ) {
         viewModelScope.launch {
-            repository.updateCollectionEntry(entryId, variant, condition, quantity, purchasePricePln)
+            repository.updateCollectionEntry(entryId, variant, condition, quantity)
             editingEntry.value = null
         }
     }
@@ -267,12 +221,6 @@ class CollectionViewModel(
         }
     }
 
-    fun manualRefreshPrices() {
-        viewModelScope.launch {
-            repository.syncPricesAndRates(force = true)
-        }
-    }
-
     private fun isFilterAllowedForLanguages(
         filter: CollectionLanguageFilter,
         enabled: List<CardLanguage>
@@ -280,7 +228,6 @@ class CollectionViewModel(
         CollectionLanguageFilter.ALL -> true
         CollectionLanguageFilter.EN -> CardLanguage.ENGLISH in enabled
         CollectionLanguageFilter.JA -> CardLanguage.JAPANESE in enabled
-        CollectionLanguageFilter.ZH -> CardLanguage.CHINESE in enabled
     }
 
     class Factory(private val repository: PokeVaultRepository) : ViewModelProvider.Factory {
@@ -302,7 +249,6 @@ internal fun applyCollectionFilterAndSort(
             CollectionLanguageFilter.ALL -> true
             CollectionLanguageFilter.EN -> grouped.card.cardLanguage() == CardLanguage.ENGLISH
             CollectionLanguageFilter.JA -> grouped.card.cardLanguage() == CardLanguage.JAPANESE
-            CollectionLanguageFilter.ZH -> grouped.card.cardLanguage() == CardLanguage.CHINESE
         }
         val matchesVariantOrRarity = when (filter) {
             CollectionCardsFilter.ALL -> true
@@ -328,22 +274,6 @@ internal fun applyCollectionFilterAndSort(
         }
         CollectionCardsSort.RARITY_DESC -> filtered.sortedWith { a, b ->
             CardSortUtils.compareByRarityDesc(a.card, b.card)
-        }
-        CollectionCardsSort.PRICE_ASC -> filtered.sortedWith { a, b ->
-            CardSortUtils.comparePositivePricesAsc(
-                priceA = a.unitDisplayPriceEur,
-                priceB = b.unitDisplayPriceEur,
-                cardA = a.card,
-                cardB = b.card
-            )
-        }
-        CollectionCardsSort.PRICE_DESC -> filtered.sortedWith { a, b ->
-            CardSortUtils.comparePositivePricesDesc(
-                priceA = a.unitDisplayPriceEur,
-                priceB = b.unitDisplayPriceEur,
-                cardA = a.card,
-                cardB = b.card
-            )
         }
     }
 }

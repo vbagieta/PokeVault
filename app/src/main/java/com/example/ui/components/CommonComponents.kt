@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,28 +23,19 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
-import com.example.ui.theme.VaultIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -71,7 +61,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -81,38 +70,29 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.data.local.CardCatalogEntity
 import com.example.data.local.CollectionItemEntity
+import com.example.data.local.SealedProductEntity
 import com.example.data.local.SetEntity
 import com.example.domain.model.CardCondition
 import com.example.domain.model.CardLanguage
 import com.example.domain.model.CardVariant
-import com.example.domain.model.CardmarketPriceType
-import com.example.domain.model.DisplayCurrency
-import com.example.domain.model.GroupedCollectionCard
 import com.example.domain.model.availableVariants
 import com.example.domain.model.highResImageUrl
-import com.example.domain.model.languageBadgeLabel
 import com.example.domain.model.logoImageUrl
 import com.example.domain.model.normalizedRarityBucket
-import com.example.domain.model.priceEurForVariant
 import com.example.domain.model.symbolImageUrl
 import com.example.domain.model.thumbnailImageUrl
 import com.example.ui.theme.CyanAccent
-import com.example.ui.theme.LossCoral
-import com.example.ui.theme.LossCoralBg
 import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.ProfitEmerald
-import com.example.ui.theme.ProfitEmeraldBg
-import com.example.ui.theme.ReverseHoloViolet
 import com.example.ui.theme.TabularNumberStyle
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VaultBorder
 import com.example.ui.theme.VaultBorderSubtle
+import com.example.ui.theme.VaultIcons
 import com.example.ui.theme.VaultSurface
 import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultSurfaceHighest
-import com.example.ui.util.Formatters
 import com.example.ui.util.SetImageColorExtractor
 import kotlinx.coroutines.launch
 
@@ -241,8 +221,6 @@ fun FloatingVaultNavBar(
 fun VaultTopHeader(
     title: String,
     subtitle: String? = null,
-    currency: DisplayCurrency? = null,
-    onToggleCurrency: (() -> Unit)? = null,
     extraAction: (@Composable () -> Unit)? = null,
     onOpenSettings: () -> Unit
 ) {
@@ -277,30 +255,6 @@ fun VaultTopHeader(
         ) {
             if (extraAction != null) {
                 extraAction()
-            }
-
-            if (currency != null && onToggleCurrency != null) {
-                Surface(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onToggleCurrency() }
-                        .testTag("currency_toggle_button"),
-                    shape = RoundedCornerShape(10.dp),
-                    color = VaultSurface,
-                    border = BorderStroke(1.dp, VaultBorder)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = currency.code,
-                            style = TabularNumberStyle.copy(
-                                fontSize = MaterialTheme.typography.labelMedium.fontSize,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = TextPrimary
-                        )
-                    }
-                }
             }
 
             IconButton(
@@ -506,6 +460,80 @@ fun CardArtwork(
 }
 
 @Composable
+fun SealedArtwork(
+    sealed: SealedProductEntity,
+    modifier: Modifier = Modifier
+) {
+    val url = sealed.imageUrl?.takeIf { it.isNotBlank() }
+    val context = LocalContext.current
+
+    Box(
+        modifier = modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(VaultSurfaceElevated, ObsidianBg)
+                )
+            )
+            .border(1.dp, VaultBorder, RoundedCornerShape(10.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (url != null) {
+            val request = remember(url, context) {
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .crossfade(true)
+                    .build()
+            }
+            SubcomposeAsyncImage(
+                model = request,
+                contentDescription = sealed.name,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(8.dp),
+                loading = {
+                    SealedFallbackPlaceholder(sealed = sealed)
+                },
+                error = {
+                    SealedFallbackPlaceholder(sealed = sealed)
+                }
+            )
+        } else {
+            SealedFallbackPlaceholder(sealed = sealed)
+        }
+    }
+}
+
+@Composable
+private fun SealedFallbackPlaceholder(sealed: SealedProductEntity) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(8.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = sealed.setCode,
+            style = MaterialTheme.typography.labelSmall,
+            color = CyanAccent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = sealed.name,
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            color = TextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
 fun SetIconBadge(
     set: SetEntity,
     modifier: Modifier = Modifier,
@@ -659,58 +687,15 @@ private fun CardFallbackPlaceholder(card: CardCatalogEntity) {
     }
 }
 
-@Composable
-fun ProfitLossBadge(
-    profitLossPln: Double,
-    profitLossPercent: Double,
-    currency: DisplayCurrency,
-    eurPlnRate: Double,
-    compact: Boolean = false
-) {
-    val isProfit = profitLossPln >= 0.0
-    val fg = if (isProfit) ProfitEmerald else LossCoral
-    val bg = if (isProfit) ProfitEmeraldBg else LossCoralBg
-    val displayAmount = if (currency == DisplayCurrency.PLN) {
-        profitLossPln
-    } else if (eurPlnRate > 0.0) {
-        profitLossPln / eurPlnRate
-    } else {
-        0.0
-    }
-
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = bg,
-        border = BorderStroke(1.dp, fg.copy(alpha = 0.35f))
-    ) {
-        Text(
-            text = if (compact) {
-                Formatters.formatSignedPercent(profitLossPercent)
-            } else {
-                "${Formatters.formatSignedMoney(displayAmount, currency)} (${Formatters.formatSignedPercent(profitLossPercent)})"
-            },
-            style = TabularNumberStyle.copy(
-                fontSize = MaterialTheme.typography.labelMedium.fontSize,
-                fontWeight = FontWeight.SemiBold
-            ),
-            color = fg,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            maxLines = 1
-        )
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddOrEditCardSheet(
     card: CardCatalogEntity,
-    eurPlnRate: Double,
-    priceType: CardmarketPriceType = CardmarketPriceType.TREND,
     initialEntry: CollectionItemEntity? = null,
     title: String = if (initialEntry == null) "Dodaj do kolekcji" else "Edytuj egzemplarz",
     showLanguageBadge: Boolean = true,
     onDismiss: () -> Unit,
-    onConfirm: (variant: CardVariant, condition: CardCondition, quantity: Int, purchasePricePln: Double) -> Unit
+    onConfirm: (variant: CardVariant, condition: CardCondition, quantity: Int) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val availableVariants = remember(card, initialEntry) {
@@ -739,25 +724,9 @@ fun AddOrEditCardSheet(
     var quantity by remember(initialEntry) {
         mutableIntStateOf(initialEntry?.quantity?.coerceAtLeast(1) ?: 1)
     }
-    var purchasePriceInput by remember(initialEntry) {
-        mutableStateOf(
-            if (initialEntry != null && initialEntry.purchasePricePln > 0.0) {
-                initialEntry.purchasePricePln.toString()
-            } else {
-                ""
-            }
-        )
-    }
 
-    val liveUnitEur = card.priceEurForVariant(selectedVariant, priceType)
-    val liveUnitPln = liveUnitEur * eurPlnRate
     val normalizedRarity = card.normalizedRarityBucket()
-    val sheetLangLabel = when (card.language.lowercase()) {
-        "ja" -> "JP"
-        "zh-tw" -> "ZH · TW"
-        "zh-cn" -> "ZH · CN"
-        else -> "EN"
-    }
+    val sheetLangLabel = if (card.language.equals("ja", ignoreCase = true)) "JP" else "EN"
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -862,20 +831,6 @@ fun AddOrEditCardSheet(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = if (liveUnitEur > 0.0) {
-                                "Cardmarket ${priceType.shortLabel}: ${Formatters.formatMoney(liveUnitPln, DisplayCurrency.PLN)} · ${Formatters.formatMoney(liveUnitEur, DisplayCurrency.EUR)}"
-                            } else {
-                                "Cardmarket ${priceType.shortLabel}: Brak wyceny"
-                            },
-                            style = TabularNumberStyle.copy(
-                                fontSize = MaterialTheme.typography.labelMedium.fontSize,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = if (liveUnitEur > 0.0) ProfitEmerald else TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
             }
@@ -902,7 +857,7 @@ fun AddOrEditCardSheet(
                 }
                 if (!card.hasReverse) {
                     Text(
-                        text = "Wariant Reverse Holo nie występuje dla tej karty w katalogu TCGdex.",
+                        text = "Wariant Reverse Holo nie występuje dla tej karty w katalogu kart.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextMuted
                     )
@@ -937,102 +892,58 @@ fun AddOrEditCardSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Bottom
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Text(
+                    text = "Ilość egzemplarzy",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextSecondary
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AmoledBlack,
+                    border = BorderStroke(1.dp, VaultBorder),
+                    modifier = Modifier.height(52.dp)
                 ) {
-                    Text(
-                        text = "Cena zakupu (PLN / szt.)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    OutlinedTextField(
-                        value = purchasePriceInput,
-                        onValueChange = { raw ->
-                            val filtered = raw.replace(',', '.').filter { it.isDigit() || it == '.' }
-                            if (filtered.count { it == '.' } <= 1) {
-                                purchasePriceInput = filtered
-                            }
-                        },
-                        placeholder = { Text("0.00", style = TabularNumberStyle, color = TextMuted) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        textStyle = TabularNumberStyle.copy(color = TextPrimary),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = TextPrimary,
-                            unfocusedBorderColor = VaultBorder,
-                            focusedContainerColor = AmoledBlack,
-                            unfocusedContainerColor = AmoledBlack,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .testTag("purchase_price_input")
-                    )
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.Start,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "Ilość",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextSecondary
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = AmoledBlack,
-                        border = BorderStroke(1.dp, VaultBorder),
-                        modifier = Modifier.height(56.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.padding(horizontal = 4.dp)
+                        IconButton(
+                            onClick = { if (quantity > 1) quantity-- },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("qty_minus_button")
                         ) {
-                            IconButton(
-                                onClick = { if (quantity > 1) quantity-- },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("qty_minus_button")
-                            ) {
-                                Icon(
-                                    imageVector = VaultIcons.Remove,
-                                    contentDescription = "Zmniejsz ilość",
-                                    tint = if (quantity > 1) TextPrimary else TextMuted
-                                )
-                            }
-                            Text(
-                                text = quantity.toString(),
-                                style = TabularNumberStyle.copy(
-                                    fontSize = MaterialTheme.typography.titleMedium.fontSize,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = TextPrimary,
-                                modifier = Modifier.width(28.dp),
-                                textAlign = TextAlign.Center
+                            Icon(
+                                imageVector = VaultIcons.Remove,
+                                contentDescription = "Zmniejsz ilość",
+                                tint = if (quantity > 1) TextPrimary else TextMuted
                             )
-                            IconButton(
-                                onClick = { quantity++ },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("qty_plus_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Add,
-                                    contentDescription = "Zwiększ ilość",
-                                    tint = TextPrimary
-                                )
-                            }
+                        }
+                        Text(
+                            text = quantity.toString(),
+                            style = TabularNumberStyle.copy(
+                                fontSize = MaterialTheme.typography.titleMedium.fontSize,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = TextPrimary,
+                            modifier = Modifier.width(32.dp),
+                            textAlign = TextAlign.Center
+                        )
+                        IconButton(
+                            onClick = { quantity++ },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("qty_plus_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = "Zwiększ ilość",
+                                tint = TextPrimary
+                            )
                         }
                     }
                 }
@@ -1040,8 +951,7 @@ fun AddOrEditCardSheet(
 
             Button(
                 onClick = {
-                    val parsedPrice = purchasePriceInput.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-                    onConfirm(selectedVariant, selectedCondition, quantity, parsedPrice)
+                    onConfirm(selectedVariant, selectedCondition, quantity)
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = TextPrimary,
@@ -1102,275 +1012,6 @@ private fun SheetSelectableChip(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun CardDetailSheet(
-    groupedCard: GroupedCollectionCard,
-    preferredCurrency: DisplayCurrency,
-    eurPlnRate: Double,
-    priceType: CardmarketPriceType = CardmarketPriceType.TREND,
-    onDismiss: () -> Unit,
-    onEditEntry: (CollectionItemEntity) -> Unit,
-    onDeleteEntry: (Long) -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val card = groupedCard.card
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = VaultSurface,
-        contentColor = TextPrimary
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = card.name,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = TextPrimary
-                    )
-                    val langTag = card.languageBadgeLabel()?.let { " · $it" }.orEmpty()
-                    Text(
-                        text = "${card.setName} · ${card.displayNumber} · ${card.rarity}$langTag",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = CyanAccent
-                    )
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Zamknij szczegóły",
-                        tint = TextSecondary
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                CardArtwork(
-                    card = card,
-                    highRes = true,
-                    modifier = Modifier.width(126.dp)
-                )
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = VaultSurfaceElevated,
-                        border = BorderStroke(1.dp, VaultBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "Łączna wycena (${groupedCard.totalQuantity} szt.)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
-                            val shownTotal = if (preferredCurrency == DisplayCurrency.PLN) {
-                                groupedCard.totalValuePln
-                            } else {
-                                groupedCard.totalValueEur
-                            }
-                            Text(
-                                text = Formatters.formatMoney(shownTotal, preferredCurrency),
-                                style = TabularNumberStyle.copy(
-                                    fontSize = MaterialTheme.typography.titleLarge.fontSize,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = TextPrimary
-                            )
-                            ProfitLossBadge(
-                                profitLossPln = groupedCard.profitLossPln,
-                                profitLossPercent = groupedCard.profitLossPercent,
-                                currency = preferredCurrency,
-                                eurPlnRate = eurPlnRate
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = VaultSurfaceElevated,
-                        border = BorderStroke(1.dp, VaultBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            val stdEur = if (priceType == CardmarketPriceType.LOW) {
-                                card.lowEur ?: card.trendEur ?: 0.0
-                            } else {
-                                card.trendEur ?: card.lowEur ?: 0.0
-                            }
-                            val holoEur = if (priceType == CardmarketPriceType.LOW) {
-                                card.lowHoloEur ?: card.lowEur ?: card.trendHoloEur
-                            } else {
-                                card.trendHoloEur ?: card.lowHoloEur
-                            }
-                            Text(
-                                text = "Cardmarket ${priceType.shortLabel}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
-                            Text(
-                                text = "Std: ${Formatters.formatMoney(stdEur * eurPlnRate, DisplayCurrency.PLN)} · €${String.format("%.2f", stdEur)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextPrimary
-                            )
-                            if (holoEur != null && holoEur > 0.0) {
-                                Text(
-                                    text = "Holo/Rev: ${Formatters.formatMoney(holoEur * eurPlnRate, DisplayCurrency.PLN)} · €${String.format("%.2f", holoEur)}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = ReverseHoloViolet
-                                )
-                            }
-                            Text(
-                                text = "Aktualizacja: ${Formatters.formatTimestamp(card.priceUpdatedAt)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextMuted
-                            )
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(color = VaultBorder)
-
-            Text(
-                text = "Posiadane egzemplarze i warianty (${groupedCard.entries.size})",
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary
-            )
-
-            groupedCard.entries.forEach { detail ->
-                val entry = detail.item
-                val variant = runCatching { CardVariant.valueOf(entry.variant) }.getOrDefault(CardVariant.NORMAL)
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = VaultSurfaceElevated,
-                    border = BorderStroke(1.dp, VaultBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = VaultSurfaceHighest,
-                                    border = BorderStroke(1.dp, VaultBorder)
-                                ) {
-                                    Text(
-                                        text = "${variant.labelPl} · ${entry.condition}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (variant == CardVariant.REVERSE_HOLO) ReverseHoloViolet else CyanAccent,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "×${entry.quantity}",
-                                    style = TabularNumberStyle.copy(
-                                        fontSize = MaterialTheme.typography.labelMedium.fontSize,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = TextPrimary
-                                )
-                            }
-
-                            val shownVal = if (preferredCurrency == DisplayCurrency.PLN) {
-                                detail.totalValuePln
-                            } else {
-                                detail.totalValueEur
-                            }
-                            Text(
-                                text = "Wycena: ${Formatters.formatMoney(shownVal, preferredCurrency)} · Zakup: ${Formatters.formatMoney(entry.purchasePricePln, DisplayCurrency.PLN)}/szt.",
-                                style = TabularNumberStyle.copy(
-                                    fontSize = MaterialTheme.typography.bodySmall.fontSize
-                                ),
-                                color = TextSecondary
-                            )
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = { onEditEntry(entry) },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("edit_entry_${entry.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = "Edytuj egzemplarz",
-                                    tint = CyanAccent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = { onDeleteEntry(entry.id) },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("delete_entry_${entry.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Delete,
-                                    contentDescription = "Usuń egzemplarz",
-                                    tint = LossCoral,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            OutlinedButton(
-                onClick = onDismiss,
-                border = BorderStroke(1.dp, VaultBorder),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Zamknij", color = TextPrimary)
             }
         }
     }
