@@ -66,7 +66,9 @@ import com.example.ui.components.AmoledNeutralFallback
 import com.example.ui.components.VaultTopHeader
 import com.example.ui.components.amoledTileGradient
 import com.example.ui.theme.CyanAccent
+import com.example.ui.theme.LossCoral
 import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.ProfitEmerald
 import com.example.ui.theme.TabularNumberStyle
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -87,6 +89,12 @@ fun ChartScreen(
     val selectedPoint = state.selectedPointIndex?.let { idx ->
         state.points.getOrNull(idx)
     }
+    val activePoint = selectedPoint ?: state.points.lastOrNull()
+    val valueAccentColor = when {
+        activePoint != null && activePoint.isProfit -> ProfitEmerald
+        activePoint != null && activePoint.isLoss -> LossCoral
+        else -> Color.White
+    }
 
     Column(
         modifier = Modifier
@@ -96,7 +104,7 @@ fun ChartScreen(
     ) {
         VaultTopHeader(
             title = "Wykres kolekcji",
-            subtitle = "Historia liczby kart w kolekcji",
+            subtitle = "Codzienne snapshoty wartości i ilości",
             onOpenSettings = onNavigateToSettings
         )
 
@@ -111,7 +119,10 @@ fun ChartScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Selected Day Inspection Card
-            SelectedPointCard(point = selectedPoint)
+            SelectedPointCard(
+                point = selectedPoint,
+                metric = state.selectedMetric
+            )
 
             // Interactive Line / Area Chart Canvas
             Surface(
@@ -130,7 +141,7 @@ fun ChartScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Brak snapshotów historycznych. Dodaj karty do kolekcji, aby rozpocząć zapis dzienny.",
+                            text = "Brak snapshotów historycznych. Dodaj karty lub zsynchronizuj ceny w Ustawieniach, aby rozpocząć zapis dzienny.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary,
                             textAlign = TextAlign.Center
@@ -139,6 +150,8 @@ fun ChartScreen(
                 } else {
                     CollectionHistoryCanvas(
                         points = state.points,
+                        metric = state.selectedMetric,
+                        valueAccentColor = valueAccentColor,
                         selectedIndex = state.selectedPointIndex,
                         onSelectIndex = viewModel::selectPoint,
                         modifier = Modifier
@@ -148,7 +161,7 @@ fun ChartScreen(
                 }
             }
 
-            // Time range selector: 7d, 30d, 90d, Od początku
+            // Time range selector: 7d, 1m, 3m, Od początku
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -250,12 +263,16 @@ fun ChartScreen(
                                         color = TextPrimary
                                     )
                                     Text(
-                                        text = "${pt.totalCardsCount} szt.",
+                                        text = if (pt.totalValuePln > 0.0) {
+                                            "${Formatters.formatPln(pt.totalValuePln)} · ${pt.totalCardsCount} szt."
+                                        } else {
+                                            "${pt.totalCardsCount} szt."
+                                        },
                                         style = TabularNumberStyle.copy(
                                             fontSize = MaterialTheme.typography.labelLarge.fontSize,
                                             fontWeight = FontWeight.SemiBold
                                         ),
-                                        color = CyanAccent
+                                        color = if (pt.totalValuePln > 0.0) ProfitEmerald else CyanAccent
                                     )
                                 }
                             }
@@ -269,15 +286,33 @@ fun ChartScreen(
 
 @Composable
 private fun SelectedPointCard(
-    point: ChartPoint?
+    point: ChartPoint?,
+    metric: ChartMetric
 ) {
-    val accent: Color? = if (point != null && point.totalCardsCount > 0) CyanAccent else null
+    val isValueMode = metric == ChartMetric.VALUE_PLN
+    val hasCost = point?.hasCostBasis == true
+    val isProfit = point?.isProfit == true
+    val isLoss = point?.isLoss == true
+    val pnl = point?.profitLossPln ?: 0.0
+    val pnlPct = point?.profitLossPercent
+    val glowColor = when {
+        isValueMode && isProfit -> ProfitEmerald
+        isValueMode && isLoss -> LossCoral
+        isValueMode -> Color.White
+        else -> CyanAccent
+    }
+    val hasAccent = point != null && (point.totalCardsCount > 0 || point.totalValuePln > 0.0)
     val animatedGlow by animateColorAsState(
-        targetValue = accent ?: AmoledNeutralFallback,
+        targetValue = glowColor,
         animationSpec = tween(durationMillis = 320),
         label = "chart_summary_tile_glow"
     )
-    val borderColor = accent?.copy(alpha = 0.28f) ?: VaultBorderSubtle
+    val borderColor = when {
+        isValueMode && isProfit -> ProfitEmerald.copy(alpha = 0.42f)
+        isValueMode && isLoss -> LossCoral.copy(alpha = 0.42f)
+        isValueMode -> Color.White.copy(alpha = 0.24f)
+        else -> CyanAccent.copy(alpha = 0.35f)
+    }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -290,7 +325,7 @@ private fun SelectedPointCard(
                 .fillMaxWidth()
                 .amoledTileGradient(
                     glowColor = animatedGlow,
-                    hasAccent = accent != null
+                    hasAccent = hasAccent
                 )
         ) {
             if (point == null) {
@@ -308,19 +343,54 @@ private fun SelectedPointCard(
                     Text(
                         text = "Snapshot: ${point.displayDate}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = CyanAccent
+                        color = when {
+                            isValueMode && isProfit -> ProfitEmerald
+                            isValueMode && isLoss -> LossCoral
+                            else -> TextSecondary
+                        }
                     )
                     Text(
-                        text = "${point.totalCardsCount} szt.",
+                        text = if (isValueMode) {
+                            Formatters.formatPln(point.totalValuePln)
+                        } else {
+                            "${point.totalCardsCount} szt."
+                        },
                         style = MaterialTheme.typography.headlineMedium.merge(TabularNumberStyle),
-                        color = TextPrimary,
+                        color = when {
+                            isValueMode && isProfit -> ProfitEmerald
+                            isValueMode && isLoss -> LossCoral
+                            else -> TextPrimary
+                        },
                         modifier = Modifier.testTag("chart_selected_value")
                     )
-                    Text(
-                        text = "Łączna liczba egzemplarzy kart w kolekcji",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted
-                    )
+                    if (isValueMode && (hasCost || isProfit)) {
+                        val sign = if (pnl > 0.005) "+" else ""
+                        val pctText = pnlPct?.let {
+                            val pSign = if (it > 0.0) "+" else ""
+                            " ($pSign${String.format(java.util.Locale.US, "%.1f", it)}%)"
+                        }.orEmpty()
+                        val costPart = if (hasCost) " · Koszt: ${Formatters.formatPln(point.totalCostPln)}" else ""
+                        val pnlLabel = if (isLoss) "Strata" else "Zysk"
+                        Text(
+                            text = "$pnlLabel: $sign${Formatters.formatPln(pnl)}$pctText$costPart",
+                            style = TabularNumberStyle.copy(
+                                fontSize = MaterialTheme.typography.labelMedium.fontSize,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = when {
+                                isProfit -> ProfitEmerald
+                                isLoss -> LossCoral
+                                else -> TextPrimary
+                            }
+                        )
+                    }
+                    if (!isValueMode) {
+                        Text(
+                            text = "Wartość kolekcji: ${Formatters.formatPln(point.totalValuePln)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted
+                        )
+                    }
                 }
             }
         }
@@ -330,16 +400,19 @@ private fun SelectedPointCard(
 @Composable
 private fun CollectionHistoryCanvas(
     points: List<ChartPoint>,
+    metric: ChartMetric,
+    valueAccentColor: Color,
     selectedIndex: Int?,
     onSelectIndex: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val values = points.map { it.totalCardsCount.toDouble() }
+    val isValueMode = metric == ChartMetric.VALUE_PLN
+    val values = points.map { if (isValueMode) it.totalValuePln else it.totalCardsCount.toDouble() }
     val minVal = values.minOrNull() ?: 0.0
     val maxVal = values.maxOrNull() ?: 0.0
     val hasRange = (maxVal - minVal) > 0.001
 
-    val lineColor = CyanAccent
+    val lineColor = if (isValueMode) valueAccentColor else CyanAccent
 
     Column(modifier = modifier) {
         Row(
@@ -347,13 +420,13 @@ private fun CollectionHistoryCanvas(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "${maxVal.roundToInt()} szt.",
+                text = if (isValueMode) Formatters.formatPln(maxVal) else "${maxVal.roundToInt()} szt.",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextMuted
             )
             if (hasRange) {
                 Text(
-                    text = "min: ${minVal.roundToInt()} szt.",
+                    text = if (isValueMode) "min: ${Formatters.formatPln(minVal)}" else "min: ${minVal.roundToInt()} szt.",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextMuted
                 )

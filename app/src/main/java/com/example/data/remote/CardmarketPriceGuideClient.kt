@@ -1,0 +1,273 @@
+package com.example.data.remote
+
+import com.squareup.moshi.JsonReader
+import com.squareup.moshi.Moshi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okio.buffer
+import okio.source
+import java.io.BufferedReader
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class CardmarketPriceEntry(
+    val idProduct: Long,
+    val trendEur: Double?,
+    val trendHoloEur: Double?,
+    val avg7Eur: Double?,
+    val lowEur: Double?,
+    val lowHoloEur: Double?
+) {
+    val hasAnyPrice: Boolean
+        get() = listOf(trendEur, trendHoloEur, avg7Eur, lowEur, lowHoloEur)
+            .any { it != null && it > 0.0 }
+}
+
+data class CardmarketPriceGuideResult(
+    val createdAt: String?,
+    val remoteVersionTag: String?,
+    val notModified: Boolean = false,
+    val pricesByProductId: Map<Long, CardmarketPriceEntry> = emptyMap()
+)
+
+/**
+ * Streaming client for the official daily Cardmarket Pokémon price guide JSON:
+ * https://downloads.s3.cardmarket.com/productCatalog/priceGuide/price_guide_6.json
+ *
+ * Uses Moshi [JsonReader] streaming so only entries matching [targetProductIds] are kept in RAM.
+ */
+class CardmarketPriceGuideClient(
+    private val moshi: Moshi
+) {
+    private val nbpAdapter by lazy { moshi.adapter(NbpRateTableDto::class.java) }
+
+    suspend fun fetchEurPlnRate(): Double? = withContext(Dispatchers.IO) {
+        val json = httpGetText(NBP_EUR_RATE_URL) ?: return@withContext null
+        runCatching {
+            nbpAdapter.fromJson(json)?.rates?.firstOrNull()?.mid?.takeIf { it in 2.5..8.0 }
+        }.getOrNull()
+    }
+
+    /**
+     * Checks via HTTP HEAD whether the Cardmarket price guide file has changed since [lastKnownTag].
+     * Returns the new ETag / Last-Modified tag if newer (or unknown), or null if definitely unchanged.
+     */
+    suspend fun checkRemoteVersionTag(): String? = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(CARDMARKET_PRICE_GUIDE_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("User-Agent", "PokeVault-Android/1.0")
+            }
+            if (conn.responseCode !in 200..299) return@withContext null
+            val etag = conn.getHeaderField("ETag")?.trim()?.trim('"')
+            val lastMod = conn.getHeaderField("Last-Modified")?.trim()
+            listOfNotNull(etag?.takeIf { it.isNotEmpty() }, lastMod?.takeIf { it.isNotEmpty() })
+                .joinToString("|")
+                .takeIf { it.isNotEmpty() }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    /**
+     * Downloads and streams [CARDMARKET_PRICE_GUIDE_URL], returning prices only for [targetProductIds].
+     * If [lastKnownTag] is provided and matches the server's ETag/Last-Modified (and [forceDownload] is false),
+     * skips downloading and returns [CardmarketPriceGuideResult.notModified] = true.
+     */
+    suspend fun fetchPriceGuide(
+        targetProductIds: Set<Long>,
+        lastKnownTag: String? = null,
+        forceDownload: Boolean = false
+    ): CardmarketPriceGuideResult? = withContext(Dispatchers.IO) {
+        if (targetProductIds.isEmpty()) {
+            return@withContext CardmarketPriceGuideResult(
+                createdAt = null,
+                remoteVersionTag = lastKnownTag,
+                notModified = true
+            )
+        }
+
+        if (!forceDownload && !lastKnownTag.isNullOrBlank()) {
+            val currentTag = checkRemoteVersionTag()
+            if (currentTag != null && currentTag == lastKnownTag) {
+                return@withContext CardmarketPriceGuideResult(
+                    createdAt = null,
+                    remoteVersionTag = currentTag,
+                    notModified = true
+                )
+            }
+        }
+
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(CARDMARKET_PRICE_GUIDE_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 12000
+                readTimeout = 30000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "PokeVault-Android/1.0")
+            }
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return@withContext null
+            val etag = conn.getHeaderField("ETag")?.trim()?.trim('"')
+            val lastMod = conn.getHeaderField("Last-Modified")?.trim()
+            val versionTag = listOfNotNull(etag?.takeIf { it.isNotEmpty() }, lastMod?.takeIf { it.isNotEmpty() })
+                .joinToString("|")
+                .takeIf { it.isNotEmpty() }
+
+            conn.inputStream.use { stream ->
+                val parsed = parsePriceGuideStream(stream, targetProductIds)
+                parsed.copy(remoteVersionTag = versionTag ?: parsed.createdAt)
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun httpGetText(urlString: String): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6500
+                readTimeout = 8000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "PokeVault-Android/1.0")
+            }
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
+            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+                reader.readText()
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    companion object {
+        const val CARDMARKET_PRICE_GUIDE_URL =
+            "https://downloads.s3.cardmarket.com/productCatalog/priceGuide/price_guide_6.json"
+        private const val NBP_EUR_RATE_URL =
+            "https://api.nbp.pl/api/exchangerates/rates/a/eur/?format=json"
+
+        internal fun parsePriceGuideStream(
+            inputStream: InputStream,
+            targetProductIds: Set<Long>
+        ): CardmarketPriceGuideResult {
+            var createdAt: String? = null
+            val matched = HashMap<Long, CardmarketPriceEntry>(minOf(targetProductIds.size, 4096))
+
+            JsonReader.of(inputStream.source().buffer()).use { reader ->
+                reader.isLenient = true
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    when (reader.nextName()) {
+                        "createdAt" -> {
+                            createdAt = if (reader.peek() == JsonReader.Token.NULL) {
+                                reader.nextNull<Unit>()
+                                null
+                            } else {
+                                reader.nextString()
+                            }
+                        }
+                        "priceGuides" -> {
+                            reader.beginArray()
+                            while (reader.hasNext()) {
+                                val entry = readSinglePriceEntry(reader, targetProductIds)
+                                if (entry != null && entry.hasAnyPrice) {
+                                    matched[entry.idProduct] = entry
+                                }
+                            }
+                            reader.endArray()
+                        }
+                        else -> reader.skipValue()
+                    }
+                }
+                reader.endObject()
+            }
+
+            return CardmarketPriceGuideResult(
+                createdAt = createdAt,
+                remoteVersionTag = createdAt,
+                notModified = false,
+                pricesByProductId = matched
+            )
+        }
+
+        private fun readSinglePriceEntry(
+            reader: JsonReader,
+            targetProductIds: Set<Long>
+        ): CardmarketPriceEntry? {
+            var idProduct: Long = -1L
+            var avg: Double? = null
+            var low: Double? = null
+            var trend: Double? = null
+            var avg7: Double? = null
+            var avg30: Double? = null
+            var avgHolo: Double? = null
+            var lowHolo: Double? = null
+            var trendHolo: Double? = null
+
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "idProduct" -> idProduct = readNullableLong(reader) ?: -1L
+                    "avg" -> avg = readNullableDouble(reader)
+                    "low" -> low = readNullableDouble(reader)
+                    "trend" -> trend = readNullableDouble(reader)
+                    "avg7" -> avg7 = readNullableDouble(reader)
+                    "avg30" -> avg30 = readNullableDouble(reader)
+                    "avg-holo" -> avgHolo = readNullableDouble(reader)
+                    "low-holo" -> lowHolo = readNullableDouble(reader)
+                    "trend-holo" -> trendHolo = readNullableDouble(reader)
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+
+            if (idProduct <= 0L || idProduct !in targetProductIds) return null
+
+            val resolvedTrend = trend?.takeIf { it > 0.0 } ?: avg?.takeIf { it > 0.0 }
+            val resolvedTrendHolo = trendHolo?.takeIf { it > 0.0 } ?: avgHolo?.takeIf { it > 0.0 }
+            val resolvedAvg7 = avg?.takeIf { it > 0.0 } ?: avg7?.takeIf { it > 0.0 } ?: avg30?.takeIf { it > 0.0 }
+            val resolvedLow = low?.takeIf { it > 0.0 }
+            val resolvedLowHolo = lowHolo?.takeIf { it > 0.0 }
+
+            return CardmarketPriceEntry(
+                idProduct = idProduct,
+                trendEur = resolvedTrend,
+                trendHoloEur = resolvedTrendHolo,
+                avg7Eur = resolvedAvg7,
+                lowEur = resolvedLow,
+                lowHoloEur = resolvedLowHolo
+            )
+        }
+
+        private fun readNullableDouble(reader: JsonReader): Double? {
+            return if (reader.peek() == JsonReader.Token.NULL) {
+                reader.nextNull<Unit>()
+                null
+            } else {
+                runCatching { reader.nextDouble() }.getOrNull()
+            }
+        }
+
+        private fun readNullableLong(reader: JsonReader): Long? {
+            return if (reader.peek() == JsonReader.Token.NULL) {
+                reader.nextNull<Unit>()
+                null
+            } else {
+                runCatching { reader.nextLong() }.getOrNull()
+            }
+        }
+    }
+}

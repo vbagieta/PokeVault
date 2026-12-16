@@ -32,7 +32,8 @@ data class SetEntity(
         Index(value = ["name"]),
         Index(value = ["localId"]),
         Index(value = ["displayNumber"]),
-        Index(value = ["language"])
+        Index(value = ["language"]),
+        Index(value = ["cardmarketProductId"])
     ]
 )
 data class CardCatalogEntity(
@@ -57,8 +58,10 @@ data class CardCatalogEntity(
     val lowHoloEur: Double? = null,
     val cardmarketUpdated: String? = null,
     val priceUpdatedAt: Long = 0L,
+    val manualPricePln: Double? = null,
     val language: String = "en",
-    val apiCardId: String = ""
+    val apiCardId: String = "",
+    val cardmarketProductId: Long? = null
 )
 
 @Entity(
@@ -105,7 +108,12 @@ data class CollectionItemWithCard(
 
 @Entity(
     tableName = "sealed_products",
-    indices = [Index(value = ["setId"])]
+    indices = [
+        Index(value = ["setId"]),
+        Index(value = ["name"]),
+        Index(value = ["setCode"]),
+        Index(value = ["cardmarketProductId"])
+    ]
 )
 data class SealedProductEntity(
     @PrimaryKey val sealedId: String,
@@ -114,5 +122,61 @@ data class SealedProductEntity(
     val setCode: String,
     val name: String,
     val imageUrl: String?,
-    val language: String = "en"
+    val manualPricePln: Double? = null,
+    val language: String = "en",
+    val cardmarketProductId: Long? = null,
+    val trendEur: Double? = null,
+    val avg7Eur: Double? = null,
+    val lowEur: Double? = null,
+    val priceUpdatedAt: Long = 0L
+)
+
+@Entity(
+    tableName = "sealed_collection_items",
+    foreignKeys = [
+        ForeignKey(
+            entity = SealedProductEntity::class,
+            parentColumns = ["sealedId"],
+            childColumns = ["sealedId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["sealedId"])]
+)
+data class SealedCollectionItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val sealedId: String,
+    val condition: String = "NM",
+    val quantity: Int = 1,
+    val purchasePricePln: Double = 0.0,
+    val addedAt: Long = System.currentTimeMillis()
+)
+
+data class SealedCollectionItemWithProduct(
+    @Embedded val item: SealedCollectionItemEntity,
+    @Relation(
+        parentColumn = "sealedId",
+        entityColumn = "sealedId"
+    )
+    val sealed: SealedProductEntity
+)
+
+@Entity(
+    tableName = "card_visual_hashes",
+    foreignKeys = [
+        ForeignKey(
+            entity = CardCatalogEntity::class,
+            parentColumns = ["cardId"],
+            childColumns = ["cardId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["language"])]
+)
+data class CardVisualHashEntity(
+    @PrimaryKey val cardId: String,
+    val language: String,
+    val artDHash: Long,
+    val fullDHash: Long,
+    val colorSignature: Long
 )

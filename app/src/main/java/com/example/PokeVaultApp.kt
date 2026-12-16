@@ -7,6 +7,8 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.data.local.PokeVaultDatabase
 import com.example.data.local.VaultPreferences
+import com.example.data.remote.CardmarketPriceGuideClient
+import com.example.data.remote.CardmarketPriceSyncJobService
 import com.example.data.repository.BackupManager
 import com.example.data.repository.PokeVaultRepository
 import com.example.data.source.DatabaseZipImporter
@@ -21,6 +23,7 @@ class AppContainer(application: Application) {
     private val database: PokeVaultDatabase = PokeVaultDatabase.getInstance(application)
     private val preferences: VaultPreferences = VaultPreferences(application)
     private val backupManager: BackupManager = BackupManager(moshi)
+    private val cardmarketPriceClient: CardmarketPriceGuideClient = CardmarketPriceGuideClient(moshi)
     private val zipImporter: DatabaseZipImporter = DatabaseZipImporter(
         moshi = moshi,
         database = database,
@@ -35,6 +38,10 @@ class AppContainer(application: Application) {
         collectionDao = database.collectionDao(),
         snapshotDao = database.snapshotDao(),
         sealedProductDao = database.sealedProductDao(),
+        cardVisualHashDao = database.cardVisualHashDao(),
+        sealedCollectionDao = database.sealedCollectionDao(),
+        priceClient = cardmarketPriceClient,
+        database = database,
         preferences = preferences,
         zipImporter = zipImporter,
         backupManager = backupManager
@@ -49,6 +56,7 @@ class PokeVaultApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        CardmarketPriceSyncJobService.schedule(this)
     }
 
     override fun newImageLoader(): ImageLoader {

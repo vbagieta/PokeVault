@@ -5,6 +5,8 @@ import android.net.Uri
 import com.example.data.local.CardCatalogEntity
 import com.example.data.local.CollectionItemEntity
 import com.example.data.local.PortfolioSnapshotEntity
+import com.example.data.local.SealedCollectionItemEntity
+import com.example.data.local.SealedProductEntity
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.Dispatchers
@@ -12,11 +14,12 @@ import kotlinx.coroutines.withContext
 
 @JsonClass(generateAdapter = true)
 data class BackupPayloadDto(
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = 3,
     val app: String = "PokeVault",
     val exportedAt: Long = System.currentTimeMillis(),
     val eurPlnRate: Double = 4.30,
     val items: List<BackupCollectionItemDto> = emptyList(),
+    val sealedItems: List<BackupSealedItemDto> = emptyList(),
     val snapshots: List<BackupSnapshotDto> = emptyList()
 )
 
@@ -30,6 +33,7 @@ data class BackupCollectionItemDto(
     val displayNumber: String,
     val name: String,
     val rarity: String,
+    val category: String = "Pokemon",
     val imageUrl: String?,
     val hasNormal: Boolean,
     val hasHolo: Boolean,
@@ -37,7 +41,11 @@ data class BackupCollectionItemDto(
     val hasFirstEdition: Boolean,
     val trendEur: Double?,
     val trendHoloEur: Double?,
+    val avg7Eur: Double? = null,
+    val lowEur: Double? = null,
     val lowHoloEur: Double? = null,
+    val manualPricePln: Double? = null,
+    val cardmarketProductId: Long? = null,
     val variant: String,
     val condition: String,
     val quantity: Int,
@@ -45,6 +53,26 @@ data class BackupCollectionItemDto(
     val addedAt: Long,
     val language: String = "en",
     val apiCardId: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class BackupSealedItemDto(
+    val sealedId: String,
+    val setId: String,
+    val setName: String,
+    val setCode: String,
+    val name: String,
+    val imageUrl: String?,
+    val trendEur: Double? = null,
+    val avg7Eur: Double? = null,
+    val lowEur: Double? = null,
+    val manualPricePln: Double? = null,
+    val cardmarketProductId: Long? = null,
+    val condition: String = "NM",
+    val quantity: Int = 1,
+    val purchasePricePln: Double = 0.0,
+    val addedAt: Long = System.currentTimeMillis(),
+    val language: String = "en"
 )
 
 @JsonClass(generateAdapter = true)
@@ -98,6 +126,7 @@ fun BackupCollectionItemDto.toCatalogEntity(): CardCatalogEntity = CardCatalogEn
     displayNumber = displayNumber,
     name = name,
     rarity = rarity,
+    category = category.ifBlank { "Pokemon" },
     imageUrl = imageUrl,
     hasNormal = hasNormal,
     hasHolo = hasHolo,
@@ -105,15 +134,43 @@ fun BackupCollectionItemDto.toCatalogEntity(): CardCatalogEntity = CardCatalogEn
     hasFirstEdition = hasFirstEdition,
     trendEur = trendEur,
     trendHoloEur = trendHoloEur,
+    avg7Eur = avg7Eur,
+    lowEur = lowEur,
     lowHoloEur = lowHoloEur,
+    manualPricePln = manualPricePln?.takeIf { it > 0.0 },
     priceUpdatedAt = System.currentTimeMillis(),
     language = language.ifBlank { "en" },
-    apiCardId = apiCardId
+    apiCardId = apiCardId,
+    cardmarketProductId = cardmarketProductId?.takeIf { it > 0L }
 )
 
 fun BackupCollectionItemDto.toCollectionEntity(): CollectionItemEntity = CollectionItemEntity(
     cardId = cardId,
     variant = variant,
+    condition = condition,
+    quantity = quantity,
+    purchasePricePln = purchasePricePln,
+    addedAt = addedAt
+)
+
+fun BackupSealedItemDto.toSealedProductEntity(): SealedProductEntity = SealedProductEntity(
+    sealedId = sealedId,
+    setId = setId,
+    setName = setName,
+    setCode = setCode,
+    name = name,
+    imageUrl = imageUrl,
+    manualPricePln = manualPricePln?.takeIf { it > 0.0 },
+    language = language.ifBlank { "en" },
+    cardmarketProductId = cardmarketProductId?.takeIf { it > 0L },
+    trendEur = trendEur,
+    avg7Eur = avg7Eur,
+    lowEur = lowEur,
+    priceUpdatedAt = System.currentTimeMillis()
+)
+
+fun BackupSealedItemDto.toSealedCollectionEntity(): SealedCollectionItemEntity = SealedCollectionItemEntity(
+    sealedId = sealedId,
     condition = condition,
     quantity = quantity,
     purchasePricePln = purchasePricePln,

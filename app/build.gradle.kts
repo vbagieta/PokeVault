@@ -8,6 +8,12 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+val appVersionName = "1.0.0"
+
+base {
+  archivesName.set("PokeVault-$appVersionName")
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -16,8 +22,8 @@ android {
     applicationId = "com.aistudio.pokevault.kzxmpq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 10000
+    versionName = appVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -145,4 +151,32 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
+}
+
+val copyVersionedDebugApk = tasks.register<Copy>("copyVersionedDebugApk") {
+  val targetFileName = "PokeVault-$appVersionName.apk"
+  mustRunAfter("packageDebug", "createDebugApkListingFileRedirect")
+  from(layout.buildDirectory.dir("outputs/apk/debug")) {
+    include("*-debug.apk")
+    rename(".*", targetFileName)
+  }
+  into(layout.buildDirectory.dir("outputs/apk"))
+}
+
+val copyVersionedReleaseApk = tasks.register<Copy>("copyVersionedReleaseApk") {
+  val targetFileName = "PokeVault-$appVersionName.apk"
+  mustRunAfter("packageRelease", "createReleaseApkListingFileRedirect")
+  from(layout.buildDirectory.dir("outputs/apk/release")) {
+    include("*-release*.apk")
+    rename(".*", targetFileName)
+  }
+  into(layout.buildDirectory.dir("outputs/apk"))
+}
+
+tasks.matching { it.name == "assembleDebug" }.configureEach {
+  finalizedBy(copyVersionedDebugApk)
+}
+
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+  finalizedBy(copyVersionedReleaseApk)
 }

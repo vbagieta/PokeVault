@@ -77,7 +77,35 @@ data class TcgdexVariantsDto(
 
 @JsonClass(generateAdapter = true)
 data class TcgdexPricingDto(
-    val cardmarket: TcgdexCardmarketPricingDto? = null
+    val cardmarket: TcgdexCardmarketPricingDto? = null,
+    val tcgplayer: TcgdexTcgplayerPricingDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class TcgdexTcgplayerPricingDto(
+    val updated: String? = null,
+    val unit: String? = null,
+    val normal: TcgdexTcgplayerPriceEntryDto? = null,
+    val holofoil: TcgdexTcgplayerPriceEntryDto? = null,
+    @Json(name = "reverse-holofoil") val reverseHolofoil: TcgdexTcgplayerPriceEntryDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class TcgdexTcgplayerPriceEntryDto(
+    val lowPrice: Double? = null,
+    val midPrice: Double? = null,
+    val highPrice: Double? = null,
+    val marketPrice: Double? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class NbpRateTableDto(
+    val rates: List<NbpRateEntryDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class NbpRateEntryDto(
+    val mid: Double = 0.0
 )
 
 @JsonClass(generateAdapter = true)

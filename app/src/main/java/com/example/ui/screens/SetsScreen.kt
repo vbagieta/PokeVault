@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,8 +25,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,9 +36,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -54,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +69,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -76,13 +85,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.CardCatalogEntity
 import com.example.data.local.SealedProductEntity
 import com.example.domain.model.CardLanguage
+import com.example.domain.model.CardVariant
+import com.example.domain.model.CardmarketPriceType
 import com.example.domain.model.cardLanguage
 import com.example.domain.model.displaySetCode
+import com.example.domain.model.effectiveUnitPricePln
+import com.example.domain.model.effectiveUnitPricePlnWithFallback
 import com.example.domain.model.languageBadgeLabel
 import com.example.domain.model.logoImageUrl
 import com.example.domain.model.normalizedRarityBucket
 import com.example.domain.model.thumbnailImageUrl
 import com.example.ui.components.AddOrEditCardSheet
+import com.example.ui.components.AddOrEditSealedSheet
 import com.example.ui.components.AmoledBlack
 import com.example.ui.components.AmoledNeutralFallback
 import com.example.ui.components.CardArtwork
@@ -90,6 +104,7 @@ import com.example.ui.components.CardLanguageTabRow
 import com.example.ui.components.SealedArtwork
 import com.example.ui.components.SetCardDetailSheet
 import com.example.ui.components.SetIconBadge
+import com.example.ui.components.SetSealedDetailSheet
 import com.example.ui.components.VaultTopHeader
 import com.example.ui.components.amoledTileGradient
 import com.example.ui.theme.CyanAccent
@@ -106,15 +121,24 @@ import com.example.ui.theme.VaultIcons
 import com.example.ui.theme.VaultSurface
 import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultSurfaceHighest
+import com.example.ui.util.Formatters
 import com.example.ui.util.SetImageColorExtractor
 
 @Composable
 fun SetsScreen(
     viewModel: SetsViewModel,
+    resetTrigger: Int = 0,
     onNavigateToSettings: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val selectedSet = state.selectedSet
+    val setsListState = rememberLazyGridState()
+
+    LaunchedEffect(resetTrigger) {
+        if (resetTrigger > 0) {
+            viewModel.closeSet()
+        }
+    }
 
     BackHandler(enabled = selectedSet != null) {
         viewModel.closeSet()
@@ -135,32 +159,70 @@ fun SetsScreen(
 
             SetsOverviewBody(
                 state = state,
-                onSelectLanguage = viewModel::selectLanguage,
+                listState = setsListState,
+                onSelectLanguage = viewModel::setLanguageFilter,
                 onQueryChange = viewModel::updateSetsQuery,
                 onSubmitSearch = viewModel::submitSearch,
                 onSelectFilter = viewModel::selectSetListFilter,
+                onSelectSort = viewModel::setSetListSort,
                 onOpenSet = viewModel::openSet,
+                onOpenSearchedCard = viewModel::openCardDetail,
                 onAddSearchedCard = viewModel::startAddCard,
+                onOpenSearchedSealed = viewModel::openSealedDetail,
+                onAddSearchedSealed = viewModel::startAddSealed,
                 modifier = Modifier
                     .weight(1f)
                     .widthIn(max = 720.dp)
                     .fillMaxWidth()
             )
         } else {
-            SetDetailBody(
-                state = state,
-                selectedSet = selectedSet,
-                onBack = viewModel::closeSet,
-                onSelectCategory = viewModel::selectDetailCategory,
-                onSelectFilter = viewModel::setCardsFilter,
-                onSelectSort = viewModel::setCardsSort,
-                onCardClick = viewModel::openCardDetail,
-                onSealedClick = viewModel::openSealedDetail,
+            val detailLogoUrl = selectedSet.set.logoImageUrl()
+            var detailDominantColor by remember(selectedSet.set.setId, detailLogoUrl) {
+                mutableStateOf(detailLogoUrl?.let { SetImageColorExtractor.getCachedColor(it) })
+            }
+            val isDetailWhiteGradient = remember(selectedSet.set.name, selectedSet.set.apiSetId) {
+                val lowerName = selectedSet.set.name.lowercase()
+                val lowerCode = selectedSet.set.apiSetId.lowercase()
+                lowerName.contains("promo") ||
+                    lowerCode.contains("promo") ||
+                    lowerCode in setOf("svp", "swshp", "mep", "smp", "xyp", "bwp", "hgp", "dpp", "np", "wp", "sv-p", "s-p", "sm-p", "xy-p", "m-p")
+            }
+            val detailAccentColor = when {
+                isDetailWhiteGradient || detailLogoUrl == null -> Color.White
+                else -> detailDominantColor
+            }
+            val animatedDetailGlow by animateColorAsState(
+                targetValue = detailAccentColor ?: AmoledNeutralFallback,
+                animationSpec = tween(durationMillis = 360),
+                label = "set_detail_bg_glow"
+            )
+            val detailHasAccent = detailAccentColor != null
+
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .widthIn(max = 720.dp)
                     .fillMaxWidth()
-            )
+                    .background(ObsidianBg),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                SetDetailBody(
+                    state = state,
+                    selectedSet = selectedSet,
+                    onBack = viewModel::closeSet,
+                    onSelectCategory = viewModel::selectDetailCategory,
+                    onSelectFilter = viewModel::setCardsFilter,
+                    onSelectSort = viewModel::setCardsSort,
+                    onSelectSealedSort = viewModel::setSealedSort,
+                    onSelectSealedFilter = viewModel::setSealedFilter,
+                    onCardClick = viewModel::openCardDetail,
+                    onSealedClick = viewModel::openSealedDetail,
+                    onDominantColor = { extracted -> detailDominantColor = extracted },
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .widthIn(max = 720.dp)
+                        .fillMaxWidth()
+                )
+            }
         }
     }
 
@@ -168,14 +230,23 @@ fun SetsScreen(
     val singleActiveLang = state.availableLanguages.singleOrNull()
 
     val inspectedCard = state.inspectedCard
-    if (inspectedCard != null && state.cardToAdd == null && state.editingEntry == null) {
+    if (inspectedCard != null) {
         SetCardDetailSheet(
             card = inspectedCard,
+            variantCards = state.inspectedVariantCards,
             ownedGroup = state.inspectedOwnedGroup,
+            eurPlnRate = state.eurPlnRate,
+            priceType = state.priceType,
             showLanguageRow = showMultiLangUi || inspectedCard.cardLanguage() != singleActiveLang,
             onDismiss = viewModel::dismissCardDetail,
-            onAddCopy = { viewModel.startAddCard(inspectedCard) },
-            onEditEntry = viewModel::startEditingEntry,
+            onConfirmAdd = { selectedCard, variant, condition, qty, purchasePrice ->
+                viewModel.confirmAddCard(selectedCard, variant, condition, qty, purchasePrice)
+            },
+            onConfirmEdit = { entryId, variant, condition, qty, purchasePrice ->
+                viewModel.updateEntry(entryId, variant, condition, qty, purchasePrice)
+            },
+            onRefreshPrice = viewModel::refreshCardPrice,
+            onSetManualPrice = viewModel::setManualCardPrice,
             onDeleteEntry = viewModel::deleteEntry
         )
     }
@@ -184,8 +255,20 @@ fun SetsScreen(
     if (inspectedSealed != null) {
         SetSealedDetailSheet(
             sealed = inspectedSealed,
+            ownedGroup = state.inspectedSealedOwnedGroup,
+            eurPlnRate = state.eurPlnRate,
+            priceType = state.priceType,
             showLanguageRow = showMultiLangUi || CardLanguage.fromApiLanguage(inspectedSealed.language) != singleActiveLang,
-            onDismiss = viewModel::dismissSealedDetail
+            onDismiss = viewModel::dismissSealedDetail,
+            onConfirmAdd = { condition, qty, purchasePrice ->
+                viewModel.confirmAddSealed(inspectedSealed, condition, qty, purchasePrice)
+            },
+            onConfirmEdit = { entryId, condition, qty, purchasePrice ->
+                viewModel.updateSealedEntry(entryId, condition, qty, purchasePrice)
+            },
+            onRefreshPrice = viewModel::refreshSealedPrice,
+            onSetManualPrice = viewModel::setManualSealedPrice,
+            onDeleteEntry = viewModel::deleteSealedEntry
         )
     }
 
@@ -193,10 +276,11 @@ fun SetsScreen(
     if (cardToAdd != null) {
         AddOrEditCardSheet(
             card = cardToAdd,
+            variantCards = state.cardToAddVariants,
             showLanguageBadge = showMultiLangUi,
             onDismiss = viewModel::dismissAddCard,
-            onConfirm = { variant, condition, qty ->
-                viewModel.confirmAddCard(cardToAdd, variant, condition, qty)
+            onConfirmWithCard = { selectedCard, variant, condition, qty, purchasePrice ->
+                viewModel.confirmAddCard(selectedCard, variant, condition, qty, purchasePrice)
             }
         )
     }
@@ -204,13 +288,41 @@ fun SetsScreen(
     val editing = state.editingEntry
     val inspectedForEdit = state.inspectedCard
     if (editing != null && inspectedForEdit != null) {
+        val exactCardForEntry = state.inspectedVariantCards
+            .firstOrNull { it.cardId == editing.cardId } ?: inspectedForEdit
         AddOrEditCardSheet(
-            card = inspectedForEdit,
+            card = exactCardForEntry,
             initialEntry = editing,
             showLanguageBadge = showMultiLangUi,
             onDismiss = { viewModel.startEditingEntry(null) },
-            onConfirm = { variant, condition, qty ->
-                viewModel.updateEntry(editing.id, variant, condition, qty)
+            onConfirmWithCard = { _, variant, condition, qty, purchasePrice ->
+                viewModel.updateEntry(editing.id, variant, condition, qty, purchasePrice)
+            }
+        )
+    }
+
+    val sealedToAdd = state.sealedToAdd
+    if (sealedToAdd != null) {
+        AddOrEditSealedSheet(
+            sealed = sealedToAdd,
+            showLanguageBadge = showMultiLangUi,
+            onDismiss = viewModel::dismissAddSealed,
+            onConfirm = { condition, qty, purchasePrice ->
+                viewModel.confirmAddSealed(sealedToAdd, condition, qty, purchasePrice)
+            }
+        )
+    }
+
+    val editingSealed = state.editingSealedEntry
+    val inspectedSealedForEdit = state.inspectedSealed
+    if (editingSealed != null && inspectedSealedForEdit != null) {
+        AddOrEditSealedSheet(
+            sealed = inspectedSealedForEdit,
+            initialEntry = editingSealed,
+            showLanguageBadge = showMultiLangUi,
+            onDismiss = { viewModel.startEditingSealedEntry(null) },
+            onConfirm = { condition, qty, purchasePrice ->
+                viewModel.updateSealedEntry(editingSealed.id, condition, qty, purchasePrice)
             }
         )
     }
@@ -219,12 +331,17 @@ fun SetsScreen(
 @Composable
 private fun SetsOverviewBody(
     state: SetsUiState,
-    onSelectLanguage: (CardLanguage) -> Unit,
+    listState: LazyGridState,
+    onSelectLanguage: (CollectionLanguageFilter) -> Unit,
     onQueryChange: (String) -> Unit,
     onSubmitSearch: () -> Unit,
     onSelectFilter: (SetListFilter) -> Unit,
+    onSelectSort: (SetListSort) -> Unit,
     onOpenSet: (String) -> Unit,
+    onOpenSearchedCard: (CardCatalogEntity) -> Unit,
     onAddSearchedCard: (CardCatalogEntity) -> Unit,
+    onOpenSearchedSealed: (SealedProductEntity) -> Unit,
+    onAddSearchedSealed: (SealedProductEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
@@ -238,19 +355,23 @@ private fun SetsOverviewBody(
         keyboardController?.hide()
     }
 
+    var filtersExpanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val hasActiveFilter = state.setListFilter != SetListFilter.ALL ||
+        (state.availableLanguages.size > 1 && state.languageFilter != CollectionLanguageFilter.ALL)
+    val filterSummaryText = buildString {
+        if (state.availableLanguages.size > 1 && state.languageFilter != CollectionLanguageFilter.ALL) {
+            append(if (state.languageFilter == CollectionLanguageFilter.JA) "JP" else "EN")
+            if (state.setListFilter != SetListFilter.ALL) append(" · ")
+        }
+        if (state.setListFilter != SetListFilter.ALL) {
+            append(state.setListFilter.label)
+        }
+    }
+
     Column(
         modifier = modifier.padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (state.availableLanguages.size > 1) {
-            CardLanguageTabRow(
-                selectedLanguage = state.selectedLanguage,
-                onSelectLanguage = onSelectLanguage,
-                testTagPrefix = "sets_lang",
-                languages = state.availableLanguages
-            )
-        }
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -261,7 +382,7 @@ private fun SetsOverviewBody(
                 onValueChange = onQueryChange,
                 placeholder = {
                     Text(
-                        text = "Szukaj setu, karty lub numeru…",
+                        text = "Szukaj setu, karty, numeru lub sealed…",
                         color = TextMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -303,56 +424,242 @@ private fun SetsOverviewBody(
                     .weight(1f)
                     .testTag("sets_search_input")
             )
+        }
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (canSearchAction) TextPrimary else VaultSurface,
-                border = BorderStroke(1.dp, if (canSearchAction) TextPrimary else VaultBorder),
+                shape = RoundedCornerShape(10.dp),
+                color = if (hasActiveFilter || filtersExpanded) CyanAccent.copy(alpha = 0.16f) else VaultSurface,
+                border = BorderStroke(
+                    1.dp,
+                    if (hasActiveFilter || filtersExpanded) CyanAccent.copy(alpha = 0.55f) else VaultBorder
+                ),
                 modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(enabled = canSearchAction) {
-                        submitUnifiedSearch()
-                    }
-                    .testTag("sets_search_button")
+                    .weight(1f)
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { filtersExpanded = !filtersExpanded }
+                    .testTag("sets_filters_toggle_button")
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = "Szukaj setu lub karty",
-                        tint = if (canSearchAction) ObsidianBg else TextMuted,
-                        modifier = Modifier.size(22.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (hasActiveFilter) "Filtry · $filterSummaryText" else "Filtry",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (hasActiveFilter) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = if (hasActiveFilter) CyanAccent else TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    Icon(
+                        imageVector = if (filtersExpanded) VaultIcons.ExpandLess else VaultIcons.ExpandMore,
+                        contentDescription = if (filtersExpanded) "Zwiń filtry" else "Rozwiń filtry",
+                        tint = if (hasActiveFilter || filtersExpanded) CyanAccent else TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            var setSortMenuExpanded by remember { mutableStateOf(false) }
+            val isCustomSetSort = state.setListSort != SetListSort.NEWEST
+            Box {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isCustomSetSort) CyanAccent.copy(alpha = 0.16f) else VaultSurface,
+                    border = BorderStroke(1.dp, if (isCustomSetSort) CyanAccent else VaultBorder),
+                    modifier = Modifier
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { setSortMenuExpanded = true }
+                        .testTag("sets_list_sort_button")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isCustomSetSort) state.setListSort.shortLabel else "Sortuj",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isCustomSetSort) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = if (isCustomSetSort) CyanAccent else TextPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = setSortMenuExpanded,
+                    onDismissRequest = { setSortMenuExpanded = false },
+                    containerColor = VaultSurfaceElevated
+                ) {
+                    SetListSort.entries.forEach { sortOption ->
+                        val isSelected = state.setListSort == sortOption
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = sortOption.label,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                    ),
+                                    color = if (isSelected) CyanAccent else TextPrimary
+                                )
+                            },
+                            onClick = {
+                                onSelectSort(sortOption)
+                                setSortMenuExpanded = false
+                            },
+                            modifier = Modifier.testTag("sets_list_sort_option_${sortOption.name.lowercase()}")
+                        )
+                    }
                 }
             }
         }
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(SetListFilter.entries) { filter ->
-                val count = when (filter) {
-                    SetListFilter.ALL -> state.totalSetsCount
-                    SetListFilter.STARTED -> state.startedSetsCount
-                    SetListFilter.COMPLETED -> state.completedSetsCount
-                }
-                val selected = state.setListFilter == filter
-                FilterChip(
-                    selected = selected,
-                    onClick = { onSelectFilter(filter) },
-                    label = { Text("${filter.label} ($count)") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = TextPrimary,
-                        selectedLabelColor = ObsidianBg,
-                        containerColor = VaultSurface,
-                        labelColor = TextSecondary
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = selected,
-                        borderColor = VaultBorder,
-                        selectedBorderColor = TextPrimary
-                    ),
-                    modifier = Modifier.testTag("sets_filter_${filter.name.lowercase()}")
+        androidx.compose.animation.AnimatedVisibility(
+            visible = filtersExpanded,
+            enter = androidx.compose.animation.expandVertically(
+                animationSpec = androidx.compose.animation.core.tween(
+                    durationMillis = 220,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing
                 )
+            ) + androidx.compose.animation.fadeIn(
+                animationSpec = androidx.compose.animation.core.tween(durationMillis = 180)
+            ),
+            exit = androidx.compose.animation.shrinkVertically(
+                animationSpec = androidx.compose.animation.core.tween(
+                    durationMillis = 180,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing
+                )
+            ) + androidx.compose.animation.fadeOut(
+                animationSpec = androidx.compose.animation.core.tween(durationMillis = 140)
+            )
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = VaultSurface,
+                border = BorderStroke(1.dp, VaultBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (state.availableLanguages.size > 1) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Język",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                items(CollectionLanguageFilter.entries) { langFilter ->
+                                    val selected = state.languageFilter == langFilter
+                                    val label = when (langFilter) {
+                                        CollectionLanguageFilter.ALL -> "Wszystkie"
+                                        CollectionLanguageFilter.EN -> "EN"
+                                        CollectionLanguageFilter.JA -> "JP"
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onSelectLanguage(langFilter) }
+                                            .testTag("sets_lang_${langFilter.name.lowercase()}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (selected) TextPrimary else VaultSurface,
+                                            border = BorderStroke(1.dp, if (selected) TextPrimary else VaultBorder),
+                                            modifier = Modifier.height(38.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.padding(horizontal = 12.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                                    ),
+                                                    color = if (selected) ObsidianBg else TextSecondary,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Status setu",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            items(SetListFilter.entries) { filter ->
+                                val count = when (filter) {
+                                    SetListFilter.ALL -> state.totalSetsCount
+                                    SetListFilter.STARTED -> state.startedSetsCount
+                                    SetListFilter.COMPLETED -> state.completedSetsCount
+                                }
+                                val selected = state.setListFilter == filter
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onSelectFilter(filter) }
+                                        .testTag("sets_filter_${filter.name.lowercase()}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) TextPrimary else VaultSurface,
+                                        border = BorderStroke(1.dp, if (selected) TextPrimary else VaultBorder),
+                                        modifier = Modifier.height(38.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        ) {
+                                            Text(
+                                                text = "${filter.label} ($count)",
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                                ),
+                                                color = if (selected) ObsidianBg else TextSecondary,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -373,7 +680,7 @@ private fun SetsOverviewBody(
                 }
             }
 
-            if (state.sets.isEmpty() && state.cardSearchResults.isEmpty()) {
+            if (state.sets.isEmpty() && state.cardSearchResults.isEmpty() && state.sealedSearchResults.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -391,7 +698,7 @@ private fun SetsOverviewBody(
                             color = TextPrimary
                         )
                         Text(
-                            text = "Wpisz nazwę lub kod setu, albo nazwę lub numer karty z lokalnego katalogu.",
+                            text = "Wpisz nazwę lub kod setu, nazwę/numer karty albo nazwę produktu Sealed.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             textAlign = TextAlign.Center
@@ -399,13 +706,27 @@ private fun SetsOverviewBody(
                     }
                 }
             } else {
-                LazyColumn(
+                val searchGridState = rememberLazyGridState()
+                var lastSearchSort by remember { mutableStateOf(state.setListSort) }
+                LaunchedEffect(state.setListSort) {
+                    if (lastSearchSort != state.setListSort) {
+                        lastSearchSort = state.setListSort
+                        searchGridState.scrollToItem(0)
+                    }
+                }
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    state = searchGridState,
                     contentPadding = PaddingValues(bottom = 112.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     if (state.sets.isNotEmpty()) {
-                        item(key = "sets_section_header") {
+                        item(
+                            key = "sets_section_header",
+                            span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }
+                        ) {
                             Text(
                                 text = "Sety (${state.sets.size})",
                                 style = MaterialTheme.typography.labelLarge,
@@ -422,7 +743,10 @@ private fun SetsOverviewBody(
                     }
 
                     if (state.cardSearchResults.isNotEmpty()) {
-                        item(key = "cards_section_header") {
+                        item(
+                            key = "cards_section_header",
+                            span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -440,11 +764,56 @@ private fun SetsOverviewBody(
                                 )
                             }
                         }
-                        items(state.cardSearchResults, key = { "card_${it.cardId}" }) { card ->
+                        items(
+                            items = state.cardSearchResults,
+                            key = { "card_${it.cardId}" }
+                        ) { card ->
                             SearchCardResultRow(
                                 card = card,
+                                eurPlnRate = state.eurPlnRate,
+                                priceType = state.priceType,
                                 showLanguageBadge = state.availableLanguages.size > 1,
+                                onRowClick = { onOpenSearchedCard(card) },
                                 onAddClick = { onAddSearchedCard(card) }
+                            )
+                        }
+                    }
+
+                    if (state.sealedSearchResults.isNotEmpty()) {
+                        item(
+                            key = "sealed_section_header",
+                            span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        top = if (state.sets.isNotEmpty() || state.cardSearchResults.isNotEmpty()) 10.dp else 2.dp,
+                                        bottom = 2.dp
+                                    ),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Produkty Sealed (${state.sealedSearchResults.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                        items(
+                            items = state.sealedSearchResults,
+                            key = { "sealed_${it.sealedId}" }
+                        ) { sealed ->
+                            val ownedQty = state.ownedSealedById[sealed.sealedId]?.totalQuantity ?: 0
+                            SearchSealedResultRow(
+                                sealed = sealed,
+                                ownedQuantity = ownedQty,
+                                eurPlnRate = state.eurPlnRate,
+                                priceType = state.priceType,
+                                showLanguageBadge = state.availableLanguages.size > 1,
+                                onRowClick = { onOpenSearchedSealed(sealed) },
+                                onAddClick = { onAddSearchedSealed(sealed) }
                             )
                         }
                     }
@@ -465,9 +834,26 @@ private fun SetsOverviewBody(
                 )
             }
         } else {
-            LazyColumn(
+            var lastSort by remember { mutableStateOf(state.setListSort) }
+            var lastLang by remember { mutableStateOf(state.languageFilter) }
+            var lastFilter by remember { mutableStateOf(state.setListFilter) }
+            LaunchedEffect(state.setListSort, state.languageFilter, state.setListFilter) {
+                if (lastSort != state.setListSort ||
+                    lastLang != state.languageFilter ||
+                    lastFilter != state.setListFilter
+                ) {
+                    lastSort = state.setListSort
+                    lastLang = state.languageFilter
+                    lastFilter = state.setListFilter
+                    listState.scrollToItem(0)
+                }
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                state = listState,
                 contentPadding = PaddingValues(bottom = 112.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 items(state.sets, key = { it.set.setId }) { item ->
@@ -484,122 +870,108 @@ private fun SetsOverviewBody(
 @Composable
 private fun SearchCardResultRow(
     card: CardCatalogEntity,
+    eurPlnRate: Double,
+    priceType: CardmarketPriceType,
     showLanguageBadge: Boolean,
+    onRowClick: () -> Unit,
     onAddClick: () -> Unit
 ) {
-    val thumbUrl = card.thumbnailImageUrl()
-    var dominantColor by remember(card.cardId, thumbUrl) {
-        mutableStateOf(thumbUrl?.let { SetImageColorExtractor.getCachedColor(it) })
-    }
-    val animatedGlow by animateColorAsState(
-        targetValue = dominantColor ?: AmoledNeutralFallback,
-        animationSpec = tween(durationMillis = 320),
-        label = "search_card_glow"
+    val pricePln = card.effectiveUnitPricePln(
+        variant = CardVariant.NORMAL,
+        eurPlnRate = eurPlnRate,
+        priceType = priceType
     )
-    val borderColor = dominantColor?.copy(alpha = 0.26f) ?: VaultBorderSubtle
-
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = AmoledBlack,
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(1.dp, VaultBorderSubtle),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable { onAddClick() }
+            .clickable { onRowClick() }
             .testTag("search_card_${card.cardId}")
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .amoledTileGradient(
-                    glowColor = animatedGlow,
-                    hasAccent = dominantColor != null
-                )
+                .padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
                 CardArtwork(
                     card = card,
                     highRes = false,
-                    modifier = Modifier.width(54.dp),
-                    onDominantColor = { extracted ->
-                        dominantColor = extracted
-                    }
+                    modifier = Modifier.fillMaxWidth()
                 )
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = card.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${card.setName} · ${card.displayNumber}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = CyanAccent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                val langBadge = card.languageBadgeLabel()
+                if (showLanguageBadge && langBadge != null) {
+                    Surface(
+                        shape = RoundedCornerShape(5.dp),
+                        color = ObsidianBg.copy(alpha = 0.86f),
+                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
                     ) {
                         Text(
-                            text = card.rarity,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            text = langBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyanAccent,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                         )
-                        val langBadge = card.languageBadgeLabel()
-                        if (showLanguageBadge && langBadge != null) {
-                            Surface(
-                                shape = RoundedCornerShape(5.dp),
-                                color = VaultSurfaceElevated,
-                                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.45f))
-                            ) {
-                                Text(
-                                    text = langBadge,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = CyanAccent,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                )
-                            }
-                        }
-                        if (card.hasReverse) {
-                            Surface(
-                                shape = RoundedCornerShape(5.dp),
-                                color = VaultSurfaceElevated,
-                                border = BorderStroke(1.dp, ReverseHoloViolet.copy(alpha = 0.5f))
-                            ) {
-                                Text(
-                                    text = "Reverse Holo",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ReverseHoloViolet,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                )
-                            }
-                        }
                     }
                 }
+            }
 
-                Icon(
-                    imageVector = Icons.Filled.AddCircle,
-                    contentDescription = "Dodaj kartę ${card.name}",
-                    tint = CyanAccent,
-                    modifier = Modifier.size(24.dp)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = card.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary,
+                    minLines = 1,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Text(
+                    text = "${card.setName} · ${card.displayNumber}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (pricePln != null && pricePln > 0.0) Formatters.formatPln(pricePln) else "—",
+                    style = TabularNumberStyle.copy(
+                        fontSize = 12.sp,
+                        fontWeight = if (pricePln != null && pricePln > 0.0) FontWeight.SemiBold else FontWeight.Normal
+                    ),
+                    color = if (pricePln != null && pricePln > 0.0) ProfitEmerald else TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onAddClick,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AddCircle,
+                        contentDescription = "Dodaj kartę ${card.name}",
+                        tint = CyanAccent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
     }
@@ -615,18 +987,25 @@ private fun SetOverviewRow(
         mutableStateOf(logoUrl?.let { SetImageColorExtractor.getCachedColor(it) })
     }
 
+    val isWhiteGradientSet = remember(item.set.name, item.set.apiSetId) {
+        val lowerName = item.set.name.lowercase()
+        val lowerCode = item.set.apiSetId.lowercase()
+        lowerName.contains("promo") ||
+            lowerCode.contains("promo") ||
+            lowerCode in setOf("svp", "swshp", "mep", "smp", "xyp", "bwp", "hgp", "dpp", "np", "wp", "sv-p", "s-p", "sm-p", "xy-p", "m-p")
+    }
+
+    val effectiveAccentColor = when {
+        isWhiteGradientSet || logoUrl == null -> Color.White
+        else -> dominantColor
+    }
     val animatedGlow by animateColorAsState(
-        targetValue = dominantColor ?: AmoledNeutralFallback,
+        targetValue = effectiveAccentColor ?: AmoledNeutralFallback,
         animationSpec = tween(durationMillis = 320),
         label = "set_tile_glow"
     )
 
-    val borderColor = when {
-        item.isCompleted -> ProfitEmerald.copy(alpha = 0.60f)
-        dominantColor != null -> dominantColor!!.copy(alpha = if (item.ownedUniqueCount > 0) 0.40f else 0.24f)
-        item.ownedUniqueCount > 0 -> TextSecondary.copy(alpha = 0.35f)
-        else -> VaultBorderSubtle
-    }
+    val borderColor = VaultBorderSubtle
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -643,66 +1022,59 @@ private fun SetOverviewRow(
                 .fillMaxWidth()
                 .amoledTileGradient(
                     glowColor = animatedGlow,
-                    hasAccent = dominantColor != null
+                    hasAccent = effectiveAccentColor != null
                 )
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                SetIconBadge(
+                    set = item.set,
+                    width = 92.dp,
+                    height = 46.dp,
+                    onDominantColor = { extracted ->
+                        dominantColor = extracted
+                    }
+                )
+                Text(
+                    text = item.set.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary,
+                    minLines = 2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    val codeLabel = item.set.displaySetCode()
+                    Surface(
+                        shape = RoundedCornerShape(5.dp),
+                        color = Color(0xFF0D0D11),
+                        border = BorderStroke(1.dp, VaultBorderSubtle)
                     ) {
-                        SetIconBadge(
-                            set = item.set,
-                            width = 64.dp,
-                            height = 38.dp,
-                            onDominantColor = { extracted ->
-                                dominantColor = extracted
-                            }
+                        Text(
+                            text = codeLabel,
+                            style = TabularNumberStyle.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = TextSecondary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
+                            maxLines = 1
                         )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = item.set.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val codeLabel = item.set.displaySetCode()
-                            Surface(
-                                shape = RoundedCornerShape(5.dp),
-                                color = Color(0xFF0D0D11),
-                                border = BorderStroke(1.dp, VaultBorderSubtle)
-                            ) {
-                                Text(
-                                    text = codeLabel,
-                                    style = TabularNumberStyle.copy(
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Medium
-                                    ),
-                                    color = TextSecondary,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
-                                    maxLines = 1
-                                )
-                            }
-                        }
                     }
 
-                    Spacer(modifier = Modifier.width(10.dp))
-
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (item.isCompleted) {
@@ -710,35 +1082,52 @@ private fun SetOverviewRow(
                                 imageVector = VaultIcons.CheckCircle,
                                 contentDescription = "Set ukończony",
                                 tint = ProfitEmerald,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
-                        Text(
-                            text = "${item.ownedUniqueCount}/${item.targetCount}",
-                            style = TabularNumberStyle.copy(
-                                fontSize = MaterialTheme.typography.labelLarge.fontSize,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = if (item.isCompleted) ProfitEmerald else TextPrimary
-                        )
+                        if (item.targetCount > 0) {
+                            Text(
+                                text = "${item.ownedUniqueCount}/${item.targetCount}",
+                                style = TabularNumberStyle.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = if (item.isCompleted) ProfitEmerald else TextPrimary
+                            )
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = CyanAccent.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.4f))
+                            ) {
+                                Text(
+                                    text = "Sealed",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = CyanAccent,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SetProgressBar(
-                        fraction = item.progressFraction,
-                        isCompleted = item.isCompleted,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "${item.progressPercent}%",
-                        style = TabularNumberStyle.copy(fontSize = 11.sp),
-                        color = if (item.isCompleted) ProfitEmerald else TextSecondary
-                    )
+                if (item.targetCount > 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SetProgressBar(
+                            fraction = item.progressFraction,
+                            isCompleted = item.isCompleted,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${item.progressPercent}%",
+                            style = TabularNumberStyle.copy(fontSize = 11.sp),
+                            color = if (item.isCompleted) ProfitEmerald else TextSecondary
+                        )
+                    }
                 }
             }
         }
@@ -753,8 +1142,11 @@ private fun SetDetailBody(
     onSelectCategory: (SetDetailCategory) -> Unit,
     onSelectFilter: (SetCardsFilter) -> Unit,
     onSelectSort: (SetCardsSort) -> Unit,
+    onSelectSealedSort: (SetSealedSort) -> Unit,
+    onSelectSealedFilter: (SetCardsFilter) -> Unit,
     onCardClick: (CardCatalogEntity) -> Unit,
     onSealedClick: (SealedProductEntity) -> Unit,
+    onDominantColor: (Color?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -786,7 +1178,8 @@ private fun SetDetailBody(
             SetIconBadge(
                 set = selectedSet.set,
                 width = 50.dp,
-                height = 34.dp
+                height = 34.dp,
+                onDominantColor = onDominantColor
             )
 
             Column(modifier = Modifier.weight(1f)) {
@@ -798,89 +1191,71 @@ private fun SetDetailBody(
                     overflow = TextOverflow.Ellipsis
                 )
                 val detailCodeLabel = selectedSet.set.displaySetCode()
+                val isSealedOnlySet = state.totalSetCardsLoaded == 0 && state.totalSetSealedLoaded > 0
+                val headerSubtitle = if (isSealedOnlySet) {
+                    "$detailCodeLabel · Produkty Sealed (${state.totalSetSealedLoaded})"
+                } else {
+                    "$detailCodeLabel · Zebrano ${selectedSet.ownedUniqueCount}/${selectedSet.targetCount} (${selectedSet.progressPercent}%)"
+                }
                 Text(
-                    text = "$detailCodeLabel · Zebrano ${selectedSet.ownedUniqueCount}/${selectedSet.targetCount} (${selectedSet.progressPercent}%)",
+                    text = headerSubtitle,
                     style = TabularNumberStyle.copy(fontSize = 12.sp),
-                    color = if (selectedSet.isCompleted) ProfitEmerald else TextSecondary,
+                    color = if (!isSealedOnlySet && selectedSet.isCompleted) ProfitEmerald else TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = VaultSurface,
-            border = BorderStroke(1.dp, if (selectedSet.isCompleted) ProfitEmerald.copy(alpha = 0.5f) else VaultBorder),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (selectedSet.isCompleted) "Set skompletowany" else "Postęp zbierania setu",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selectedSet.isCompleted) ProfitEmerald else TextPrimary
-                    )
-                    Text(
-                        text = "Brakuje: ${state.missingInSelectedSet}",
-                        style = TabularNumberStyle.copy(fontSize = 12.sp),
-                        color = TextSecondary
-                    )
-                }
+        val isSealedOnlySet = state.totalSetCardsLoaded == 0 && state.totalSetSealedLoaded > 0
+        val effectiveCategory = if (isSealedOnlySet) SetDetailCategory.SEALED else state.selectedCategory
 
-                SetProgressBar(
-                    fraction = selectedSet.progressFraction,
-                    isCompleted = selectedSet.isCompleted,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+        if (state.totalSetCardsLoaded > 0 && state.totalSetSealedLoaded > 0) {
+            SetDetailCategorySwitcher(
+                selectedCategory = effectiveCategory,
+                cardsCount = state.totalSetCardsLoaded,
+                sealedCount = state.totalSetSealedLoaded,
+                onSelectCategory = onSelectCategory
+            )
         }
 
-        SetDetailCategorySwitcher(
-            selectedCategory = state.selectedCategory,
-            cardsCount = state.totalSetCardsLoaded,
-            sealedCount = state.setSealedProducts.size,
-            onSelectCategory = onSelectCategory
-        )
-
-        if (state.selectedCategory == SetDetailCategory.CARDS) {
+        if (effectiveCategory == SetDetailCategory.CARDS) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LazyRow(
+                Row(
                     modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(SetCardsFilter.entries) { filter ->
+                    SetCardsFilter.entries.forEach { filter ->
                         val selected = state.cardsFilter == filter
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelectFilter(filter) },
-                            label = { Text(filter.label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = TextPrimary,
-                                selectedLabelColor = ObsidianBg,
-                                containerColor = VaultSurface,
-                                labelColor = TextSecondary
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = selected,
-                                borderColor = VaultBorder,
-                                selectedBorderColor = TextPrimary
-                            ),
-                            modifier = Modifier.testTag("set_cards_filter_${filter.name.lowercase()}")
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) TextPrimary else VaultSurface,
+                            border = BorderStroke(1.dp, if (selected) TextPrimary else VaultBorder),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelectFilter(filter) }
+                                .testTag("set_cards_filter_${filter.name.lowercase()}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            ) {
+                                Text(
+                                    text = filter.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) ObsidianBg else TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -898,22 +1273,15 @@ private fun SetDetailBody(
                             .clickable { sortMenuExpanded = true }
                             .testTag("set_cards_sort_button")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = if (isCustomSort) state.cardsSort.shortLabel else "Sortuj",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (isCustomSort) CyanAccent else TextPrimary,
                                 maxLines = 1
-                            )
-                            Icon(
-                                imageVector = Icons.Filled.ArrowDropDown,
-                                contentDescription = "Wybierz sortowanie kart",
-                                tint = if (isCustomSort) CyanAccent else TextSecondary,
-                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -965,7 +1333,12 @@ private fun SetDetailBody(
                     )
                 }
             } else {
+                val cardsGridState = rememberLazyGridState()
+                LaunchedEffect(state.cardsSort, state.cardsFilter, selectedSet.set.setId) {
+                    cardsGridState.scrollToItem(0)
+                }
                 LazyVerticalGrid(
+                    state = cardsGridState,
                     columns = GridCells.Fixed(3),
                     contentPadding = PaddingValues(top = 2.dp, bottom = 112.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -975,12 +1348,107 @@ private fun SetDetailBody(
                     items(state.setCards, key = { it.card.cardId }) { item ->
                         SetChecklistCardItem(
                             item = item,
+                            eurPlnRate = state.eurPlnRate,
+                            priceType = state.priceType,
                             onClick = { onCardClick(item.card) }
                         )
                     }
                 }
             }
         } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SetCardsFilter.entries.forEach { filter ->
+                        val selected = state.sealedFilter == filter
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) TextPrimary else VaultSurface,
+                            border = BorderStroke(1.dp, if (selected) TextPrimary else VaultBorder),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelectSealedFilter(filter) }
+                                .testTag("set_sealed_filter_${filter.name.lowercase()}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            ) {
+                                Text(
+                                    text = filter.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) ObsidianBg else TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+                var sealedSortExpanded by remember { mutableStateOf(false) }
+                val isCustomSealedSort = state.sealedSort != SetSealedSort.DEFAULT
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isCustomSealedSort) CyanAccent.copy(alpha = 0.16f) else VaultSurface,
+                        border = BorderStroke(1.dp, if (isCustomSealedSort) CyanAccent else VaultBorder),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { sealedSortExpanded = true }
+                            .testTag("set_sealed_sort_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isCustomSealedSort) state.sealedSort.shortLabel else "Sortuj",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isCustomSealedSort) CyanAccent else TextPrimary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = sealedSortExpanded,
+                        onDismissRequest = { sealedSortExpanded = false },
+                        containerColor = VaultSurfaceElevated
+                    ) {
+                        SetSealedSort.entries.forEach { sortOption ->
+                            val isSelected = state.sealedSort == sortOption
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = sortOption.label,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                        ),
+                                        color = if (isSelected) CyanAccent else TextPrimary
+                                    )
+                                },
+                                onClick = {
+                                    onSelectSealedSort(sortOption)
+                                    sealedSortExpanded = false
+                                },
+                                modifier = Modifier.testTag("set_sealed_sort_option_${sortOption.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+
             if (state.setSealedProducts.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -997,7 +1465,12 @@ private fun SetDetailBody(
                     )
                 }
             } else {
+                val sealedGridState = rememberLazyGridState()
+                LaunchedEffect(state.sealedSort, state.sealedFilter, selectedSet.set.setId) {
+                    sealedGridState.scrollToItem(0)
+                }
                 LazyVerticalGrid(
+                    state = sealedGridState,
                     columns = GridCells.Fixed(2),
                     contentPadding = PaddingValues(top = 2.dp, bottom = 112.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1005,8 +1478,12 @@ private fun SetDetailBody(
                     modifier = Modifier.weight(1f)
                 ) {
                     items(state.setSealedProducts, key = { it.sealedId }) { sealed ->
+                        val ownedQty = state.ownedSealedById[sealed.sealedId]?.totalQuantity ?: 0
                         SetSealedGridItem(
                             sealed = sealed,
+                            ownedQuantity = ownedQty,
+                            eurPlnRate = state.eurPlnRate,
+                            priceType = state.priceType,
                             onClick = { onSealedClick(sealed) }
                         )
                     }
@@ -1090,14 +1567,146 @@ private fun SetDetailCategorySwitcher(
 }
 
 @Composable
+private fun SearchSealedResultRow(
+    sealed: SealedProductEntity,
+    ownedQuantity: Int,
+    eurPlnRate: Double,
+    priceType: CardmarketPriceType,
+    showLanguageBadge: Boolean,
+    onRowClick: () -> Unit,
+    onAddClick: () -> Unit
+) {
+    val isOwned = ownedQuantity > 0
+    val pricePln = sealed.effectiveUnitPricePln(eurPlnRate = eurPlnRate, priceType = priceType)
+    val borderColor = if (isOwned) ProfitEmerald.copy(alpha = 0.45f) else VaultBorderSubtle
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = AmoledBlack,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onRowClick() }
+            .testTag("search_sealed_${sealed.sealedId}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                SealedArtwork(
+                    sealed = sealed,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (showLanguageBadge && sealed.language.equals("ja", ignoreCase = true)) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = ObsidianBg.copy(alpha = 0.86f),
+                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                    ) {
+                        Text(
+                            text = "JP",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyanAccent,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+                if (isOwned) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = ProfitEmerald,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                    ) {
+                        Text(
+                            text = "×$ownedQuantity",
+                            style = TabularNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                            color = ObsidianBg,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = sealed.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary,
+                    minLines = 1,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = sealed.setName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (pricePln != null && pricePln > 0.0) Formatters.formatPln(pricePln) else "—",
+                    style = TabularNumberStyle.copy(
+                        fontSize = 12.sp,
+                        fontWeight = if (pricePln != null && pricePln > 0.0) FontWeight.SemiBold else FontWeight.Normal
+                    ),
+                    color = if (pricePln != null && pricePln > 0.0) ProfitEmerald else TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onAddClick,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .testTag("search_sealed_add_${sealed.sealedId}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AddCircle,
+                        contentDescription = "Dodaj ${sealed.name}",
+                        tint = CyanAccent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SetSealedGridItem(
     sealed: SealedProductEntity,
+    ownedQuantity: Int = 0,
+    eurPlnRate: Double = 4.30,
+    priceType: CardmarketPriceType = CardmarketPriceType.TREND,
     onClick: () -> Unit
 ) {
+    val isOwned = ownedQuantity > 0
+    val borderColor = if (isOwned) ProfitEmerald.copy(alpha = 0.65f) else VaultBorder
+    val pricePln = sealed.effectiveUnitPricePln(eurPlnRate, priceType)
+
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = VaultSurface,
-        border = BorderStroke(1.dp, VaultBorder),
+        border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
@@ -1105,138 +1714,64 @@ private fun SetSealedGridItem(
             .testTag("set_sealed_${sealed.sealedId}")
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            SealedArtwork(
-                sealed = sealed,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Box(modifier = Modifier.fillMaxWidth()) {
+                SealedArtwork(
+                    sealed = sealed,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (isOwned) ProfitEmerald else ObsidianBg.copy(alpha = 0.86f),
+                    border = if (isOwned) null else BorderStroke(1.dp, VaultBorder),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                ) {
+                    Text(
+                        text = if (isOwned) "×$ownedQuantity" else "Brak",
+                        style = TabularNumberStyle.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = if (isOwned) ObsidianBg else TextSecondary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            // Fixed 2-line title slot guarantees every Sealed tile has identical height across rows
             Text(
                 text = sealed.name,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 color = TextPrimary,
+                minLines = 2,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = sealed.setCode,
-                style = TabularNumberStyle.copy(fontSize = 11.sp),
-                color = CyanAccent,
-                maxLines = 1
-            )
-        }
-    }
-}
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SetSealedDetailSheet(
-    sealed: SealedProductEntity,
-    showLanguageRow: Boolean,
-    onDismiss: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = ObsidianBg,
-        contentColor = TextPrimary
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = sealed.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = TextPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    text = sealed.setCode,
+                    style = TabularNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                    color = CyanAccent,
+                    maxLines = 1
                 )
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("sealed_detail_close_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Clear,
-                        contentDescription = "Zamknij",
-                        tint = TextSecondary
-                    )
-                }
-            }
-
-            SealedArtwork(
-                sealed = sealed,
-                modifier = Modifier
-                    .fillMaxWidth(0.68f)
-                    .align(Alignment.CenterHorizontally)
-            )
-
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = VaultSurface,
-                border = BorderStroke(1.dp, VaultBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Set", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                        Text(
-                            text = sealed.setName,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    HorizontalDivider(color = VaultBorder.copy(alpha = 0.55f))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Kod setu", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                        Text(
-                            text = sealed.setCode,
-                            style = TabularNumberStyle,
-                            color = CyanAccent
-                        )
-                    }
-                    if (showLanguageRow) {
-                        HorizontalDivider(color = VaultBorder.copy(alpha = 0.55f))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Język", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                            Text(
-                                text = CardLanguage.fromApiLanguage(sealed.language).labelPl,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextPrimary
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = if (pricePln != null) Formatters.formatPln(pricePln) else "SEALED",
+                    style = TabularNumberStyle.copy(
+                        fontSize = if (pricePln != null) 11.sp else 9.sp,
+                        fontWeight = if (pricePln != null) FontWeight.SemiBold else FontWeight.Normal
+                    ),
+                    color = if (pricePln != null) ProfitEmerald else TextMuted,
+                    maxLines = 1
+                )
             }
         }
     }
@@ -1245,10 +1780,20 @@ private fun SetSealedDetailSheet(
 @Composable
 private fun SetChecklistCardItem(
     item: SetCardChecklistItem,
+    eurPlnRate: Double = 4.30,
+    priceType: CardmarketPriceType = CardmarketPriceType.TREND,
     onClick: () -> Unit
 ) {
     val card = item.card
     val borderColor = if (item.isOwned) ProfitEmerald.copy(alpha = 0.7f) else VaultBorder
+    val rarityRaw = card.normalizedRarityBucket()
+    val rarityDisplay = if (rarityRaw != "Other" && rarityRaw != "Unknown") rarityRaw else "—"
+    val pricePln = card.effectiveUnitPricePlnWithFallback(
+        variant = CardVariant.NORMAL,
+        eurPlnRate = eurPlnRate,
+        siblingVariants = item.variantCards,
+        priceType = priceType
+    ).first
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -1262,7 +1807,7 @@ private fun SetChecklistCardItem(
     ) {
         Column(
             modifier = Modifier.padding(6.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 CardArtwork(
@@ -1272,6 +1817,27 @@ private fun SetChecklistCardItem(
                         .fillMaxWidth()
                         .alpha(if (item.isOwned) 1f else 0.56f)
                 )
+
+                if (item.hasMultiplePrints) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = ObsidianBg.copy(alpha = 0.86f),
+                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(4.dp)
+                    ) {
+                        Text(
+                            text = "${item.variantCards.size} war.",
+                            style = TabularNumberStyle.copy(
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = CyanAccent,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                    }
+                }
 
                 Surface(
                     shape = RoundedCornerShape(6.dp),
@@ -1293,10 +1859,12 @@ private fun SetChecklistCardItem(
                 }
             }
 
+            // Fixed 1+1+1 line metadata guarantees 100% uniform tile height across the entire grid
             Text(
                 text = card.name,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (item.isOwned) TextPrimary else TextSecondary,
+                minLines = 1,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1305,19 +1873,31 @@ private fun SetChecklistCardItem(
                 text = card.displayNumber,
                 style = TabularNumberStyle.copy(fontSize = 10.sp),
                 color = if (item.isOwned) CyanAccent else TextMuted,
-                maxLines = 1
+                minLines = 1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
 
-            val rarityText = card.normalizedRarityBucket()
-            if (rarityText != "Other" && rarityText != "Unknown") {
-                Text(
-                    text = rarityText,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
-                    color = TextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = rarityDisplay,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
+                color = TextMuted,
+                minLines = 1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Text(
+                text = if (pricePln != null) Formatters.formatPln(pricePln) else "—",
+                style = TabularNumberStyle.copy(
+                    fontSize = 10.sp,
+                    fontWeight = if (pricePln != null) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color = if (pricePln != null) ProfitEmerald else TextMuted,
+                minLines = 1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

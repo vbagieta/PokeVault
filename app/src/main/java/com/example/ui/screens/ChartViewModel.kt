@@ -14,8 +14,14 @@ import kotlinx.coroutines.flow.stateIn
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
+enum class ChartMetric(val label: String) {
+    VALUE_PLN("Wartość"),
+    CARD_COUNT("Liczba sztuk")
+}
+
 data class ChartUiState(
     val selectedRange: ChartRange = ChartRange.D30,
+    val selectedMetric: ChartMetric = ChartMetric.VALUE_PLN,
     val points: List<ChartPoint> = emptyList(),
     val selectedPointIndex: Int? = null
 )
@@ -25,17 +31,20 @@ class ChartViewModel(
 ) : ViewModel() {
 
     private val rangeFlow = MutableStateFlow(ChartRange.D30)
+    private val metricFlow = MutableStateFlow(ChartMetric.VALUE_PLN)
     private val selectedIndexFlow = MutableStateFlow<Int?>(null)
 
     val uiState: StateFlow<ChartUiState> = combine(
         repository.observeChartPoints(),
         rangeFlow,
+        metricFlow,
         selectedIndexFlow
-    ) { allPoints, range, selectedIdx ->
+    ) { allPoints, range, metric, selectedIdx ->
         val filtered = filterByRange(allPoints, range)
         val clampedIdx = selectedIdx?.takeIf { it in filtered.indices } ?: filtered.lastIndex.takeIf { it >= 0 }
         ChartUiState(
             selectedRange = range,
+            selectedMetric = metric,
             points = filtered,
             selectedPointIndex = clampedIdx
         )
@@ -48,6 +57,10 @@ class ChartViewModel(
     fun selectRange(range: ChartRange) {
         rangeFlow.value = range
         selectedIndexFlow.value = null
+    }
+
+    fun selectMetric(metric: ChartMetric) {
+        metricFlow.value = metric
     }
 
     fun selectPoint(index: Int?) {

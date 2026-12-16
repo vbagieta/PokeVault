@@ -13,6 +13,7 @@ import com.example.data.local.SetEntity
 import com.example.domain.model.PhysicalSetFilter
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
@@ -26,7 +27,9 @@ import java.util.zip.ZipInputStream
 data class SetInfoJsonDto(
     val setName: String = "",
     val releaseDate: String? = null,
-    val imagePath: String? = null
+    val imagePath: String? = null,
+    val totalCards: Int? = null,
+    val uniqueCards: Int? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -38,14 +41,16 @@ data class ZipCardDto(
     val cardType: String = "Pokemon",
     val variants: List<String>? = null,
     val imagePath: String = "",
-    val language: String? = null
+    val language: String? = null,
+    val productId: Long? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class ZipSealedDto(
     val setCode: String = "",
     val productName: String = "",
-    val imagePath: String = ""
+    val imagePath: String = "",
+    val productId: Long? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -69,6 +74,79 @@ data class ParsedZipCatalog(
     val extractedImagesCount: Int
 )
 
+@JsonClass(generateAdapter = true)
+data class ModuleManifestCountsDto(
+    val sets: Int = 0,
+    val cardsTotal: Int = 0,
+    val cardsMapped: Int = 0,
+    val sealedTotal: Int = 0,
+    val sealedMapped: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class ModuleManifestDto(
+    val moduleId: String = "",
+    val builtAt: String = "",
+    val schemaVersion: String = "1.0.0",
+    val cmCacheUpdatedAt: String? = null,
+    val counts: ModuleManifestCountsDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ModuleSetInfoDto(
+    val id: String = "",
+    val name: String = "",
+    val era: String? = null,
+    val language: String = "en",
+    val code: String? = null,
+    val releaseDate: String? = null,
+    val imagePath: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ModuleCardInfoDto(
+    val id: String = "",
+    val setId: String = "",
+    val name: String = "",
+    val number: String? = null,
+    val rarity: String? = null,
+    val cardmarketId: Long? = null,
+    val imagePath: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class ModuleSealedInfoDto(
+    val id: String = "",
+    val setId: String = "",
+    val name: String = "",
+    val cardmarketId: Long? = null,
+    val imagePath: String = ""
+)
+
+data class ModuleImportStats(
+    val moduleId: String,
+    val eraLabel: String,
+    val builtAt: String,
+    val schemaVersion: String,
+    val setsCount: Int,
+    val cardsCount: Int,
+    val sealedCount: Int,
+    val setIds: List<String>,
+    val extractedImagesCount: Int,
+    val importedAtMillis: Long
+)
+
+data class ParsedModuleCatalog(
+    val moduleId: String,
+    val eraLabel: String,
+    val builtAt: String,
+    val schemaVersion: String,
+    val sets: List<SetEntity>,
+    val cards: List<CardCatalogEntity>,
+    val sealedProducts: List<SealedProductEntity>,
+    val extractedImagesCount: Int
+)
+
 class DatabaseZipImporter(
     private val moshi: Moshi,
     private val database: PokeVaultDatabase,
@@ -78,6 +156,196 @@ class DatabaseZipImporter(
 ) {
     private val setInfoAdapter by lazy { moshi.adapter(SetInfoJsonDto::class.java) }
     private val dataJsonAdapter by lazy { moshi.adapter(DatabaseDataJsonDto::class.java) }
+
+    fun clearImportedMedia(context: Context) {
+        val filesDir = context.filesDir
+        File(filesDir, MEDIA_DIR_NAME).deleteRecursively()
+        File(filesDir, "${MEDIA_DIR_NAME}_staging").deleteRecursively()
+        File(filesDir, "${MEDIA_DIR_NAME}_backup").deleteRecursively()
+    }
+
+    suspend fun deleteModuleData(
+        context: Context,
+        moduleId: String,
+        moduleSetIds: List<String>
+    ) = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            if (moduleSetIds.isNotEmpty()) {
+                val cardIds = moduleSetIds.chunked(SQLITE_BATCH_SIZE).flatMap { chunk ->
+                    cardCatalogDao.getCardIdsBySetIdsOnce(chunk)
+                }
+                if (cardIds.isNotEmpty()) {
+                    cardIds.chunked(SQLITE_BATCH_SIZE).forEach { chunk ->
+                        cardCatalogDao.deleteUnownedCardsByIds(chunk)
+                    }
+                }
+                val sealedIds = moduleSetIds.chunked(SQLITE_BATCH_SIZE).flatMap { chunk ->
+                    sealedProductDao.getSealedIdsBySetIdsOnce(chunk)
+                }
+                if (sealedIds.isNotEmpty()) {
+                    sealedIds.chunked(SQLITE_BATCH_SIZE).forEach { chunk ->
+                        sealedProductDao.deleteSealedByIds(chunk)
+                    }
+                }
+                moduleSetIds.chunked(SQLITE_BATCH_SIZE).forEach { chunk ->
+                    setDao.deleteSetsByIds(chunk)
+                }
+            }
+        }
+        val safeId = sanitizeModuleDirName(moduleId)
+        File(context.filesDir, "$MEDIA_DIR_NAME/$MODULES_SUBDIR/$safeId").deleteRecursively()
+    }
+
+    suspend fun importModuleFromUri(
+        context: Context,
+        uri: Uri,
+        previousSetIdsByModuleId: Map<String, List<String>> = emptyMap()
+    ): Result<ModuleImportStats> = withContext(Dispatchers.IO) {
+        runCatching {
+            val filesDir = context.filesDir
+            val modulesRoot = File(filesDir, "$MEDIA_DIR_NAME/$MODULES_SUBDIR").apply { mkdirs() }
+            val stagingDir = File(modulesRoot, "_staging_${System.currentTimeMillis()}")
+            stagingDir.deleteRecursively()
+            stagingDir.mkdirs()
+
+            val parsed = try {
+                context.contentResolver.openInputStream(uri)?.use { rawStream ->
+                    parseModuleArchiveStream(
+                        moshi = moshi,
+                        inputStream = rawStream,
+                        stagingMediaDir = stagingDir,
+                        modulesRootDir = modulesRoot
+                    )
+                } ?: throw IllegalStateException("Nie udało się otworzyć wybranego pliku modułu.")
+            } catch (t: Throwable) {
+                stagingDir.deleteRecursively()
+                throw t
+            }
+
+            val safeModuleDirName = sanitizeModuleDirName(parsed.moduleId)
+            val finalModuleDir = File(modulesRoot, safeModuleDirName)
+            val backupModuleDir = File(modulesRoot, "_backup_$safeModuleDirName")
+
+            backupModuleDir.deleteRecursively()
+            if (finalModuleDir.exists()) {
+                if (!finalModuleDir.renameTo(backupModuleDir)) {
+                    finalModuleDir.deleteRecursively()
+                }
+            }
+            if (!stagingDir.renameTo(finalModuleDir)) {
+                stagingDir.copyRecursively(finalModuleDir, overwrite = true)
+                stagingDir.deleteRecursively()
+            }
+            backupModuleDir.deleteRecursively()
+
+            val now = System.currentTimeMillis()
+            val importedSetIds = parsed.sets.map { it.setId }.toHashSet()
+            val importedCardIds = parsed.cards.map { it.cardId }.toHashSet()
+            val importedSealedIds = parsed.sealedProducts.map { it.sealedId }.toHashSet()
+
+            val prevSetIds = previousSetIdsByModuleId.entries
+                .firstOrNull { it.key.equals(parsed.moduleId, ignoreCase = true) }
+                ?.value
+                .orEmpty()
+
+            database.withTransaction {
+                // Preserve existing prices & manual overrides for cards and sealed products in this module
+                val existingCardsById = parsed.cards.map { it.cardId }
+                    .chunked(SQLITE_BATCH_SIZE)
+                    .flatMap { chunk -> cardCatalogDao.getCardsByIdsOnce(chunk) }
+                    .associateBy { it.cardId }
+
+                val existingSealedById = parsed.sealedProducts.map { it.sealedId }
+                    .chunked(SQLITE_BATCH_SIZE)
+                    .flatMap { chunk -> sealedProductDao.getSealedByIdsOnce(chunk) }
+                    .associateBy { it.sealedId }
+
+                val mergedCards = parsed.cards.map { fresh ->
+                    val old = existingCardsById[fresh.cardId]
+                    if (old != null) {
+                        fresh.copy(
+                            manualPricePln = old.manualPricePln,
+                            trendEur = old.trendEur,
+                            trendHoloEur = old.trendHoloEur,
+                            avg7Eur = old.avg7Eur,
+                            lowEur = old.lowEur,
+                            lowHoloEur = old.lowHoloEur,
+                            cardmarketUpdated = old.cardmarketUpdated,
+                            priceUpdatedAt = old.priceUpdatedAt
+                        )
+                    } else {
+                        fresh
+                    }
+                }
+
+                val mergedSealed = parsed.sealedProducts.map { fresh ->
+                    val old = existingSealedById[fresh.sealedId]
+                    if (old != null) {
+                        fresh.copy(
+                            manualPricePln = old.manualPricePln,
+                            trendEur = old.trendEur,
+                            avg7Eur = old.avg7Eur,
+                            lowEur = old.lowEur,
+                            priceUpdatedAt = old.priceUpdatedAt
+                        )
+                    } else {
+                        fresh
+                    }
+                }
+
+                // Clean up stale entries from the previous version of THIS module only
+                if (prevSetIds.isNotEmpty()) {
+                    val staleSetIds = prevSetIds.filterNot { it in importedSetIds }
+                    if (staleSetIds.isNotEmpty()) {
+                        staleSetIds.chunked(SQLITE_BATCH_SIZE).forEach { chunk ->
+                            setDao.deleteSetsByIds(chunk)
+                        }
+                    }
+                    val prevCardIds = prevSetIds.chunked(SQLITE_BATCH_SIZE).flatMap { chunk ->
+                        cardCatalogDao.getCardIdsBySetIdsOnce(chunk)
+                    }
+                    val staleCardIds = prevCardIds.filterNot { it in importedCardIds }
+                    if (staleCardIds.isNotEmpty()) {
+                        staleCardIds.chunked(SQLITE_BATCH_SIZE).forEach { chunk ->
+                            cardCatalogDao.deleteUnownedCardsByIds(chunk)
+                        }
+                    }
+                    val prevSealedIds = prevSetIds.chunked(SQLITE_BATCH_SIZE).flatMap { chunk ->
+                        sealedProductDao.getSealedIdsBySetIdsOnce(chunk)
+                    }
+                    val staleSealedIds = prevSealedIds.filterNot { it in importedSealedIds }
+                    if (staleSealedIds.isNotEmpty()) {
+                        staleSealedIds.chunked(SQLITE_BATCH_SIZE).forEach { chunk ->
+                            sealedProductDao.deleteSealedByIds(chunk)
+                        }
+                    }
+                }
+
+                parsed.sets.chunked(SQLITE_BATCH_SIZE).forEach { chunk ->
+                    setDao.upsertSets(chunk)
+                }
+                mergedCards.chunked(SQLITE_BATCH_SIZE).forEach { chunk ->
+                    cardCatalogDao.upsertCards(chunk)
+                }
+                mergedSealed.chunked(SQLITE_BATCH_SIZE).forEach { chunk ->
+                    sealedProductDao.upsertSealedProducts(chunk)
+                }
+            }
+
+            ModuleImportStats(
+                moduleId = parsed.moduleId,
+                eraLabel = parsed.eraLabel,
+                builtAt = parsed.builtAt,
+                schemaVersion = parsed.schemaVersion,
+                setsCount = parsed.sets.size,
+                cardsCount = parsed.cards.size,
+                sealedCount = parsed.sealedProducts.size,
+                setIds = parsed.sets.map { it.setId },
+                extractedImagesCount = parsed.extractedImagesCount,
+                importedAtMillis = now
+            )
+        }
+    }
 
     suspend fun importFromUri(context: Context, uri: Uri): Result<DatabaseImportStats> =
         withContext(Dispatchers.IO) {
@@ -185,17 +453,257 @@ class DatabaseZipImporter(
 
     companion object {
         private const val MEDIA_DIR_NAME = "catalog_media"
+        private const val MODULES_SUBDIR = "modules"
+        private const val MANIFEST_FILE = "manifest.json"
         private const val SET_INFO_FILE = "set_info.json"
+        private const val CARD_INFO_FILE = "card_info.json"
+        private const val SEALED_INFO_FILE = "sealed_info.json"
         private const val DATA_FILE = "data.json"
         private const val DEFAULT_SET_ICON_FILE = "set_icon.webp"
         private const val IO_BUFFER_SIZE = 32 * 1024
         private const val SQLITE_BATCH_SIZE = 450
-        private const val MAX_JSON_ENTRY_BYTES = 16 * 1024 * 1024
+        private const val MAX_JSON_ENTRY_BYTES = 32 * 1024 * 1024
 
         private val NON_SLUG_REGEX = Regex("""[^a-z0-9._-]+""")
         private val WHITESPACE_REGEX = Regex("""\s+""")
         private val NON_ALNUM_REGEX = Regex("""[^A-Za-z0-9]""")
         private val ISO_DATE_PREFIX_REGEX = Regex("""^(\d{4})[-/](\d{1,2})[-/](\d{1,2})""")
+
+        internal fun sanitizeModuleDirName(moduleId: String): String {
+            return moduleId.trim()
+                .lowercase()
+                .replace(NON_SLUG_REGEX, "_")
+                .trim('_')
+                .ifEmpty { "module" }
+        }
+
+        internal fun parseModuleArchiveStream(
+            moshi: Moshi,
+            inputStream: InputStream,
+            stagingMediaDir: File,
+            modulesRootDir: File
+        ): ParsedModuleCatalog {
+            val jsonEntries = HashMap<String, ByteArray>()
+            val extractedRelativePaths = HashSet<String>()
+            val buffer = ByteArray(IO_BUFFER_SIZE)
+            val stagingCanonical = stagingMediaDir.canonicalFile
+            val stagingCanonicalPath = stagingCanonical.path.trimEnd(File.separatorChar) + File.separatorChar
+
+            ZipInputStream(BufferedInputStream(inputStream, IO_BUFFER_SIZE)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    val normalizedPath = sanitizeZipEntryPath(entry.name)
+                    if (!entry.isDirectory && normalizedPath != null && !shouldSkipZipEntry(normalizedPath)) {
+                        val fileName = normalizedPath.substringAfterLast('/')
+                        when {
+                            fileName == MANIFEST_FILE ||
+                                fileName == SET_INFO_FILE ||
+                                fileName == CARD_INFO_FILE ||
+                                fileName == SEALED_INFO_FILE -> {
+                                jsonEntries[normalizedPath] = readBytesBounded(zis, buffer, MAX_JSON_ENTRY_BYTES)
+                            }
+                            isExtractableMediaPath(normalizedPath) -> {
+                                val targetFile = File(stagingCanonical, normalizedPath).canonicalFile
+                                if (!targetFile.path.startsWith(stagingCanonicalPath)) {
+                                    throw SecurityException("Nieprawidłowa ścieżka w archiwum ZIP: ${entry.name}")
+                                }
+                                targetFile.parentFile?.mkdirs()
+                                FileOutputStream(targetFile).use { out ->
+                                    var read = zis.read(buffer)
+                                    while (read != -1) {
+                                        out.write(buffer, 0, read)
+                                        read = zis.read(buffer)
+                                    }
+                                }
+                                extractedRelativePaths.add(normalizedPath)
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+
+            val manifestKey = jsonEntries.keys.firstOrNull { it == MANIFEST_FILE || it.endsWith("/$MANIFEST_FILE") }
+                ?: throw IllegalArgumentException("Nie znaleziono pliku manifest.json w archiwum modułu.")
+            val rootPrefix = manifestKey.substringBeforeLast('/', missingDelimiterValue = "")
+            fun resolveRootKey(fileName: String): String =
+                if (rootPrefix.isEmpty()) fileName else "$rootPrefix/$fileName"
+
+            val manifestBytes = jsonEntries[manifestKey]!!
+            val manifestAdapter = moshi.adapter(ModuleManifestDto::class.java)
+            val manifest = manifestAdapter.fromJson(manifestBytes.toString(Charsets.UTF_8))
+                ?: throw IllegalArgumentException("Nieprawidłowy plik manifest.json.")
+            val moduleId = manifest.moduleId.trim()
+            if (moduleId.isEmpty()) {
+                throw IllegalArgumentException("Brak pola moduleId w manifest.json.")
+            }
+
+            val setInfoBytes = jsonEntries[resolveRootKey(SET_INFO_FILE)]
+                ?: throw IllegalArgumentException("Nie znaleziono pliku set_info.json w module $moduleId.")
+            val cardInfoBytes = jsonEntries[resolveRootKey(CARD_INFO_FILE)]
+                ?: throw IllegalArgumentException("Nie znaleziono pliku card_info.json w module $moduleId.")
+            val sealedInfoBytes = jsonEntries[resolveRootKey(SEALED_INFO_FILE)]
+
+            val setListAdapter = moshi.adapter<List<ModuleSetInfoDto>>(
+                Types.newParameterizedType(List::class.java, ModuleSetInfoDto::class.java)
+            )
+            val cardListAdapter = moshi.adapter<List<ModuleCardInfoDto>>(
+                Types.newParameterizedType(List::class.java, ModuleCardInfoDto::class.java)
+            )
+            val sealedListAdapter = moshi.adapter<List<ModuleSealedInfoDto>>(
+                Types.newParameterizedType(List::class.java, ModuleSealedInfoDto::class.java)
+            )
+
+            val rawSets = setListAdapter.fromJson(setInfoBytes.toString(Charsets.UTF_8)).orEmpty()
+            val rawCards = cardListAdapter.fromJson(cardInfoBytes.toString(Charsets.UTF_8)).orEmpty()
+            val rawSealed = sealedInfoBytes?.let { bytes ->
+                sealedListAdapter.fromJson(bytes.toString(Charsets.UTF_8)).orEmpty()
+            }.orEmpty()
+
+            val finalModuleDir = File(modulesRootDir, sanitizeModuleDirName(moduleId))
+            val now = System.currentTimeMillis()
+
+            // Filter out Chinese sets (app supports EN and JP)
+            val activeRawSets = rawSets.filter { dto ->
+                val lang = dto.language.trim().lowercase()
+                dto.id.isNotBlank() && !lang.startsWith("zh") && lang != "cn" && lang != "chinese"
+            }
+
+            fun resolveImageFile(rawImagePath: String): String? {
+                val clean = sanitizeZipEntryPath(rawImagePath) ?: return null
+                val fullRel = if (rootPrefix.isEmpty()) clean else "$rootPrefix/$clean"
+                return when {
+                    fullRel in extractedRelativePaths -> File(finalModuleDir, fullRel).absolutePath
+                    clean in extractedRelativePaths -> File(finalModuleDir, clean).absolutePath
+                    else -> null
+                }
+            }
+
+            val cardsBySetId = rawCards.groupBy { it.setId.trim() }
+            val setsById = LinkedHashMap<String, SetEntity>(activeRawSets.size)
+            val setCodeById = HashMap<String, String>(activeRawSets.size)
+            val eraCounts = LinkedHashMap<String, Int>()
+
+            for (setDto in activeRawSets) {
+                val setId = setDto.id.trim()
+                val rawLang = setDto.language.trim().lowercase()
+                val normalizedLang = if (rawLang == "jp" || rawLang == "ja" || rawLang == "japanese") "ja" else "en"
+                val setName = setDto.name.trim().ifEmpty { setId }
+                val apiSetId = setDto.code?.trim()?.ifEmpty { null } ?: setId
+                val releaseDate = normalizeReleaseDate(setDto.releaseDate)
+                val setLogoUrl = setDto.imagePath?.let { resolveImageFile(it) }
+                val setCards = cardsBySetId[setId].orEmpty()
+                val totalCount = setCards.size
+                val uniqueCount = setCards
+                    .mapNotNull { it.number?.trim()?.ifEmpty { null } }
+                    .distinct()
+                    .size
+                    .takeIf { it > 0 } ?: totalCount
+
+                val era = setDto.era?.trim().orEmpty()
+                if (era.isNotEmpty()) {
+                    eraCounts[era] = (eraCounts[era] ?: 0) + 1
+                }
+
+                setCodeById[setId] = apiSetId
+                setsById[setId] = SetEntity(
+                    setId = setId,
+                    name = setName,
+                    logoUrl = setLogoUrl,
+                    symbolUrl = null,
+                    officialCount = uniqueCount,
+                    totalCount = totalCount,
+                    releaseDate = releaseDate,
+                    cardsSynced = true,
+                    updatedAt = now,
+                    language = normalizedLang,
+                    apiSetId = apiSetId
+                )
+            }
+
+            val eraLabel = eraCounts.maxByOrNull { it.value }?.key ?: moduleId
+
+            val parsedCards = ArrayList<CardCatalogEntity>(rawCards.size)
+            val seenCardIds = HashSet<String>(rawCards.size)
+            for (cardDto in rawCards) {
+                val cardId = cardDto.id.trim()
+                val setId = cardDto.setId.trim()
+                if (cardId.isEmpty() || !seenCardIds.add(cardId)) continue
+                val setEntity = setsById[setId] ?: continue
+
+                val rawNumber = cardDto.number?.trim().orEmpty()
+                val numberParts = if (rawNumber.isNotEmpty()) {
+                    parseCardNumber(rawNumber, setEntity.officialCount)
+                } else {
+                    val fallbackLocal = cardId.substringAfterLast('-').ifEmpty { cardId }
+                    ParsedNumberParts(
+                        localId = fallbackLocal,
+                        setCardCount = 0,
+                        displayNumber = fallbackLocal
+                    )
+                }
+
+                parsedCards.add(
+                    CardCatalogEntity(
+                        cardId = cardId,
+                        setId = setId,
+                        setName = setEntity.name,
+                        localId = numberParts.localId,
+                        setCardCount = numberParts.setCardCount,
+                        displayNumber = numberParts.displayNumber,
+                        name = cardDto.name.trim().ifEmpty { cardId },
+                        rarity = cardDto.rarity?.trim().orEmpty(),
+                        category = "Pokemon",
+                        imageUrl = resolveImageFile(cardDto.imagePath),
+                        hasNormal = true,
+                        hasHolo = true,
+                        hasReverse = true,
+                        hasFirstEdition = false,
+                        language = setEntity.language,
+                        apiCardId = cardId,
+                        cardmarketProductId = cardDto.cardmarketId?.takeIf { it > 0L }
+                    )
+                )
+            }
+
+            val parsedSealed = ArrayList<SealedProductEntity>(rawSealed.size)
+            val seenSealedIds = HashSet<String>(rawSealed.size)
+            for (sealedDto in rawSealed) {
+                val sealedId = sealedDto.id.trim()
+                val setId = sealedDto.setId.trim()
+                if (sealedId.isEmpty() || !seenSealedIds.add(sealedId)) continue
+                val setEntity = setsById[setId] ?: continue
+
+                parsedSealed.add(
+                    SealedProductEntity(
+                        sealedId = sealedId,
+                        setId = setId,
+                        setName = setEntity.name,
+                        setCode = setCodeById[setId] ?: setId,
+                        name = sealedDto.name.trim().ifEmpty { sealedId },
+                        imageUrl = resolveImageFile(sealedDto.imagePath),
+                        language = setEntity.language,
+                        cardmarketProductId = sealedDto.cardmarketId?.takeIf { it > 0L }
+                    )
+                )
+            }
+
+            if (setsById.isEmpty()) {
+                throw IllegalArgumentException("Moduł $moduleId nie zawiera żadnych obsługiwanych setów.")
+            }
+
+            return ParsedModuleCatalog(
+                moduleId = moduleId,
+                eraLabel = eraLabel,
+                builtAt = manifest.builtAt,
+                schemaVersion = manifest.schemaVersion,
+                sets = setsById.values.toList(),
+                cards = parsedCards,
+                sealedProducts = parsedSealed,
+                extractedImagesCount = extractedRelativePaths.size
+            )
+        }
 
         internal fun parseArchiveStream(
             moshi: Moshi,
@@ -276,7 +784,28 @@ class DatabaseZipImporter(
                 val folderLabel = setPrefix.trimEnd('/').substringAfterLast('/').ifBlank {
                     setInfo.setName.ifBlank { "set_${setIndex + 1}" }
                 }
-                val baseSetId = slugifySetId(folderLabel)
+                val setName = setInfo.setName.trim().ifBlank { folderLabel }
+                val cards = dataJson.cards
+                val sealed = dataJson.sealed
+
+                val pathLang = inferLanguageFromZipPath(setPrefix)
+                val setLang = inferSetLanguage(
+                    explicitLang = pathLang
+                        ?: cards.firstNotNullOfOrNull { it.language?.trim()?.takeIf(String::isNotEmpty) },
+                    setName = setName,
+                    sampleCardNames = if (cards.isNotEmpty()) {
+                        cards.take(8).map { it.productName }
+                    } else {
+                        sealed.take(8).map { it.productName }
+                    }
+                ) ?: return@forEachIndexed
+
+                val rawBaseSetId = slugifySetId(folderLabel)
+                val baseSetId = if (setLang == "ja" && !rawBaseSetId.startsWith("ja_")) {
+                    "ja_$rawBaseSetId"
+                } else {
+                    rawBaseSetId
+                }
                 var uniqueSetId = baseSetId
                 var suffix = 2
                 while (!seenSetIds.add(uniqueSetId)) {
@@ -284,22 +813,13 @@ class DatabaseZipImporter(
                     suffix++
                 }
 
-                val setName = setInfo.setName.trim().ifBlank { folderLabel }
-                val cards = dataJson.cards
-                val sealed = dataJson.sealed
-
                 val primarySetCode = cards.firstNotNullOfOrNull { it.setCode.trim().takeIf(String::isNotEmpty) }
                     ?: sealed.firstNotNullOfOrNull { it.setCode.trim().takeIf(String::isNotEmpty) }
                     ?: deriveSetCodeFallback(folderLabel)
 
-                val setLang = inferSetLanguage(
-                    explicitLang = cards.firstNotNullOfOrNull { it.language?.trim()?.takeIf(String::isNotEmpty) },
-                    setName = setName,
-                    sampleCardNames = cards.take(8).map { it.productName }
-                ) ?: return@forEachIndexed
-
-                val iconRelInSet = sanitizeRelativeAssetPath(setInfo.imagePath) ?: DEFAULT_SET_ICON_FILE
-                val iconZipPath = "${setPrefix}$iconRelInSet"
+                val rawIconRel = sanitizeRelativeAssetPath(setInfo.imagePath)
+                val iconInSameFolder = rawIconRel?.takeIf { !it.contains('/') } ?: DEFAULT_SET_ICON_FILE
+                val iconZipPath = "${setPrefix}$iconInSameFolder"
                 val logoUri = if (iconZipPath in extractedRelativePaths) {
                     File(finalMediaDir, iconZipPath).toURI().toString()
                 } else {
@@ -311,13 +831,24 @@ class DatabaseZipImporter(
                 }
                 val normalizedReleaseDate = normalizeReleaseDate(setInfo.releaseDate)
 
+                val computedUniqueCount = parsedNumbers
+                    .map { num ->
+                        val disp = num.displayNumber.trim()
+                        if (disp.isNotEmpty() && disp != "—") disp.lowercase() else num.localId.trim().lowercase()
+                    }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .size
+                val resolvedTotalCount = (setInfo.totalCards?.takeIf { it > 0 }) ?: cards.size
+                val resolvedUniqueCount = (setInfo.uniqueCards?.takeIf { it > 0 }) ?: computedUniqueCount
+
                 val setEntity = SetEntity(
                     setId = uniqueSetId,
                     name = setName,
                     logoUrl = logoUri,
                     symbolUrl = null,
-                    officialCount = cards.size,
-                    totalCount = cards.size,
+                    officialCount = resolvedUniqueCount,
+                    totalCount = resolvedTotalCount,
                     releaseDate = normalizedReleaseDate,
                     cardsSynced = true,
                     updatedAt = now,
@@ -396,7 +927,8 @@ class DatabaseZipImporter(
                             cardmarketUpdated = null,
                             priceUpdatedAt = 0L,
                             language = cardLanguage,
-                            apiCardId = readableApiId
+                            apiCardId = readableApiId,
+                            cardmarketProductId = dto.productId?.takeIf { it > 0L }
                         )
                     )
                 }
@@ -428,15 +960,16 @@ class DatabaseZipImporter(
                             setCode = sealedSetCode,
                             name = sealedName,
                             imageUrl = imageUri,
-                            language = setLang
+                            language = setLang,
+                            cardmarketProductId = dto.productId?.takeIf { it > 0L }
                         )
                     )
                 }
             }
 
-            if (parsedSets.isEmpty() || parsedCards.isEmpty()) {
+            if (parsedSets.isEmpty() || (parsedCards.isEmpty() && parsedSealed.isEmpty())) {
                 throw IllegalArgumentException(
-                    "Archiwum .zip nie zawiera żadnych prawidłowych setów z kartami."
+                    "Archiwum .zip nie zawiera żadnych prawidłowych setów z kartami ani produktami Sealed."
                 )
             }
 
@@ -563,6 +1096,21 @@ class DatabaseZipImporter(
         /**
          * Returns "en", "ja", or null if the set is Chinese (skipped).
          */
+        internal fun inferLanguageFromZipPath(setPrefix: String): String? {
+            val segments = setPrefix
+                .replace('\\', '/')
+                .split('/')
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+            for (segment in segments) {
+                when (segment) {
+                    "japanese", "ja", "jp", "jpn" -> return "ja"
+                    "english", "en", "eng" -> return "en"
+                }
+            }
+            return null
+        }
+
         private fun inferSetLanguage(
             explicitLang: String?,
             setName: String,

@@ -38,6 +38,9 @@ interface SetDao {
 
     @Query("DELETE FROM sets_cache WHERE setId IN (:setIds)")
     suspend fun deleteSetsByIds(setIds: List<String>)
+
+    @Query("DELETE FROM sets_cache")
+    suspend fun clearSets()
 }
 
 @Dao
@@ -88,11 +91,27 @@ interface CardCatalogDao {
     @Query("SELECT cardId FROM cards_catalog")
     suspend fun getAllCardIdsOnce(): List<String>
 
+    @Query(
+        """
+        SELECT * FROM cards_catalog
+        WHERE imageUrl IS NOT NULL
+          AND imageUrl != ''
+          AND cardId NOT IN (SELECT cardId FROM card_visual_hashes)
+        """
+    )
+    suspend fun getCardsMissingVisualHashesOnce(): List<CardCatalogEntity>
+
+    @Query("SELECT * FROM cards_catalog WHERE cardId IN (:cardIds)")
+    suspend fun getCardsByIdsOnce(cardIds: List<String>): List<CardCatalogEntity>
+
     @Query("SELECT * FROM cards_catalog WHERE cardId = :cardId LIMIT 1")
     suspend fun getCardById(cardId: String): CardCatalogEntity?
 
     @Query("SELECT * FROM cards_catalog WHERE setId = :setId")
     suspend fun getCardsBySetIdOnce(setId: String): List<CardCatalogEntity>
+
+    @Query("SELECT cardId FROM cards_catalog WHERE setId IN (:setIds)")
+    suspend fun getCardIdsBySetIdsOnce(setIds: List<String>): List<String>
 
     @Query("SELECT * FROM cards_catalog WHERE setId = :setId ORDER BY LENGTH(localId) ASC, localId ASC")
     fun observeCardsBySetId(setId: String): Flow<List<CardCatalogEntity>>
@@ -135,12 +154,101 @@ interface CardCatalogDao {
 
     @Query(
         """
+        UPDATE cards_catalog
+        SET trendEur = :trendEur,
+            trendHoloEur = :trendHoloEur,
+            avg7Eur = :avg7Eur,
+            lowEur = :lowEur,
+            lowHoloEur = :lowHoloEur,
+            cardmarketUpdated = :cardmarketUpdated,
+            priceUpdatedAt = :priceUpdatedAt
+        WHERE cardId = :cardId
+        """
+    )
+    suspend fun updateCardPricing(
+        cardId: String,
+        trendEur: Double?,
+        trendHoloEur: Double?,
+        avg7Eur: Double?,
+        lowEur: Double?,
+        lowHoloEur: Double?,
+        cardmarketUpdated: String?,
+        priceUpdatedAt: Long
+    )
+
+    @Query("UPDATE cards_catalog SET manualPricePln = :manualPricePln WHERE cardId = :cardId")
+    suspend fun updateManualPricePln(cardId: String, manualPricePln: Double?)
+
+    @Query(
+        """
         DELETE FROM cards_catalog
         WHERE cardId IN (:cardIds)
           AND cardId NOT IN (SELECT DISTINCT cardId FROM collection_items)
         """
     )
     suspend fun deleteUnownedCardsByIds(cardIds: List<String>)
+
+    @Query("DELETE FROM cards_catalog")
+    suspend fun clearCatalog()
+
+    @Query("SELECT DISTINCT rarity FROM cards_catalog WHERE rarity != ''")
+    fun observeDistinctRarities(): Flow<List<String>>
+
+    @Query("SELECT DISTINCT cardmarketProductId FROM cards_catalog WHERE cardmarketProductId IS NOT NULL")
+    suspend fun getAllCardmarketProductIdsOnce(): List<Long>
+
+    @Query("SELECT * FROM cards_catalog WHERE cardmarketProductId IS NOT NULL")
+    suspend fun getAllCardsWithProductIdOnce(): List<CardCatalogEntity>
+
+    @Query(
+        """
+        UPDATE cards_catalog
+        SET cardmarketProductId = :productId,
+            trendEur = COALESCE(:trendEur, trendEur),
+            trendHoloEur = COALESCE(:trendHoloEur, trendHoloEur),
+            avg7Eur = COALESCE(:avg7Eur, avg7Eur),
+            lowEur = COALESCE(:lowEur, lowEur),
+            lowHoloEur = COALESCE(:lowHoloEur, lowHoloEur),
+            cardmarketUpdated = COALESCE(:cardmarketUpdated, cardmarketUpdated),
+            priceUpdatedAt = CASE WHEN :priceUpdatedAt > priceUpdatedAt THEN :priceUpdatedAt ELSE priceUpdatedAt END
+        WHERE cardId = :cardId
+        """
+    )
+    suspend fun updateCardProductIdAndPricing(
+        cardId: String,
+        productId: Long,
+        trendEur: Double?,
+        trendHoloEur: Double?,
+        avg7Eur: Double?,
+        lowEur: Double?,
+        lowHoloEur: Double?,
+        cardmarketUpdated: String?,
+        priceUpdatedAt: Long
+    )
+
+    @Query(
+        """
+        UPDATE cards_catalog
+        SET trendEur = :trendEur,
+            trendHoloEur = :trendHoloEur,
+            avg7Eur = :avg7Eur,
+            lowEur = :lowEur,
+            lowHoloEur = :lowHoloEur,
+            cardmarketUpdated = :cardmarketUpdated,
+            priceUpdatedAt = :priceUpdatedAt
+        WHERE cardmarketProductId = :productId
+        """
+    )
+    suspend fun updateCardPricingByProductId(
+        productId: Long,
+        trendEur: Double?,
+        trendHoloEur: Double?,
+        avg7Eur: Double?,
+        lowEur: Double?,
+        lowHoloEur: Double?,
+        cardmarketUpdated: String?,
+        priceUpdatedAt: Long
+    )
 }
 
 data class SetOwnedCountTuple(
@@ -152,13 +260,22 @@ data class SetOwnedCountTuple(
 @Dao
 interface CollectionDao {
     @Transaction
-    @Query("SELECT * FROM collection_items ORDER BY addedAt DESC")
+    @Query(
+        """
+        SELECT ci.* FROM collection_items ci
+        INNER JOIN cards_catalog c ON c.cardId = ci.cardId
+        ORDER BY ci.addedAt DESC
+        """
+    )
     fun observeCollectionWithCards(): Flow<List<CollectionItemWithCard>>
 
     @Query(
         """
         SELECT c.setId AS setId,
-               COUNT(DISTINCT ci.cardId) AS uniqueOwnedCount,
+               COUNT(DISTINCT CASE
+                   WHEN c.displayNumber != '' AND c.displayNumber != '—' THEN LOWER(TRIM(c.displayNumber))
+                   ELSE LOWER(TRIM(c.localId))
+               END) AS uniqueOwnedCount,
                COALESCE(SUM(ci.quantity), 0) AS totalCopies
         FROM collection_items ci
         INNER JOIN cards_catalog c ON c.cardId = ci.cardId
@@ -216,12 +333,158 @@ interface SealedProductDao {
     @Query("SELECT * FROM sealed_products WHERE setId = :setId ORDER BY name ASC")
     fun observeSealedBySetId(setId: String): Flow<List<SealedProductEntity>>
 
+    @Query(
+        """
+        SELECT * FROM sealed_products
+        WHERE language IN (:languages)
+          AND (:setId IS NULL OR setId = :setId)
+          AND (
+            :query = ''
+            OR LOWER(name) LIKE '%' || LOWER(:query) || '%'
+            OR LOWER(setName) LIKE '%' || LOWER(:query) || '%'
+            OR LOWER(setCode) LIKE '%' || LOWER(:query) || '%'
+            OR LOWER(sealedId) LIKE '%' || LOWER(:query) || '%'
+          )
+        ORDER BY
+          CASE WHEN LOWER(name) = LOWER(:query) THEN 0
+               WHEN LOWER(name) LIKE LOWER(:query) || '%' THEN 1
+               WHEN LOWER(setCode) = LOWER(:query) THEN 1
+               ELSE 2 END,
+          setName ASC,
+          name ASC
+        LIMIT 200
+        """
+    )
+    fun searchSealedProducts(
+        query: String,
+        setId: String? = null,
+        languages: List<String> = listOf("en")
+    ): Flow<List<SealedProductEntity>>
+
     @Query("SELECT sealedId FROM sealed_products")
     suspend fun getAllSealedIdsOnce(): List<String>
 
     @Upsert
     suspend fun upsertSealedProducts(items: List<SealedProductEntity>)
 
-    @Query("DELETE FROM sealed_products WHERE sealedId IN (:sealedIds)")
+    @Upsert
+    suspend fun upsertSealedProduct(item: SealedProductEntity)
+
+    @Query("UPDATE sealed_products SET manualPricePln = :manualPricePln WHERE sealedId = :sealedId")
+    suspend fun updateManualPricePln(sealedId: String, manualPricePln: Double?)
+
+    @Query(
+        """
+        DELETE FROM sealed_products
+        WHERE sealedId IN (:sealedIds)
+          AND sealedId NOT IN (SELECT DISTINCT sealedId FROM sealed_collection_items)
+        """
+    )
     suspend fun deleteSealedByIds(sealedIds: List<String>)
+
+    @Query("SELECT sealedId FROM sealed_products WHERE setId IN (:setIds)")
+    suspend fun getSealedIdsBySetIdsOnce(setIds: List<String>): List<String>
+
+    @Query("SELECT * FROM sealed_products WHERE sealedId IN (:sealedIds)")
+    suspend fun getSealedByIdsOnce(sealedIds: List<String>): List<SealedProductEntity>
+
+    @Query("DELETE FROM sealed_products")
+    suspend fun clearSealedProducts()
+
+    @Query("SELECT DISTINCT cardmarketProductId FROM sealed_products WHERE cardmarketProductId IS NOT NULL")
+    suspend fun getAllSealedProductIdsOnce(): List<Long>
+
+    @Query("SELECT * FROM sealed_products WHERE cardmarketProductId IS NOT NULL")
+    suspend fun getAllSealedWithProductIdOnce(): List<SealedProductEntity>
+
+    @Query(
+        """
+        UPDATE sealed_products
+        SET cardmarketProductId = :productId,
+            trendEur = COALESCE(:trendEur, trendEur),
+            avg7Eur = COALESCE(:avg7Eur, avg7Eur),
+            lowEur = COALESCE(:lowEur, lowEur),
+            priceUpdatedAt = CASE WHEN :priceUpdatedAt > priceUpdatedAt THEN :priceUpdatedAt ELSE priceUpdatedAt END
+        WHERE sealedId = :sealedId
+        """
+    )
+    suspend fun updateSealedProductIdAndPricing(
+        sealedId: String,
+        productId: Long,
+        trendEur: Double?,
+        avg7Eur: Double?,
+        lowEur: Double?,
+        priceUpdatedAt: Long
+    )
+
+    @Query(
+        """
+        UPDATE sealed_products
+        SET trendEur = :trendEur,
+            avg7Eur = :avg7Eur,
+            lowEur = :lowEur,
+            priceUpdatedAt = :priceUpdatedAt
+        WHERE cardmarketProductId = :productId
+        """
+    )
+    suspend fun updateSealedPricingByProductId(
+        productId: Long,
+        trendEur: Double?,
+        avg7Eur: Double?,
+        lowEur: Double?,
+        priceUpdatedAt: Long
+    )
+}
+
+@Dao
+interface SealedCollectionDao {
+    @Transaction
+    @Query(
+        """
+        SELECT sci.* FROM sealed_collection_items sci
+        INNER JOIN sealed_products sp ON sp.sealedId = sci.sealedId
+        ORDER BY sci.addedAt DESC
+        """
+    )
+    fun observeSealedCollectionWithProducts(): Flow<List<SealedCollectionItemWithProduct>>
+
+    @Transaction
+    @Query("SELECT * FROM sealed_collection_items")
+    suspend fun getSealedCollectionWithProductsOnce(): List<SealedCollectionItemWithProduct>
+
+    @Query("SELECT DISTINCT sealedId FROM sealed_collection_items")
+    suspend fun getOwnedSealedIds(): List<String>
+
+    @Query("SELECT * FROM sealed_collection_items WHERE id = :id LIMIT 1")
+    suspend fun getItemById(id: Long): SealedCollectionItemEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertItem(item: SealedCollectionItemEntity): Long
+
+    @Update
+    suspend fun updateItem(item: SealedCollectionItemEntity)
+
+    @Query("DELETE FROM sealed_collection_items WHERE id = :id")
+    suspend fun deleteItemById(id: Long)
+
+    @Query("DELETE FROM sealed_collection_items")
+    suspend fun clearSealedCollection()
+}
+
+@Dao
+interface CardVisualHashDao {
+    @Query("SELECT * FROM card_visual_hashes WHERE language IN (:languages)")
+    suspend fun getHashesByLanguagesOnce(languages: List<String>): List<CardVisualHashEntity>
+
+    @Query("SELECT * FROM card_visual_hashes")
+    suspend fun getAllHashesOnce(): List<CardVisualHashEntity>
+
+    @Query("SELECT COUNT(*) FROM card_visual_hashes")
+    suspend fun getHashCountOnce(): Int
+
+    @Upsert
+    suspend fun upsertHashes(hashes: List<CardVisualHashEntity>)
+
+    @Query("DELETE FROM card_visual_hashes")
+    suspend fun clearHashes()
 }

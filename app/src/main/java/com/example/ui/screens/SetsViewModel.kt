@@ -5,17 +5,23 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.CardCatalogEntity
 import com.example.data.local.CollectionItemEntity
+import com.example.data.local.SealedCollectionItemEntity
 import com.example.data.local.SealedProductEntity
 import com.example.data.local.SetEntity
 import com.example.data.local.SetOwnedCountTuple
 import com.example.data.repository.PokeVaultRepository
 import com.example.domain.model.CardCondition
 import com.example.domain.model.CardLanguage
+import com.example.domain.model.CardmarketPriceType
+import com.example.domain.model.effectiveUnitPricePln
 import com.example.domain.model.CardVariant
 import com.example.domain.model.GroupedCollectionCard
+import com.example.domain.model.GroupedCollectionSealed
 import com.example.domain.model.cardLanguage
+import com.example.domain.model.cardNumberGroupKey
 import com.example.domain.model.effectiveApiSetId
 import com.example.domain.model.iconUrl
+import com.example.domain.model.sortedPrintVariants
 import com.example.ui.util.CardSortUtils
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -37,6 +43,11 @@ enum class SetListFilter(val label: String) {
     COMPLETED("Kompletne")
 }
 
+enum class SetListSort(val label: String, val shortLabel: String) {
+    NEWEST("Od najnowszych", "Najnowsze"),
+    OLDEST("Od najstarszych", "Najstarsze")
+}
+
 enum class SetDetailCategory {
     CARDS,
     SEALED
@@ -49,9 +60,17 @@ enum class SetCardsFilter(val label: String) {
 }
 
 enum class SetCardsSort(val label: String, val shortLabel: String) {
-    NUMBER("Domyślnie (numer karty)", "Numer"),
-    RARITY_ASC("Rzadkość rosnąco", "Rzadkość ↑"),
-    RARITY_DESC("Rzadkość malejąco", "Rzadkość ↓")
+    NUMBER("Numer karty", "Numer"),
+    PRICE_DESC("Cena malejąco", "Cena ↓"),
+    PRICE_ASC("Cena rosnąco", "Cena ↑"),
+    RARITY_DESC("Rzadkość malejąco", "Rzadkość ↓"),
+    RARITY_ASC("Rzadkość rosnąco", "Rzadkość ↑")
+}
+
+enum class SetSealedSort(val label: String, val shortLabel: String) {
+    DEFAULT("Domyślnie", "Sortuj"),
+    PRICE_DESC("Cena malejąco", "Cena ↓"),
+    PRICE_ASC("Cena rosnąco", "Cena ↑")
 }
 
 data class SetProgressItem(
@@ -78,19 +97,23 @@ data class SetProgressItem(
 
 data class SetCardChecklistItem(
     val card: CardCatalogEntity,
+    val variantCards: List<CardCatalogEntity> = listOf(card),
     val ownedGroup: GroupedCollectionCard?
 ) {
     val isOwned: Boolean get() = (ownedGroup?.totalQuantity ?: 0) > 0
     val ownedQuantity: Int get() = ownedGroup?.totalQuantity ?: 0
+    val hasMultiplePrints: Boolean get() = variantCards.size > 1
 }
 
 data class SetsUiState(
     val availableLanguages: List<CardLanguage> = CardLanguage.entries,
-    val selectedLanguage: CardLanguage = CardLanguage.ENGLISH,
+    val languageFilter: CollectionLanguageFilter = CollectionLanguageFilter.ALL,
     val setsQuery: String = "",
     val setListFilter: SetListFilter = SetListFilter.ALL,
+    val setListSort: SetListSort = SetListSort.NEWEST,
     val sets: List<SetProgressItem> = emptyList(),
     val cardSearchResults: List<CardCatalogEntity> = emptyList(),
+    val sealedSearchResults: List<SealedProductEntity> = emptyList(),
     val searchStatusBanner: String? = null,
     val totalSetsCount: Int = 0,
     val startedSetsCount: Int = 0,
@@ -99,16 +122,27 @@ data class SetsUiState(
     val selectedCategory: SetDetailCategory = SetDetailCategory.CARDS,
     val cardsFilter: SetCardsFilter = SetCardsFilter.ALL,
     val cardsSort: SetCardsSort = SetCardsSort.NUMBER,
+    val sealedFilter: SetCardsFilter = SetCardsFilter.ALL,
+    val sealedSort: SetSealedSort = SetSealedSort.DEFAULT,
     val setCards: List<SetCardChecklistItem> = emptyList(),
     val setSealedProducts: List<SealedProductEntity> = emptyList(),
+    val ownedSealedById: Map<String, GroupedCollectionSealed> = emptyMap(),
     val totalSetCardsLoaded: Int = 0,
+    val totalSetSealedLoaded: Int = 0,
     val ownedInSelectedSet: Int = 0,
     val missingInSelectedSet: Int = 0,
     val inspectedCard: CardCatalogEntity? = null,
+    val inspectedVariantCards: List<CardCatalogEntity> = emptyList(),
     val inspectedOwnedGroup: GroupedCollectionCard? = null,
     val inspectedSealed: SealedProductEntity? = null,
+    val inspectedSealedOwnedGroup: GroupedCollectionSealed? = null,
     val cardToAdd: CardCatalogEntity? = null,
-    val editingEntry: CollectionItemEntity? = null
+    val cardToAddVariants: List<CardCatalogEntity> = emptyList(),
+    val editingEntry: CollectionItemEntity? = null,
+    val sealedToAdd: SealedProductEntity? = null,
+    val editingSealedEntry: SealedCollectionItemEntity? = null,
+    val eurPlnRate: Double = 4.30,
+    val priceType: CardmarketPriceType = CardmarketPriceType.TREND
 )
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
@@ -116,19 +150,26 @@ class SetsViewModel(
     private val repository: PokeVaultRepository
 ) : ViewModel() {
 
-    private val selectedLanguageFlow = MutableStateFlow(CardLanguage.ENGLISH)
+    private val languageFilterFlow = MutableStateFlow(CollectionLanguageFilter.ALL)
     private val setsQueryFlow = MutableStateFlow("")
     private val setListFilterFlow = MutableStateFlow(SetListFilter.ALL)
+    private val setListSortFlow = MutableStateFlow(SetListSort.NEWEST)
     private val searchStatusBannerFlow = MutableStateFlow<String?>(null)
     private val selectedSetIdFlow = MutableStateFlow<String?>(null)
     private val selectedDetailCategoryFlow = MutableStateFlow(SetDetailCategory.CARDS)
     private val cardsFilterFlow = MutableStateFlow(SetCardsFilter.ALL)
     private val cardsSortFlow = MutableStateFlow(SetCardsSort.NUMBER)
+    private val sealedFilterFlow = MutableStateFlow(SetCardsFilter.ALL)
+    private val sealedSortFlow = MutableStateFlow(SetSealedSort.DEFAULT)
     private val inspectedCardIdFlow = MutableStateFlow<String?>(null)
     private val fallbackInspectedCardFlow = MutableStateFlow<CardCatalogEntity?>(null)
+    private val fallbackInspectedVariantsFlow = MutableStateFlow<List<CardCatalogEntity>>(emptyList())
     private val inspectedSealedFlow = MutableStateFlow<SealedProductEntity?>(null)
     private val cardToAddFlow = MutableStateFlow<CardCatalogEntity?>(null)
+    private val cardToAddVariantsFlow = MutableStateFlow<List<CardCatalogEntity>>(emptyList())
     private val editingEntryFlow = MutableStateFlow<CollectionItemEntity?>(null)
+    private val sealedToAddFlow = MutableStateFlow<SealedProductEntity?>(null)
+    private val editingSealedEntryFlow = MutableStateFlow<SealedCollectionItemEntity?>(null)
 
     private val enabledLanguagesFlow = repository.prefsFlow
         .map { it.orderedEnabledLanguages() }
@@ -136,10 +177,15 @@ class SetsViewModel(
 
     private val cardSearchResultsFlow = combine(
         setsQueryFlow.map { it.trim() }.debounce(120L),
-        selectedLanguageFlow,
+        languageFilterFlow,
         enabledLanguagesFlow
-    ) { query, language, enabled ->
-        val effectiveLang = if (language in enabled) language else enabled.first()
+    ) { query, langFilter, enabled ->
+        val effectiveLang: CardLanguage? = when {
+            enabled.size == 1 -> enabled.first()
+            langFilter == CollectionLanguageFilter.EN -> CardLanguage.ENGLISH
+            langFilter == CollectionLanguageFilter.JA -> CardLanguage.JAPANESE
+            else -> null
+        }
         query to effectiveLang
     }
         .flatMapLatest { (query, language) ->
@@ -147,6 +193,27 @@ class SetsViewModel(
                 flowOf(emptyList())
             } else {
                 repository.searchLocalCatalog(query = query, setId = null, language = language)
+            }
+        }
+
+    private val sealedSearchResultsFlow = combine(
+        setsQueryFlow.map { it.trim() }.debounce(120L),
+        languageFilterFlow,
+        enabledLanguagesFlow
+    ) { query, langFilter, enabled ->
+        val effectiveLang: CardLanguage? = when {
+            enabled.size == 1 -> enabled.first()
+            langFilter == CollectionLanguageFilter.EN -> CardLanguage.ENGLISH
+            langFilter == CollectionLanguageFilter.JA -> CardLanguage.JAPANESE
+            else -> null
+        }
+        query to effectiveLang
+    }
+        .flatMapLatest { (query, language) ->
+            if (query.isEmpty()) {
+                flowOf(emptyList())
+            } else {
+                repository.searchLocalSealed(query = query, setId = null, language = language)
             }
         }
 
@@ -161,26 +228,68 @@ class SetsViewModel(
     private data class SealedDetailSlice(
         val selectedCategory: SetDetailCategory,
         val sealedProducts: List<SealedProductEntity>,
-        val inspectedSealed: SealedProductEntity?
+        val inspectedSealed: SealedProductEntity?,
+        val sealedSearchResults: List<SealedProductEntity>,
+        val groupedSealedCollection: List<GroupedCollectionSealed>,
+        val sealedToAdd: SealedProductEntity?,
+        val editingSealedEntry: SealedCollectionItemEntity?,
+        val fallbackInspectedVariants: List<CardCatalogEntity>,
+        val cardToAddVariants: List<CardCatalogEntity>,
+        val eurPlnRate: Double
     )
 
     private val sealedDetailSliceFlow = combine(
         selectedDetailCategoryFlow,
         selectedSetSealedFlow,
-        inspectedSealedFlow
-    ) { category, sealedProducts, inspectedSealed ->
+        inspectedSealedFlow,
+        sealedSearchResultsFlow,
+        repository.observeGroupedSealedCollection(),
+        sealedToAddFlow,
+        editingSealedEntryFlow,
+        fallbackInspectedVariantsFlow,
+        cardToAddVariantsFlow,
+        repository.prefsFlow.map { it.eurPlnRate }.distinctUntilChanged()
+    ) { values ->
+        val category = values[0] as SetDetailCategory
+        @Suppress("UNCHECKED_CAST")
+        val sealedProducts = values[1] as List<SealedProductEntity>
+        val inspectedSealed = values[2] as SealedProductEntity?
+        @Suppress("UNCHECKED_CAST")
+        val sealedSearch = values[3] as List<SealedProductEntity>
+        @Suppress("UNCHECKED_CAST")
+        val groupedSealed = values[4] as List<GroupedCollectionSealed>
+        val sealedToAdd = values[5] as SealedProductEntity?
+        val editingSealedEntry = values[6] as SealedCollectionItemEntity?
+        @Suppress("UNCHECKED_CAST")
+        val fallbackVariants = values[7] as List<CardCatalogEntity>
+        @Suppress("UNCHECKED_CAST")
+        val addVariants = values[8] as List<CardCatalogEntity>
+        val eurRate = values[9] as Double
         SealedDetailSlice(
             selectedCategory = category,
             sealedProducts = sealedProducts,
-            inspectedSealed = inspectedSealed
+            inspectedSealed = inspectedSealed,
+            sealedSearchResults = sealedSearch,
+            groupedSealedCollection = groupedSealed,
+            sealedToAdd = sealedToAdd,
+            editingSealedEntry = editingSealedEntry,
+            fallbackInspectedVariants = fallbackVariants,
+            cardToAddVariants = addVariants,
+            eurPlnRate = eurRate
         )
     }
 
     init {
         viewModelScope.launch {
             enabledLanguagesFlow.collect { enabled ->
-                if (selectedLanguageFlow.value !in enabled) {
-                    selectedLanguageFlow.value = enabled.first()
+                val current = languageFilterFlow.value
+                val valid = when (current) {
+                    CollectionLanguageFilter.ALL -> true
+                    CollectionLanguageFilter.EN -> CardLanguage.ENGLISH in enabled
+                    CollectionLanguageFilter.JA -> CardLanguage.JAPANESE in enabled
+                }
+                if (!valid) {
+                    languageFilterFlow.value = CollectionLanguageFilter.ALL
                     searchStatusBannerFlow.value = null
                 }
             }
@@ -188,7 +297,7 @@ class SetsViewModel(
     }
 
     val uiState: StateFlow<SetsUiState> = combine(
-        selectedLanguageFlow,
+        languageFilterFlow,
         setsQueryFlow,
         setListFilterFlow,
         repository.observeSets(),
@@ -205,9 +314,13 @@ class SetsViewModel(
         enabledLanguagesFlow,
         cardSearchResultsFlow,
         searchStatusBannerFlow,
-        sealedDetailSliceFlow
+        sealedDetailSliceFlow,
+        repository.prefsFlow,
+        sealedSortFlow,
+        sealedFilterFlow,
+        setListSortFlow
     ) { values ->
-        val selectedLanguage = values[0] as CardLanguage
+        val languageFilter = values[0] as CollectionLanguageFilter
         val setsQuery = values[1] as String
         val setListFilter = values[2] as SetListFilter
         @Suppress("UNCHECKED_CAST")
@@ -231,20 +344,33 @@ class SetsViewModel(
         val rawCardSearchResults = values[15] as List<CardCatalogEntity>
         val searchStatusBanner = values[16] as String?
         val sealedSlice = values[17] as SealedDetailSlice
+        val prefs = values[18] as com.example.data.local.VaultPrefsSnapshot
+        val sealedSort = values[19] as SetSealedSort
+        val sealedFilter = values[20] as SetCardsFilter
+        val setListSort = values[21] as SetListSort
+        val hiddenSetIds = prefs.hiddenSetIds
+        val customRarityOrder = prefs.customRarityOrder
+        val eurPlnRate = prefs.eurPlnRate
+        val priceType = runCatching { CardmarketPriceType.valueOf(prefs.priceMetricMode) }
+            .getOrDefault(CardmarketPriceType.TREND)
 
-        val effectiveLanguage = if (selectedLanguage in availableLanguages) {
-            selectedLanguage
-        } else {
-            availableLanguages.first()
+        val effectiveLanguageFilter = when {
+            availableLanguages.size == 1 -> if (availableLanguages.first() == CardLanguage.JAPANESE) {
+                CollectionLanguageFilter.JA
+            } else {
+                CollectionLanguageFilter.EN
+            }
+            else -> languageFilter
         }
 
         val ownedCountMap = ownedTuples.associateBy { it.setId }
         val allProgressById = allSets.associate { set ->
             val owned = ownedCountMap[set.setId]
+            // officialCount stores uniqueCards (unique card numbers); totalCount stores totalCards (with all print variants)
             val target = when {
-                set.cardsSynced && set.totalCount > 0 -> set.totalCount
+                set.officialCount > 0 -> set.officialCount
                 set.totalCount > 0 -> set.totalCount
-                else -> set.officialCount
+                else -> 0
             }
             set.setId to SetProgressItem(
                 set = set,
@@ -254,7 +380,14 @@ class SetsViewModel(
             )
         }
         val progressItems = allSets
-            .filter { it.cardLanguage() == effectiveLanguage }
+            .filter { set ->
+                if (hiddenSetIds.contains(set.setId)) return@filter false
+                when (effectiveLanguageFilter) {
+                    CollectionLanguageFilter.ALL -> set.cardLanguage() in availableLanguages
+                    CollectionLanguageFilter.EN -> set.cardLanguage() == CardLanguage.ENGLISH
+                    CollectionLanguageFilter.JA -> set.cardLanguage() == CardLanguage.JAPANESE
+                }
+            }
             .mapNotNull { allProgressById[it.setId] }
 
         val startedCount = progressItems.count { it.ownedUniqueCount > 0 }
@@ -273,27 +406,47 @@ class SetsViewModel(
                 item.set.setId.lowercase().contains(cleanQuery)
             matchesFilter && matchesQuery
         }
+        val sortedSets = when (setListSort) {
+            SetListSort.NEWEST -> filteredSets.sortedWith(
+                compareByDescending<SetProgressItem> { it.set.releaseDate ?: "" }
+                    .thenBy { it.set.name.lowercase() }
+            )
+            SetListSort.OLDEST -> filteredSets.sortedWith(
+                compareBy<SetProgressItem> { it.set.releaseDate?.ifBlank { null } ?: "9999-99-99" }
+                    .thenBy { it.set.name.lowercase() }
+            )
+        }
 
         val effectiveCardResults = if (cleanQuery.isEmpty()) emptyList() else rawCardSearchResults
+        val effectiveSealedResults = if (cleanQuery.isEmpty()) emptyList() else sealedSlice.sealedSearchResults
+        val ownedSealedMap = sealedSlice.groupedSealedCollection.associateBy { it.sealed.sealedId }
+
+        val effectiveCategory = when {
+            rawSetCards.isEmpty() && sealedSlice.sealedProducts.isNotEmpty() -> SetDetailCategory.SEALED
+            sealedSlice.sealedProducts.isEmpty() -> SetDetailCategory.CARDS
+            else -> sealedSlice.selectedCategory
+        }
+
+        val ownedGroupByCardId = groupedCollection.associateBy { it.card.cardId }
+        val allChecklistItems = buildUnifiedSetChecklistItems(
+            rawSetCards = rawSetCards,
+            ownedGroupByCardId = ownedGroupByCardId
+        )
+        val ownedInSet = allChecklistItems.count { it.isOwned }
+        val missingInSet = (allChecklistItems.size - ownedInSet).coerceAtLeast(0)
 
         val selectedProgress = selectedSetId?.let { id ->
             val base = allProgressById[id]
-            if (base != null && rawSetCards.isNotEmpty()) {
-                base.copy(targetCount = rawSetCards.size)
+            if (base != null && allChecklistItems.isNotEmpty()) {
+                val target = if (base.set.officialCount > 0) base.set.officialCount else allChecklistItems.size
+                base.copy(
+                    ownedUniqueCount = ownedInSet,
+                    targetCount = target
+                )
             } else {
                 base
             }
         }
-
-        val ownedGroupByCardId = groupedCollection.associateBy { it.card.cardId }
-        val allChecklistItems = rawSetCards.map { card ->
-            SetCardChecklistItem(
-                card = card,
-                ownedGroup = ownedGroupByCardId[card.cardId]
-            )
-        }
-        val ownedInSet = allChecklistItems.count { it.isOwned }
-        val missingInSet = (allChecklistItems.size - ownedInSet).coerceAtLeast(0)
 
         val filteredCards = allChecklistItems.filter { item ->
             when (cardsFilter) {
@@ -305,42 +458,134 @@ class SetsViewModel(
 
         val sortedCards = when (cardsSort) {
             SetCardsSort.NUMBER -> filteredCards.sortedWith(cardNumberComparator)
-            SetCardsSort.RARITY_ASC -> filteredCards.sortedWith(cardRarityAscComparator)
-            SetCardsSort.RARITY_DESC -> filteredCards.sortedWith(cardRarityDescComparator)
+            SetCardsSort.PRICE_DESC -> filteredCards.sortedWith { a, b ->
+                CardSortUtils.compareByPriceDesc(a.card, b.card, eurPlnRate, a.variantCards, b.variantCards, priceType)
+            }
+            SetCardsSort.PRICE_ASC -> filteredCards.sortedWith { a, b ->
+                CardSortUtils.compareByPriceAsc(a.card, b.card, eurPlnRate, a.variantCards, b.variantCards, priceType)
+            }
+            SetCardsSort.RARITY_ASC -> filteredCards.sortedWith { a, b ->
+                CardSortUtils.compareByRarityAsc(a.card, b.card, customRarityOrder)
+            }
+            SetCardsSort.RARITY_DESC -> filteredCards.sortedWith { a, b ->
+                CardSortUtils.compareByRarityDesc(a.card, b.card, customRarityOrder)
+            }
         }
 
-        val resolvedInspectedCard = if (inspectedCardId != null) {
-            rawSetCards.firstOrNull { it.cardId == inspectedCardId } ?: fallbackInspected
+        val resolvedChecklistMatch = if (inspectedCardId != null) {
+            allChecklistItems.firstOrNull { item ->
+                item.card.cardId == inspectedCardId || item.variantCards.any { it.cardId == inspectedCardId }
+            }
         } else {
             null
         }
-        val resolvedInspectedGroup = inspectedCardId?.let { ownedGroupByCardId[it] }
+        val resolvedInspectedCard = if (inspectedCardId != null) {
+            resolvedChecklistMatch?.variantCards?.firstOrNull { it.cardId == inspectedCardId }
+                ?: resolvedChecklistMatch?.card
+                ?: rawSetCards.firstOrNull { it.cardId == inspectedCardId }
+                ?: fallbackInspected
+        } else {
+            null
+        }
+        val resolvedInspectedVariants = when {
+            resolvedChecklistMatch != null -> resolvedChecklistMatch.variantCards
+            sealedSlice.fallbackInspectedVariants.isNotEmpty() -> sealedSlice.fallbackInspectedVariants
+            resolvedInspectedCard != null -> listOf(resolvedInspectedCard)
+            else -> emptyList()
+        }
+        val resolvedInspectedGroup = when {
+            resolvedChecklistMatch != null -> resolvedChecklistMatch.ownedGroup
+            resolvedInspectedVariants.size > 1 -> aggregateOwnedGroup(
+                primaryCard = resolvedInspectedCard ?: resolvedInspectedVariants.first(),
+                variantCards = resolvedInspectedVariants,
+                ownedGroupByCardId = ownedGroupByCardId
+            )
+            inspectedCardId != null -> ownedGroupByCardId[inspectedCardId]
+            else -> null
+        }
+
+        val resolvedAddVariants = if (cardToAdd != null) {
+            val fromChecklist = allChecklistItems.firstOrNull { item ->
+                item.card.cardId == cardToAdd.cardId || item.variantCards.any { it.cardId == cardToAdd.cardId }
+            }?.variantCards
+            when {
+                !fromChecklist.isNullOrEmpty() -> fromChecklist
+                sealedSlice.cardToAddVariants.isNotEmpty() -> sealedSlice.cardToAddVariants
+                else -> listOf(cardToAdd)
+            }
+        } else {
+            emptyList()
+        }
+
+        val filteredSealedProducts = sealedSlice.sealedProducts.filter { item ->
+            when (sealedFilter) {
+                SetCardsFilter.ALL -> true
+                SetCardsFilter.MISSING -> !ownedSealedMap.containsKey(item.sealedId)
+                SetCardsFilter.COLLECTED -> ownedSealedMap.containsKey(item.sealedId)
+            }
+        }
+        val sortedSealedProducts = when (sealedSort) {
+            SetSealedSort.DEFAULT -> filteredSealedProducts
+            SetSealedSort.PRICE_DESC -> filteredSealedProducts.sortedWith { a, b ->
+                val pa = a.effectiveUnitPricePln(eurPlnRate, priceType)?.takeIf { it > 0.0 }
+                val pb = b.effectiveUnitPricePln(eurPlnRate, priceType)?.takeIf { it > 0.0 }
+                when {
+                    pa == null && pb == null -> 0
+                    pa == null -> 1
+                    pb == null -> -1
+                    else -> pb.compareTo(pa)
+                }
+            }
+            SetSealedSort.PRICE_ASC -> filteredSealedProducts.sortedWith { a, b ->
+                val pa = a.effectiveUnitPricePln(eurPlnRate, priceType)?.takeIf { it > 0.0 }
+                val pb = b.effectiveUnitPricePln(eurPlnRate, priceType)?.takeIf { it > 0.0 }
+                when {
+                    pa == null && pb == null -> 0
+                    pa == null -> 1
+                    pb == null -> -1
+                    else -> pa.compareTo(pb)
+                }
+            }
+        }
 
         SetsUiState(
             availableLanguages = availableLanguages,
-            selectedLanguage = effectiveLanguage,
+            languageFilter = effectiveLanguageFilter,
             setsQuery = setsQuery,
             setListFilter = setListFilter,
-            sets = filteredSets,
+            setListSort = setListSort,
+            sets = sortedSets,
             cardSearchResults = effectiveCardResults,
+            sealedSearchResults = effectiveSealedResults,
             searchStatusBanner = if (cleanQuery.isEmpty()) null else searchStatusBanner,
             totalSetsCount = progressItems.size,
             startedSetsCount = startedCount,
             completedSetsCount = completedCount,
             selectedSet = selectedProgress,
-            selectedCategory = sealedSlice.selectedCategory,
+            selectedCategory = effectiveCategory,
             cardsFilter = cardsFilter,
             cardsSort = cardsSort,
+            sealedFilter = sealedFilter,
+            sealedSort = sealedSort,
             setCards = sortedCards,
-            setSealedProducts = sealedSlice.sealedProducts,
+            setSealedProducts = sortedSealedProducts,
+            ownedSealedById = ownedSealedMap,
             totalSetCardsLoaded = allChecklistItems.size,
+            totalSetSealedLoaded = sealedSlice.sealedProducts.size,
             ownedInSelectedSet = ownedInSet,
             missingInSelectedSet = missingInSet,
             inspectedCard = resolvedInspectedCard,
+            inspectedVariantCards = resolvedInspectedVariants,
             inspectedOwnedGroup = resolvedInspectedGroup,
             inspectedSealed = sealedSlice.inspectedSealed,
+            inspectedSealedOwnedGroup = sealedSlice.inspectedSealed?.sealedId?.let { ownedSealedMap[it] },
             cardToAdd = cardToAdd,
-            editingEntry = editingEntry
+            cardToAddVariants = resolvedAddVariants,
+            editingEntry = editingEntry,
+            sealedToAdd = sealedSlice.sealedToAdd,
+            editingSealedEntry = sealedSlice.editingSealedEntry,
+            eurPlnRate = sealedSlice.eurPlnRate,
+            priceType = priceType
         )
     }.stateIn(
         scope = viewModelScope,
@@ -348,11 +593,14 @@ class SetsViewModel(
         initialValue = SetsUiState()
     )
 
-    fun selectLanguage(language: CardLanguage) {
-        if (language !in uiState.value.availableLanguages) return
-        if (selectedLanguageFlow.value == language) return
-        selectedLanguageFlow.value = language
+    fun setLanguageFilter(filter: CollectionLanguageFilter) {
+        if (languageFilterFlow.value == filter) return
+        languageFilterFlow.value = filter
         searchStatusBannerFlow.value = null
+    }
+
+    fun setSetListSort(sort: SetListSort) {
+        setListSortFlow.value = sort
     }
 
     fun updateSetsQuery(query: String) {
@@ -363,10 +611,18 @@ class SetsViewModel(
     fun submitSearch() {
         val currentQuery = setsQueryFlow.value.trim()
         if (currentQuery.isEmpty()) return
-        val activeLang = uiState.value.selectedLanguage
-        if (uiState.value.sets.isEmpty() && uiState.value.cardSearchResults.isEmpty()) {
+        val activeLang: CardLanguage? = when (uiState.value.languageFilter) {
+            CollectionLanguageFilter.ALL -> null
+            CollectionLanguageFilter.EN -> CardLanguage.ENGLISH
+            CollectionLanguageFilter.JA -> CardLanguage.JAPANESE
+        }
+        if (uiState.value.sets.isEmpty() &&
+            uiState.value.cardSearchResults.isEmpty() &&
+            uiState.value.sealedSearchResults.isEmpty()
+        ) {
+            val langScopeLabel = activeLang?.labelPl ?: "Wszystkie"
             searchStatusBannerFlow.value =
-                "Nie znaleziono setów ani kart (${activeLang.labelPl}) dla \"$currentQuery\" w lokalnej bazie."
+                "Nie znaleziono setów, kart ani produktów Sealed ($langScopeLabel) dla \"$currentQuery\" w lokalnej bazie."
         }
     }
 
@@ -379,6 +635,7 @@ class SetsViewModel(
         selectedDetailCategoryFlow.value = SetDetailCategory.CARDS
         cardsFilterFlow.value = SetCardsFilter.ALL
         cardsSortFlow.value = SetCardsSort.NUMBER
+        sealedFilterFlow.value = SetCardsFilter.ALL
         inspectedSealedFlow.value = null
     }
 
@@ -399,14 +656,77 @@ class SetsViewModel(
         cardsSortFlow.value = sort
     }
 
+    fun setSealedSort(sort: SetSealedSort) {
+        sealedSortFlow.value = sort
+    }
+
+    fun setSealedFilter(filter: SetCardsFilter) {
+        sealedFilterFlow.value = filter
+    }
+
     fun openCardDetail(card: CardCatalogEntity) {
         inspectedCardIdFlow.value = card.cardId
         fallbackInspectedCardFlow.value = card
+        fallbackInspectedVariantsFlow.value = listOf(card)
+        viewModelScope.launch {
+            val siblings = repository.getSiblingPrintVariants(card)
+            if (inspectedCardIdFlow.value == card.cardId) {
+                fallbackInspectedVariantsFlow.value = siblings
+            }
+            // Automatically check TCGdex price (ID + Name verified) if not yet fetched
+            val refreshed = repository.refreshPriceForCard(card, force = false)
+            if (inspectedCardIdFlow.value == card.cardId) {
+                fallbackInspectedCardFlow.value = refreshed
+                fallbackInspectedVariantsFlow.value = repository.getSiblingPrintVariants(refreshed)
+            }
+        }
+    }
+
+    fun refreshCardPrice(card: CardCatalogEntity) {
+        viewModelScope.launch {
+            val refreshed = repository.refreshPriceForCard(card, force = true)
+            if (inspectedCardIdFlow.value == card.cardId) {
+                fallbackInspectedCardFlow.value = refreshed
+                fallbackInspectedVariantsFlow.value = repository.getSiblingPrintVariants(refreshed)
+            }
+        }
+    }
+
+    fun setManualCardPrice(cardId: String, pricePln: Double?) {
+        viewModelScope.launch {
+            repository.setManualCardPricePln(cardId, pricePln)
+            val current = fallbackInspectedCardFlow.value
+            if (current != null && current.cardId == cardId) {
+                fallbackInspectedCardFlow.value = current.copy(manualPricePln = pricePln)
+                fallbackInspectedVariantsFlow.value = repository.getSiblingPrintVariants(current)
+            }
+        }
+    }
+
+    fun refreshSealedPrice(sealed: SealedProductEntity) {
+        viewModelScope.launch {
+            val updated = repository.refreshPriceForSealed(sealed, force = true)
+            val current = inspectedSealedFlow.value
+            if (current != null && current.sealedId == updated.sealedId) {
+                inspectedSealedFlow.value = updated
+            }
+        }
+    }
+
+    fun setManualSealedPrice(sealedId: String, pricePln: Double?) {
+        viewModelScope.launch {
+            repository.setManualSealedPricePln(sealedId, pricePln)
+            val current = inspectedSealedFlow.value
+            if (current != null && current.sealedId == sealedId) {
+                inspectedSealedFlow.value = current.copy(manualPricePln = pricePln)
+            }
+        }
     }
 
     fun dismissCardDetail() {
         inspectedCardIdFlow.value = null
         fallbackInspectedCardFlow.value = null
+        fallbackInspectedVariantsFlow.value = emptyList()
     }
 
     fun openSealedDetail(sealed: SealedProductEntity) {
@@ -417,26 +737,40 @@ class SetsViewModel(
         inspectedSealedFlow.value = null
     }
 
-    fun startAddCard(card: CardCatalogEntity) {
+    fun startAddCard(card: CardCatalogEntity, preloadedVariants: List<CardCatalogEntity> = emptyList()) {
         cardToAddFlow.value = card
+        if (preloadedVariants.isNotEmpty()) {
+            cardToAddVariantsFlow.value = preloadedVariants
+        } else {
+            cardToAddVariantsFlow.value = listOf(card)
+            viewModelScope.launch {
+                val siblings = repository.getSiblingPrintVariants(card)
+                if (cardToAddFlow.value?.cardId == card.cardId) {
+                    cardToAddVariantsFlow.value = siblings
+                }
+            }
+        }
     }
 
     fun dismissAddCard() {
         cardToAddFlow.value = null
+        cardToAddVariantsFlow.value = emptyList()
     }
 
     fun confirmAddCard(
         card: CardCatalogEntity,
         variant: CardVariant,
         condition: CardCondition,
-        quantity: Int
+        quantity: Int,
+        purchasePricePln: Double = 0.0
     ) {
         viewModelScope.launch {
             repository.addCardToCollection(
                 card = card,
                 variant = variant,
                 condition = condition,
-                quantity = quantity
+                quantity = quantity,
+                purchasePricePln = purchasePricePln
             )
             cardToAddFlow.value = null
             if (setsQueryFlow.value.isNotBlank() && selectedSetIdFlow.value == null) {
@@ -453,10 +787,11 @@ class SetsViewModel(
         entryId: Long,
         variant: CardVariant,
         condition: CardCondition,
-        quantity: Int
+        quantity: Int,
+        purchasePricePln: Double? = null
     ) {
         viewModelScope.launch {
-            repository.updateCollectionEntry(entryId, variant, condition, quantity)
+            repository.updateCollectionEntry(entryId, variant, condition, quantity, purchasePricePln)
             editingEntryFlow.value = null
         }
     }
@@ -464,6 +799,56 @@ class SetsViewModel(
     fun deleteEntry(entryId: Long) {
         viewModelScope.launch {
             repository.deleteCollectionEntry(entryId)
+        }
+    }
+
+    fun startAddSealed(sealed: SealedProductEntity) {
+        sealedToAddFlow.value = sealed
+    }
+
+    fun dismissAddSealed() {
+        sealedToAddFlow.value = null
+    }
+
+    fun confirmAddSealed(
+        sealed: SealedProductEntity,
+        condition: CardCondition,
+        quantity: Int,
+        purchasePricePln: Double = 0.0
+    ) {
+        viewModelScope.launch {
+            repository.addSealedToCollection(
+                sealed = sealed,
+                condition = condition,
+                quantity = quantity,
+                purchasePricePln = purchasePricePln
+            )
+            sealedToAddFlow.value = null
+            if (setsQueryFlow.value.isNotBlank() && selectedSetIdFlow.value == null) {
+                searchStatusBannerFlow.value = "Dodano Sealed: ${sealed.name} ×$quantity do kolekcji."
+            }
+        }
+    }
+
+    fun startEditingSealedEntry(entry: SealedCollectionItemEntity?) {
+        editingSealedEntryFlow.value = entry
+    }
+
+    fun updateSealedEntry(
+        entryId: Long,
+        condition: CardCondition,
+        quantity: Int,
+        purchasePricePln: Double? = null
+    ) {
+        viewModelScope.launch {
+            repository.updateSealedCollectionEntry(entryId, condition, quantity, purchasePricePln)
+            editingSealedEntryFlow.value = null
+        }
+    }
+
+    fun deleteSealedEntry(entryId: Long) {
+        viewModelScope.launch {
+            repository.deleteSealedCollectionEntry(entryId)
         }
     }
 
@@ -485,4 +870,48 @@ private val cardRarityDescComparator = Comparator<SetCardChecklistItem> { a, b -
 
 private val cardRarityAscComparator = Comparator<SetCardChecklistItem> { a, b ->
     CardSortUtils.compareByRarityAsc(a.card, b.card)
+}
+
+internal fun buildUnifiedSetChecklistItems(
+    rawSetCards: List<CardCatalogEntity>,
+    ownedGroupByCardId: Map<String, GroupedCollectionCard>
+): List<SetCardChecklistItem> {
+    if (rawSetCards.isEmpty()) return emptyList()
+    return rawSetCards
+        .groupBy { it.cardNumberGroupKey() }
+        .values
+        .map { group ->
+            val sortedVariants = group.sortedPrintVariants()
+            val primaryCard = sortedVariants.first()
+            val aggregatedOwned = aggregateOwnedGroup(
+                primaryCard = primaryCard,
+                variantCards = sortedVariants,
+                ownedGroupByCardId = ownedGroupByCardId
+            )
+            SetCardChecklistItem(
+                card = primaryCard,
+                variantCards = sortedVariants,
+                ownedGroup = aggregatedOwned
+            )
+        }
+}
+
+internal fun aggregateOwnedGroup(
+    primaryCard: CardCatalogEntity,
+    variantCards: List<CardCatalogEntity>,
+    ownedGroupByCardId: Map<String, GroupedCollectionCard>
+): GroupedCollectionCard? {
+    val matchingGroups = variantCards.mapNotNull { ownedGroupByCardId[it.cardId] }
+    if (matchingGroups.isEmpty()) return null
+    val mergedEntries = matchingGroups
+        .flatMap { it.entries }
+        .sortedByDescending { it.item.addedAt }
+    val totalQty = mergedEntries.sumOf { it.item.quantity.coerceAtLeast(1) }
+    val latestAdded = mergedEntries.maxOfOrNull { it.item.addedAt } ?: 0L
+    return GroupedCollectionCard(
+        card = primaryCard,
+        entries = mergedEntries,
+        totalQuantity = totalQty,
+        latestAddedAt = latestAdded
+    )
 }

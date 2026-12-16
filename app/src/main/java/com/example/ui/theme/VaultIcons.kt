@@ -1,6 +1,7 @@
 package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
@@ -330,6 +331,90 @@ object VaultIcons {
             lineTo(18f, 14f)
             close()
         }
+    }
+
+    val SystemUpdateAlt: ImageVector by lazy {
+        materialPathIcon("SystemUpdateAlt") {
+            moveTo(12f, 16.5f)
+            lineTo(16f, 12.5f)
+            horizontalLineTo(13f)
+            verticalLineTo(3.5f)
+            horizontalLineTo(11f)
+            verticalLineTo(12.5f)
+            horizontalLineTo(8f)
+            lineTo(12f, 16.5f)
+            close()
+            moveTo(21f, 3.5f)
+            horizontalLineTo(15f)
+            verticalLineTo(5.49f)
+            horizontalLineTo(21f)
+            verticalLineTo(19.52f)
+            horizontalLineTo(3f)
+            verticalLineTo(5.49f)
+            horizontalLineTo(9f)
+            verticalLineTo(3.5f)
+            horizontalLineTo(3f)
+            curveTo(1.9f, 3.5f, 1f, 4.4f, 1f, 5.5f)
+            verticalLineTo(19.5f)
+            curveTo(1f, 20.6f, 1.9f, 21.5f, 3f, 21.5f)
+            horizontalLineTo(21f)
+            curveTo(22.1f, 21.5f, 23f, 20.6f, 23f, 19.5f)
+            verticalLineTo(5.5f)
+            curveTo(23f, 4.4f, 22.1f, 3.5f, 21f, 3.5f)
+            close()
+        }
+    }
+
+    val DeleteOutlined: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "DeleteOutlined",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(
+                fill = SolidColor(Color.White),
+                pathFillType = PathFillType.EvenOdd
+            ) {
+                moveTo(7f, 21f)
+                curveTo(6.175f, 21f, 5.469f, 20.706f, 4.881f, 20.119f)
+                curveTo(4.294f, 19.531f, 4f, 18.825f, 4f, 18f)
+                verticalLineTo(6f)
+                horizontalLineTo(3f)
+                verticalLineTo(4f)
+                horizontalLineTo(8f)
+                verticalLineTo(3f)
+                horizontalLineTo(16f)
+                verticalLineTo(4f)
+                horizontalLineTo(21f)
+                verticalLineTo(6f)
+                horizontalLineTo(20f)
+                verticalLineTo(18f)
+                curveTo(20f, 18.825f, 19.706f, 19.531f, 19.119f, 20.119f)
+                curveTo(18.531f, 20.706f, 17.825f, 21f, 17f, 21f)
+                horizontalLineTo(7f)
+                close()
+                moveTo(17f, 6f)
+                horizontalLineTo(7f)
+                verticalLineTo(18f)
+                horizontalLineTo(17f)
+                verticalLineTo(6f)
+                close()
+                moveTo(9f, 17f)
+                horizontalLineTo(11f)
+                verticalLineTo(8f)
+                horizontalLineTo(9f)
+                verticalLineTo(17f)
+                close()
+                moveTo(13f, 17f)
+                horizontalLineTo(15f)
+                verticalLineTo(8f)
+                horizontalLineTo(13f)
+                verticalLineTo(17f)
+                close()
+            }
+        }.build()
     }
 
     private fun materialPathIcon(

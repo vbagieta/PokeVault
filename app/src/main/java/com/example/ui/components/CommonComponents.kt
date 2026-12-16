@@ -1,6 +1,10 @@
 package com.example.ui.components
 
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -36,6 +41,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -57,10 +65,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -68,8 +79,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import com.example.R
 import com.example.data.local.CardCatalogEntity
 import com.example.data.local.CollectionItemEntity
+import com.example.data.local.SealedCollectionItemEntity
 import com.example.data.local.SealedProductEntity
 import com.example.data.local.SetEntity
 import com.example.domain.model.CardCondition
@@ -79,6 +92,8 @@ import com.example.domain.model.availableVariants
 import com.example.domain.model.highResImageUrl
 import com.example.domain.model.logoImageUrl
 import com.example.domain.model.normalizedRarityBucket
+import com.example.domain.model.printVariantLabel
+import com.example.domain.model.sortedPrintVariants
 import com.example.domain.model.symbolImageUrl
 import com.example.domain.model.thumbnailImageUrl
 import com.example.ui.theme.CyanAccent
@@ -99,7 +114,6 @@ import kotlinx.coroutines.launch
 object Routes {
     const val COLLECTION = "collection"
     const val SETS = "sets"
-    const val SCANNER = "scanner"
     const val CHART = "chart"
     const val SETTINGS = "settings"
 }
@@ -126,13 +140,6 @@ val mainNavItems = listOf(
         selectedIcon = VaultIcons.GridView,
         unselectedIcon = VaultIcons.GridView,
         testTag = "nav_sets"
-    ),
-    NavBarItem(
-        route = Routes.SCANNER,
-        label = "Skaner",
-        selectedIcon = VaultIcons.Scanner,
-        unselectedIcon = VaultIcons.Scanner,
-        testTag = "nav_scanner"
     ),
     NavBarItem(
         route = Routes.CHART,
@@ -466,17 +473,30 @@ fun SealedArtwork(
 ) {
     val url = sealed.imageUrl?.takeIf { it.isNotBlank() }
     val context = LocalContext.current
+    val hasImage = url != null
 
+    // Studio Showcase Plate: white-background sealed product photos blend seamlessly into a
+    // clean rounded alabaster/white pedestal with subtle edge vignette instead of a harsh cutout box.
     Box(
         modifier = modifier
             .aspectRatio(1f)
             .clip(RoundedCornerShape(10.dp))
             .background(
-                Brush.verticalGradient(
-                    listOf(VaultSurfaceElevated, ObsidianBg)
-                )
+                if (hasImage) {
+                    Brush.verticalGradient(
+                        listOf(Color(0xFFFFFFFF), Color(0xFFF6F7FA))
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        listOf(VaultSurfaceElevated, ObsidianBg)
+                    )
+                }
             )
-            .border(1.dp, VaultBorder, RoundedCornerShape(10.dp)),
+            .border(
+                width = 1.dp,
+                color = if (hasImage) Color.White.copy(alpha = 0.16f) else VaultBorder,
+                shape = RoundedCornerShape(10.dp)
+            ),
         contentAlignment = Alignment.Center
     ) {
         if (url != null) {
@@ -492,13 +512,26 @@ fun SealedArtwork(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(8.dp),
+                    .padding(9.dp),
                 loading = {
                     SealedFallbackPlaceholder(sealed = sealed)
                 },
                 error = {
                     SealedFallbackPlaceholder(sealed = sealed)
                 }
+            )
+            // Subtle bottom edge vignette so the bright studio plate integrates smoothly with dark UI
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.03f),
+                            0.18f to Color.Transparent,
+                            0.82f to Color.Transparent,
+                            1.0f to Color.Black.copy(alpha = 0.07f)
+                        )
+                    )
             )
         } else {
             SealedFallbackPlaceholder(sealed = sealed)
@@ -591,7 +624,8 @@ fun SetIconBadge(
                     .padding(
                         horizontal = if (isSymbol) 8.dp else 2.dp,
                         vertical = if (isSymbol) 5.dp else 2.dp
-                    ),
+                    )
+                    .clip(RoundedCornerShape(6.dp)),
                 onSuccess = { success ->
                     if (!isSymbol) {
                         scope.launch {
@@ -630,24 +664,12 @@ fun SetIconBadge(
 private fun SetDarkFallbackEmblem(
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = Color(0xFF0A0A0D),
-        border = BorderStroke(1.dp, VaultBorderSubtle),
-        modifier = modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-    ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = VaultIcons.Collections,
-                contentDescription = null,
-                tint = TextMuted.copy(alpha = 0.55f),
-                modifier = Modifier.size(16.dp)
-            )
-        }
-    }
+    Image(
+        painter = painterResource(id = R.drawable.pokemon_tcg_logo_fallback),
+        contentDescription = "Pokémon TCG",
+        contentScale = ContentScale.Fit,
+        modifier = modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+    )
 }
 
 @Composable
@@ -691,15 +713,26 @@ private fun CardFallbackPlaceholder(card: CardCatalogEntity) {
 @Composable
 fun AddOrEditCardSheet(
     card: CardCatalogEntity,
+    variantCards: List<CardCatalogEntity> = listOf(card),
     initialEntry: CollectionItemEntity? = null,
     title: String = if (initialEntry == null) "Dodaj do kolekcji" else "Edytuj egzemplarz",
     showLanguageBadge: Boolean = true,
     onDismiss: () -> Unit,
-    onConfirm: (variant: CardVariant, condition: CardCondition, quantity: Int) -> Unit
+    onConfirm: (variant: CardVariant, condition: CardCondition, quantity: Int) -> Unit = { _, _, _ -> },
+    onConfirmWithCard: ((selectedCard: CardCatalogEntity, variant: CardVariant, condition: CardCondition, quantity: Int, purchasePricePln: Double) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val availableVariants = remember(card, initialEntry) {
-        val base = card.availableVariants().toMutableList()
+    val orderedPrintVariants = remember(card, variantCards) {
+        val pool = if (variantCards.any { it.cardId == card.cardId }) variantCards else (listOf(card) + variantCards)
+        pool.distinctBy { it.cardId }.sortedPrintVariants()
+    }
+    val basePrintName = orderedPrintVariants.firstOrNull()?.name ?: card.name
+    var activeCard by remember(card.cardId, initialEntry?.id) {
+        mutableStateOf(card)
+    }
+
+    val availableVariants = remember(activeCard, initialEntry) {
+        val base = activeCard.availableVariants().toMutableList()
         initialEntry?.let { entry ->
             val currentVar = runCatching { CardVariant.valueOf(entry.variant) }.getOrNull()
             if (currentVar != null && !base.contains(currentVar)) {
@@ -709,7 +742,7 @@ fun AddOrEditCardSheet(
         base
     }
 
-    var selectedVariant by remember(card, initialEntry) {
+    var selectedVariant by remember(activeCard.cardId, initialEntry) {
         mutableStateOf(
             initialEntry?.let { runCatching { CardVariant.valueOf(it.variant) }.getOrNull() }
                 ?: availableVariants.first()
@@ -724,16 +757,40 @@ fun AddOrEditCardSheet(
     var quantity by remember(initialEntry) {
         mutableIntStateOf(initialEntry?.quantity?.coerceAtLeast(1) ?: 1)
     }
+    var purchasePriceInput by remember(initialEntry) {
+        mutableStateOf(
+            initialEntry?.purchasePricePln?.takeIf { it > 0.0 }?.let {
+                String.format(java.util.Locale.US, "%.2f", it)
+            }.orEmpty()
+        )
+    }
 
-    val normalizedRarity = card.normalizedRarityBucket()
-    val sheetLangLabel = if (card.language.equals("ja", ignoreCase = true)) "JP" else "EN"
+    val normalizedRarity = activeCard.normalizedRarityBucket()
+    val sheetLangLabel = if (activeCard.language.equals("ja", ignoreCase = true)) "JP" else "EN"
+
+    val predictiveBackProgress = remember { Animatable(0f) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         containerColor = ObsidianBg,
-        contentColor = TextPrimary
+        contentColor = TextPrimary,
+        modifier = Modifier.graphicsLayer {
+            translationY = predictiveBackProgress.value * size.height
+        }
     ) {
+        PredictiveBackHandler { progressFlow ->
+            try {
+                progressFlow.collect { backEvent ->
+                    predictiveBackProgress.snapTo(backEvent.progress * 0.55f)
+                }
+                predictiveBackProgress.animateTo(1f, tween(130))
+                onDismiss()
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                predictiveBackProgress.animateTo(0f, tween(130))
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -778,16 +835,16 @@ fun AddOrEditCardSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CardArtwork(
-                        card = card,
+                        card = activeCard,
                         highRes = false,
-                        modifier = Modifier.width(74.dp)
+                        modifier = Modifier.width(78.dp)
                     )
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
-                            text = card.name,
+                            text = activeCard.name,
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             maxLines = 2,
@@ -798,7 +855,7 @@ fun AddOrEditCardSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${card.setName} · ${card.displayNumber}",
+                                text = "${activeCard.setName} · ${activeCard.displayNumber}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextSecondary,
                                 maxLines = 1,
@@ -831,6 +888,30 @@ fun AddOrEditCardSheet(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+            }
+
+            if (initialEntry == null && orderedPrintVariants.size > 1) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Rodzaj karty (${orderedPrintVariants.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextSecondary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        orderedPrintVariants.forEachIndexed { idx, printOption ->
+                            val label = printOption.printVariantLabel(basePrintName)
+                            SheetSelectableChip(
+                                label = label,
+                                selected = activeCard.cardId == printOption.cardId,
+                                onClick = { activeCard = printOption },
+                                modifier = Modifier.testTag("card_print_variant_chip_$idx")
+                            )
+                        }
                     }
                 }
             }
@@ -949,9 +1030,50 @@ fun AddOrEditCardSheet(
                 }
             }
 
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Cena zakupu za 1 szt. (PLN, opcjonalnie)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextSecondary
+                )
+                OutlinedTextField(
+                    value = purchasePriceInput,
+                    onValueChange = { raw ->
+                        if (raw.all { it.isDigit() || it == '.' || it == ',' }) {
+                            purchasePriceInput = raw
+                        }
+                    },
+                    placeholder = { Text("np. 25.00", color = TextMuted) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CyanAccent,
+                        unfocusedBorderColor = VaultBorder,
+                        focusedContainerColor = AmoledBlack,
+                        unfocusedContainerColor = AmoledBlack,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("card_purchase_price_input")
+                )
+            }
+
             Button(
                 onClick = {
-                    onConfirm(selectedVariant, selectedCondition, quantity)
+                    val parsedPurchasePrice = purchasePriceInput
+                        .trim()
+                        .replace(',', '.')
+                        .toDoubleOrNull()
+                        ?.takeIf { it > 0.0 }
+                        ?: 0.0
+                    if (onConfirmWithCard != null) {
+                        onConfirmWithCard(activeCard, selectedVariant, selectedCondition, quantity, parsedPurchasePrice)
+                    } else {
+                        onConfirm(selectedVariant, selectedCondition, quantity)
+                    }
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = TextPrimary,
@@ -966,6 +1088,303 @@ fun AddOrEditCardSheet(
             ) {
                 Text(
                     text = if (initialEntry == null) "Zapisz w kolekcji" else "Zaktualizuj egzemplarz",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddOrEditSealedSheet(
+    sealed: SealedProductEntity,
+    initialEntry: SealedCollectionItemEntity? = null,
+    title: String = if (initialEntry == null) "Dodaj Sealed do kolekcji" else "Edytuj produkt Sealed",
+    showLanguageBadge: Boolean = true,
+    onDismiss: () -> Unit,
+    onConfirm: (condition: CardCondition, quantity: Int, purchasePricePln: Double) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedCondition by remember(initialEntry) {
+        mutableStateOf(
+            initialEntry?.let { runCatching { CardCondition.valueOf(it.condition) }.getOrNull() }
+                ?: CardCondition.NM
+        )
+    }
+    var quantity by remember(initialEntry) {
+        mutableIntStateOf(initialEntry?.quantity?.coerceAtLeast(1) ?: 1)
+    }
+    var purchasePriceInput by remember(initialEntry) {
+        mutableStateOf(
+            initialEntry?.purchasePricePln?.takeIf { it > 0.0 }?.let {
+                String.format(java.util.Locale.US, "%.2f", it)
+            }.orEmpty()
+        )
+    }
+    val sheetLangLabel = if (sealed.language.equals("ja", ignoreCase = true)) "JP" else "EN"
+
+    val predictiveBackProgress = remember { Animatable(0f) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
+        containerColor = ObsidianBg,
+        contentColor = TextPrimary,
+        modifier = Modifier.graphicsLayer {
+            translationY = predictiveBackProgress.value * size.height
+        }
+    ) {
+        PredictiveBackHandler { progressFlow ->
+            try {
+                progressFlow.collect { backEvent ->
+                    predictiveBackProgress.snapTo(backEvent.progress * 0.55f)
+                }
+                predictiveBackProgress.animateTo(1f, tween(130))
+                onDismiss()
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                predictiveBackProgress.animateTo(0f, tween(130))
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Zamknij",
+                        tint = TextSecondary
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = AmoledBlack,
+                border = BorderStroke(1.dp, VaultBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SealedArtwork(
+                        sealed = sealed,
+                        modifier = Modifier.width(78.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = sealed.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = CyanAccent.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.4f))
+                            ) {
+                                Text(
+                                    text = sealed.setCode,
+                                    style = TabularNumberStyle.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = CyanAccent,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (showLanguageBadge) {
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = VaultSurfaceElevated,
+                                    border = BorderStroke(1.dp, VaultBorder)
+                                ) {
+                                    Text(
+                                        text = sheetLangLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = sealed.setName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Stan opakowania",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextSecondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CardCondition.entries.forEach { condition ->
+                        SheetSelectableChip(
+                            label = condition.label,
+                            selected = selectedCondition == condition,
+                            onClick = { selectedCondition = condition },
+                            horizontalPadding = 8.dp,
+                            fillMaxWidth = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("sealed_condition_chip_${condition.name}")
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Ilość sztuk",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextSecondary
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AmoledBlack,
+                    border = BorderStroke(1.dp, VaultBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = { if (quantity > 1) quantity-- },
+                            enabled = quantity > 1,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("sealed_qty_minus")
+                        ) {
+                            Text(
+                                text = "−",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = if (quantity > 1) TextPrimary else TextMuted
+                            )
+                        }
+                        Text(
+                            text = "$quantity",
+                            style = TabularNumberStyle.copy(
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = TextPrimary
+                        )
+                        IconButton(
+                            onClick = { quantity++ },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("sealed_qty_plus")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = "Zwiększ ilość",
+                                tint = TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Cena zakupu za 1 szt. (PLN, opcjonalnie)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextSecondary
+                )
+                OutlinedTextField(
+                    value = purchasePriceInput,
+                    onValueChange = { raw ->
+                        if (raw.all { it.isDigit() || it == '.' || it == ',' }) {
+                            purchasePriceInput = raw
+                        }
+                    },
+                    placeholder = { Text("np. 249.99", color = TextMuted) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CyanAccent,
+                        unfocusedBorderColor = VaultBorder,
+                        focusedContainerColor = AmoledBlack,
+                        unfocusedContainerColor = AmoledBlack,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sealed_purchase_price_input")
+                )
+            }
+
+            Button(
+                onClick = {
+                    val parsedPurchasePrice = purchasePriceInput
+                        .trim()
+                        .replace(',', '.')
+                        .toDoubleOrNull()
+                        ?.takeIf { it > 0.0 }
+                        ?: 0.0
+                    onConfirm(selectedCondition, quantity, parsedPurchasePrice)
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = TextPrimary,
+                    contentColor = ObsidianBg
+                ),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(vertical = 14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("confirm_sealed_action_button")
+            ) {
+                Text(
+                    text = if (initialEntry == null) "Zapisz w kolekcji" else "Zaktualizuj produkt",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                 )
             }
