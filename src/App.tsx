@@ -6,6 +6,7 @@ import {
   type SealedProductEntity,
 } from './core';
 import { CardDetailSheet, type DetailTarget } from './ui/components/CardDetailSheet';
+import { DesktopSidebar } from './ui/components/DesktopSidebar';
 import { FloatingNavBar, type AppTab } from './ui/components/FloatingNavBar';
 import { Toast } from './ui/components/Toast';
 import { ChartScreen } from './ui/screens/ChartScreen';
@@ -53,9 +54,11 @@ export function App() {
   };
 
   const handleNavigate = (next: AppTab) => {
+    setSettingsOpen(false);
+    setCustomEditor(null);
     if (next === 'sets') {
       setSetsResetTrigger((n) => n + 1);
-    } else if (next === 'collection' && tab === 'collection') {
+    } else if (next === 'collection' && tab === 'collection' && !settingsOpen && !customEditor) {
       setCollectionResetTrigger((n) => n + 1);
     }
     setTab(next);
@@ -63,6 +66,13 @@ export function App() {
 
   return (
     <>
+      <DesktopSidebar
+        current={tab}
+        settingsOpen={settingsOpen}
+        onNavigate={handleNavigate}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+
       {/* Main tabbed screens remain mounted cleanly behind overlays */}
       {tab === 'collection' && (
         <CollectionScreen

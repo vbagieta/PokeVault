@@ -383,7 +383,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
             {startedCount} rozpoczętych · {completedCount} kompletnych
           </div>
         </div>
-        <button type="button" className="icon-btn" onClick={onOpenSettings} aria-label="Ustawienia">
+        <button type="button" className="icon-btn mobile-only" onClick={onOpenSettings} aria-label="Ustawienia">
           <SettingsIcon size={20} />
         </button>
       </header>
@@ -589,7 +589,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
                   />
                 </div>
 
-                <div className="grid-2">
+                <div className="grid-3">
                   {sortedSearchedCards.map((c) => {
                     const p = effectiveUnitPricePln(c, 'NORMAL', prefs.eurPlnRate, priceType);
                     const qty = ownedCardQtyMap.get(c.cardId) ?? 0;
@@ -810,7 +810,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
                         : 'Brak kart pasujących do filtra.'}
                     </div>
                   ) : (
-                    <div className="grid-2">
+                    <div className="grid-3">
                       {visibleInsideCards.map((c) => {
                         const qty = ownedCardQtyMap.get(c.cardId) ?? 0;
                         const p = effectiveUnitPricePln(c, 'NORMAL', prefs.eurPlnRate, priceType);

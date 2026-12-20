@@ -6,6 +6,7 @@ import {
   deleteModule,
   downloadBackup,
   formatTimestamp,
+  getBackgroundSyncStatus,
   importBackupFromFile,
   importModuleZip,
   orderedEnabledLanguages,
@@ -24,6 +25,7 @@ import {
   usePriceSyncState,
   useSets,
   useVaultPrefs,
+  type BackgroundSyncStatus,
   type CardLanguage,
   type CardmarketPriceType,
   type CustomSetEntry,
@@ -91,6 +93,17 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
   const [backupFile, setBackupFile] = useState<File | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [moduleToDelete, setModuleToDelete] = useState<string | null>(null);
+  const [bgSyncStatus, setBgSyncStatus] = useState<BackgroundSyncStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void getBackgroundSyncStatus().then((st) => {
+      if (active) setBgSyncStatus(st);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Dropdowns
   const [modulesExpanded, setModulesExpanded] = useState(false);
@@ -464,6 +477,17 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
               {prefs.lastPriceSyncAtMillis > 0 && (
                 <div className="tabular" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                   Ostatnia synchronizacja: {formatTimestamp(prefs.lastPriceSyncAtMillis)}
+                </div>
+              )}
+
+              {bgSyncStatus && (
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Synchronizacja w tle:{' '}
+                  {bgSyncStatus === 'active'
+                    ? 'aktywna (Android / Chrome)'
+                    : bgSyncStatus === 'denied'
+                      ? 'zablokowana w ustawieniach przeglądarki'
+                      : 'tylko przy otwartej aplikacji (np. iOS Safari)'}
                 </div>
               )}
             </div>

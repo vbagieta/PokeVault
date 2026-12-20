@@ -163,7 +163,7 @@ export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
           <h1 className="screen-title">Wykres kolekcji</h1>
           <div className="screen-subtitle">Codzienne snapshoty wartości i ilości</div>
         </div>
-        <button type="button" className="icon-btn round" onClick={onOpenSettings} aria-label="Ustawienia">
+        <button type="button" className="icon-btn round mobile-only" onClick={onOpenSettings} aria-label="Ustawienia">
           <SettingsIcon size={20} />
         </button>
       </header>

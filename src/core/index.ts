@@ -15,5 +15,6 @@ export {
   normalizeReleaseDate,
   parseCardNumber,
 } from './importer';
+export * from './backgroundSync';
 export * from './repository';
 export * from './hooks';

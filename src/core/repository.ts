@@ -8,6 +8,12 @@ import { createStore } from './store';
 import * as dao from './db';
 import { chunked, db, withTransaction } from './db';
 import {
+  pullSyncMetaFromCacheIntoPrefs,
+  registerBackgroundPriceSync,
+  scheduleOneShotBackgroundSync,
+  writeSyncMetaToCache,
+} from './backgroundSync';
+import {
   buildGroupedCards,
   buildGroupedSealed,
   buildPortfolioSummary,
@@ -466,6 +472,7 @@ export function syncCollectionPricesAndRecordSnapshot(forceAll = false): Promise
           lastError: { message, guideError: res.error },
           manualFileSuggested: res.error.kind !== 'parse',
         });
+        if (res.error.kind === 'network') void scheduleOneShotBackgroundSync();
         return { ok: false, error: message, guideError: res.error };
       }
       const liveRate = res.value.eurPlnRate ?? (await fetchEurPlnRate()) ?? savedRate;
@@ -476,6 +483,7 @@ export function syncCollectionPricesAndRecordSnapshot(forceAll = false): Promise
         snapshotDateKey: todayKey,
         priceGuideTag: res.value.remoteVersionTag,
       });
+      await writeSyncMetaToCache();
       await recordTodaySnapshot(liveRate);
       priceSyncStore.set({ running: false, lastError: null, manualFileSuggested: false });
       return { ok: true, value: { checkedCount: ids.all.size, pricedCount, eurPlnRate: liveRate } };
@@ -556,15 +564,34 @@ let autoSyncStop: (() => void) | null = null;
  */
 export function startAutoPriceSync(): () => void {
   if (autoSyncStop) return autoSyncStop;
-  const run = () => void checkAndSyncCardmarketPricesIfDue();
+  const run = () => {
+    void pullSyncMetaFromCacheIntoPrefs().then(() => checkAndSyncCardmarketPricesIfDue());
+  };
   const onVisible = () => {
     if (typeof document === 'undefined' || document.visibilityState === 'visible') run();
   };
+  const onSwMessage = (event: MessageEvent) => {
+    const data = event.data as { type?: string; syncedAtMillis?: number; eurPlnRate?: number } | null;
+    if (data?.type === 'PRICE_SYNC_COMPLETE') {
+      void pullSyncMetaFromCacheIntoPrefs();
+    }
+  };
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+  }
+  const unsubPrefs = prefsStore.subscribe(() => {
+    void writeSyncMetaToCache();
+  });
+  void registerBackgroundPriceSync();
   const timer = setInterval(onVisible, Math.min(15 * 60 * 1000, PRICE_SYNC_INTERVAL_MS));
   run();
   autoSyncStop = () => {
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    }
+    unsubPrefs();
     clearInterval(timer);
     autoSyncStop = null;
   };

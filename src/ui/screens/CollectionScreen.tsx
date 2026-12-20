@@ -282,7 +282,7 @@ export function CollectionScreen({
           >
             <PlusIcon size={20} />
           </button>
-          <button type="button" className="icon-btn" onClick={onOpenSettings} aria-label="Ustawienia">
+          <button type="button" className="icon-btn mobile-only" onClick={onOpenSettings} aria-label="Ustawienia">
             <SettingsIcon size={20} />
           </button>
         </div>
@@ -515,7 +515,7 @@ export function CollectionScreen({
 
             {/* Grid */}
             {!isSealedTab ? (
-              <div className="grid-2">
+              <div className="grid-3">
                 {filteredCards.map((g) => {
                   const p = cardPrice(g);
                   const badge = availableLanguages.length > 1 ? languageBadgeLabel(g.card) : null;

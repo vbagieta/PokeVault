@@ -2,13 +2,16 @@ import { defineConfig } from 'vite';
 import preact from '@preact/preset-vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-// Build output goes to /docs so GitHub Pages can serve branch "safari" from folder /docs.
+// Build output goes to /docs so GitHub Pages can serve the active web branch from folder /docs.
 export default defineConfig({
   base: '/PokeVault/',
   build: { outDir: 'docs', emptyOutDir: true },
   plugins: [
     preact(),
     VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
       registerType: 'autoUpdate',
       includeAssets: ['apple-touch-icon.png', 'fallback-logo.png'],
       manifest: {
@@ -19,7 +22,7 @@ export default defineConfig({
         start_url: '/PokeVault/',
         scope: '/PokeVault/',
         display: 'standalone',
-        orientation: 'portrait',
+        orientation: 'any',
         background_color: '#000000',
         theme_color: '#000000',
         icons: [
@@ -27,18 +30,8 @@ export default defineConfig({
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
         ],
       },
-      workbox: {
+      injectManifest: {
         globPatterns: ['**/*.{js,css,html,png,svg,webp,webmanifest}'],
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/vbagieta\.github\.io\/cradmarket-prices\/prices\.json/i,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'pokevault-prices',
-              expiration: { maxEntries: 1, maxAgeSeconds: 24 * 60 * 60 },
-            },
-          },
-        ],
       },
     }),
   ],

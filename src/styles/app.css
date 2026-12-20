@@ -501,6 +501,51 @@ input {
   gap: 10px;
 }
 
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.grid-3 .item-tile {
+  padding: 6px;
+  border-radius: 12px;
+}
+
+.grid-3 .item-thumb {
+  border-radius: 8px;
+  margin-bottom: 5px;
+}
+
+.grid-3 .item-name {
+  font-size: 11.5px;
+  line-height: 1.22;
+}
+
+.grid-3 .item-sub {
+  font-size: 10px;
+}
+
+.grid-3 .item-price {
+  font-size: 11px;
+}
+
+.grid-3 .badge-qty {
+  top: 4px;
+  right: 4px;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 6px;
+}
+
+.grid-3 .badge-lang {
+  top: 4px;
+  left: 4px;
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 5px;
+}
+
 /* Cards & Set tiles (simplified v1.6.2: logo + name + progress bar + %) */
 .vault-card {
   background: var(--surface);
@@ -1025,4 +1070,289 @@ input {
   animation: fadeSlideDown 0.18s ease-out;
   max-width: calc(100vw - 32px);
   text-align: center;
+}
+
+/* Desktop Sidebar (hidden on mobile — phones keep the current FloatingNavBar layout untouched) */
+.desktop-sidebar {
+  display: none;
+}
+
+@media (min-width: 900px) {
+  .mobile-only {
+    display: none !important;
+  }
+
+  .floating-nav-wrap {
+    display: none;
+  }
+
+  .desktop-sidebar {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 240px;
+    background: #09090b;
+    border-right: 1px solid var(--border);
+    padding: 20px 14px 16px;
+    z-index: 60;
+    gap: 20px;
+  }
+
+  .sidebar-brand {
+    padding: 4px 10px 8px;
+  }
+
+  .sidebar-brand-title {
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    color: var(--text-primary);
+    line-height: 1.1;
+  }
+
+  .sidebar-brand-sub {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 3px;
+  }
+
+  .sidebar-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1;
+  }
+
+  .sidebar-item {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: 100%;
+    height: 44px;
+    padding: 0 14px;
+    border-radius: 12px;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    text-align: left;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+
+  .sidebar-item:hover {
+    background: var(--surface);
+    color: var(--text-primary);
+  }
+
+  .sidebar-item.active {
+    background: var(--text-primary);
+    color: #000000;
+    font-weight: 600;
+  }
+
+  .sidebar-item.active:hover {
+    background: #ffffff;
+    color: #000000;
+  }
+
+  .sidebar-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    border-top: 1px solid var(--border);
+    padding-top: 12px;
+  }
+
+  .sidebar-version {
+    font-size: 11px;
+    color: var(--text-muted);
+    text-align: center;
+  }
+
+  .app-shell {
+    margin-left: 240px;
+    max-width: none;
+    padding: 12px 28px 44px;
+  }
+
+  .app-shell > .screen-header,
+  .app-shell > .container {
+    max-width: 1280px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .screen-header {
+    padding: 14px 16px 12px;
+  }
+
+  .screen-title {
+    font-size: 28px;
+  }
+
+  .container {
+    gap: 14px;
+  }
+
+  /* Desktop overlays sit cleanly to the right of the sidebar */
+  .overlay-scrim {
+    left: 240px;
+  }
+
+  .app-shell--fullscreen {
+    left: 240px;
+    right: 0;
+  }
+
+  .fullscreen-header-wrap,
+  .fullscreen-scroll {
+    max-width: 1080px;
+  }
+
+  .fullscreen-scroll {
+    padding: 4px 24px 36px;
+  }
+
+  /* Desktop multi-column grids */
+  .grid-2 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .grid-3 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .grid-3 .item-tile {
+    padding: 9px;
+    border-radius: 14px;
+  }
+
+  .grid-3 .item-thumb {
+    border-radius: 10px;
+    margin-bottom: 7px;
+  }
+
+  .grid-3 .item-name {
+    font-size: 13px;
+  }
+
+  .grid-3 .item-sub {
+    font-size: 11px;
+  }
+
+  .grid-3 .item-price {
+    font-size: 12px;
+  }
+
+  .grid-3 .badge-qty {
+    top: 6px;
+    right: 6px;
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: 8px;
+  }
+
+  .grid-3 .badge-lang {
+    top: 6px;
+    left: 6px;
+    font-size: 10px;
+    padding: 2px 5px;
+    border-radius: 6px;
+  }
+
+  /* Card detail renders as a centered dialog modal on laptop/desktop */
+  .sheet-backdrop {
+    align-items: center;
+    padding: 24px;
+  }
+
+  .sheet-panel {
+    max-width: 560px;
+    max-height: 88dvh;
+    border-radius: 22px;
+    border: 1px solid var(--border-strong);
+    padding: 20px 20px 22px;
+  }
+
+  .sheet-handle {
+    display: none;
+  }
+
+  /* Desktop hover polish */
+  .set-tile,
+  .item-tile,
+  .pill-btn,
+  .option-chip,
+  .icon-btn,
+  .filter-toggle-btn,
+  .sort-menu-item {
+    transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease, color 0.14s ease;
+  }
+
+  .set-tile:hover,
+  .item-tile:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-elevated);
+  }
+
+  .icon-btn:hover,
+  .pill-btn.outline:hover,
+  .pill-btn.sort-btn:hover,
+  .filter-toggle-btn:hover {
+    background: var(--surface-elevated);
+    border-color: var(--border-strong);
+  }
+
+  .option-chip:not(.active):hover {
+    background: var(--surface-elevated);
+    border-color: var(--border-strong);
+  }
+
+  .sort-menu-item:hover {
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .toast {
+    left: calc(50% + 120px);
+    bottom: 24px;
+  }
+
+  /* Subtle dark scrollbars on desktop */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #27272a;
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3f3f46;
+  }
+}
+
+@media (min-width: 1220px) {
+  .grid-2 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .grid-3 {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1480px) {
+  .grid-3 {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
 }
