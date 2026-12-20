@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   cardLanguage,
   compareByNumber,
@@ -30,6 +30,7 @@ import {
   SettingsIcon,
 } from '../components/Icons';
 import { MediaImage } from '../components/MediaImage';
+import { SortMenuPopover } from '../components/SortMenuPopover';
 
 interface CollectionScreenProps {
   resetTrigger: number;
@@ -89,6 +90,7 @@ export function CollectionScreen({
 
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
+  const sortBtnRef = useRef<HTMLButtonElement>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [category, setCategory] = useState<CategoryTab>('CARDS');
   const [langFilter, setLangFilter] = useState<LangFilter>('ALL');
@@ -369,6 +371,7 @@ export function CollectionScreen({
               </button>
 
               <button
+                ref={sortBtnRef}
                 type="button"
                 className={`pill-btn sort-btn${isCustomSort ? ' has-active' : ''}`}
                 onClick={() => {
@@ -379,38 +382,38 @@ export function CollectionScreen({
                 {sortButtonLabel}
               </button>
 
-              {sortOpen && (
-                <div className="sort-menu">
-                  {isSealedTab
-                    ? (Object.keys(SEALED_SORT_LABELS) as SealedSort[]).map((opt) => (
-                        <button
-                          key={opt}
-                          type="button"
-                          className={`sort-menu-item${sealedSort === opt ? ' selected' : ''}`}
-                          onClick={() => {
-                            setManualSealedSort(opt);
-                            setSortOpen(false);
-                            window.scrollTo(0, 0);
-                          }}
-                        >
-                          {SEALED_SORT_LABELS[opt].label}
-                        </button>
-                      ))
-                    : (Object.keys(CARDS_SORT_LABELS) as CardsSort[]).map((opt) => (
-                        <button
-                          key={opt}
-                          type="button"
-                          className={`sort-menu-item${cardsSort === opt ? ' selected' : ''}`}
-                          onClick={() => {
-                            setManualCardsSort(opt);
-                            setSortOpen(false);
-                            window.scrollTo(0, 0);
-                          }}
-                        >
-                          {CARDS_SORT_LABELS[opt].label}
-                        </button>
-                      ))}
-                </div>
+              {isSealedTab ? (
+                <SortMenuPopover
+                  open={sortOpen}
+                  anchorRef={sortBtnRef}
+                  selected={sealedSort}
+                  items={(Object.keys(SEALED_SORT_LABELS) as SealedSort[]).map((opt) => ({
+                    value: opt,
+                    label: SEALED_SORT_LABELS[opt].label,
+                  }))}
+                  onSelect={(opt) => {
+                    setManualSealedSort(opt);
+                    setSortOpen(false);
+                    window.scrollTo(0, 0);
+                  }}
+                  onClose={() => setSortOpen(false)}
+                />
+              ) : (
+                <SortMenuPopover
+                  open={sortOpen}
+                  anchorRef={sortBtnRef}
+                  selected={cardsSort}
+                  items={(Object.keys(CARDS_SORT_LABELS) as CardsSort[]).map((opt) => ({
+                    value: opt,
+                    label: CARDS_SORT_LABELS[opt].label,
+                  }))}
+                  onSelect={(opt) => {
+                    setManualCardsSort(opt);
+                    setSortOpen(false);
+                    window.scrollTo(0, 0);
+                  }}
+                  onClose={() => setSortOpen(false)}
+                />
               )}
             </div>
 

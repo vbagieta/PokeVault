@@ -31,9 +31,10 @@ html, body {
   color: var(--text-primary);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
-  overscroll-behavior-y: contain;
-  min-height: 100%;
-  overflow-x: hidden;
+}
+
+body {
+  min-height: 100dvh;
 }
 
 button, input, select {
@@ -105,6 +106,7 @@ input {
   max-width: 720px;
   margin: 0 auto;
   background: var(--bg);
+  overflow-x: clip;
   padding-top: var(--safe-top);
   padding-bottom: calc(92px + var(--safe-bottom));
 }
@@ -121,16 +123,17 @@ input {
   padding-top: var(--safe-top);
   padding-bottom: 0;
   transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1), border-radius 0.22s ease;
-  will-change: transform;
 }
 
 .app-shell--fullscreen.entering {
   animation: slideInRight 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
 }
 
 .app-shell--fullscreen.exiting {
   transform: translateX(100%);
   border-radius: 24px 0 0 24px;
+  will-change: transform;
 }
 
 @keyframes slideInRight {
@@ -154,8 +157,11 @@ input {
 
 .fullscreen-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
   max-width: 720px;
   width: 100%;
   margin: 0 auto;
@@ -420,17 +426,25 @@ input {
   overflow: hidden;
 }
 
+.sort-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 68;
+  background: transparent;
+}
+
 .sort-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 6px);
-  min-width: 190px;
+  position: fixed;
+  min-width: 196px;
+  max-width: calc(100vw - 20px);
   background: var(--surface-elevated);
   border: 1px solid var(--border-strong);
   border-radius: 12px;
   padding: 6px;
-  z-index: 35;
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.65);
+  z-index: 70;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.72);
   animation: fadeSlideDown 0.14s ease-out;
 }
 

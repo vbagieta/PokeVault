@@ -10,7 +10,7 @@ import {
   type CardVariant,
   type SealedProductEntity,
 } from '../../core';
-import { PlusIcon, SettingsIcon } from '../components/Icons';
+import { ArrowBackIcon, PlusIcon, SettingsIcon } from '../components/Icons';
 import { MediaImage } from '../components/MediaImage';
 
 export type CustomItemMode = 'CARD' | 'PRODUCT';
@@ -220,9 +220,16 @@ export function CustomItemScreen({
       <div className={`app-shell--fullscreen entering${exiting ? ' exiting' : ''}`}>
         <div className="fullscreen-header-wrap">
           <header className="screen-header screen-header--overlay">
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <h1 className="screen-title">{title}</h1>
-              <div className="screen-subtitle">{subtitle}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+              <button type="button" className="icon-btn round" onClick={handleAnimatedClose} aria-label="Wróć">
+                <ArrowBackIcon size={20} />
+              </button>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <h1 className="screen-title" style={{ fontSize: '20px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {title}
+                </h1>
+                <div className="screen-subtitle">{subtitle}</div>
+              </div>
             </div>
             <div className="header-actions">
               <button

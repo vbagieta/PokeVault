@@ -37,6 +37,7 @@ import {
   SettingsIcon,
 } from '../components/Icons';
 import { MediaImage } from '../components/MediaImage';
+import { SortMenuPopover } from '../components/SortMenuPopover';
 
 interface SetsScreenProps {
   resetTrigger: number;
@@ -150,6 +151,9 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
   const [cardSearchSort, setCardSearchSort] = useState<CardSearchSort>('DEFAULT');
   const [scrolledPastSets, setScrolledPastSets] = useState(false);
   const cardsSectionRef = useRef<HTMLDivElement>(null);
+  const outerSortBtnRef = useRef<HTMLButtonElement>(null);
+  const searchSortBtnRef = useRef<HTMLButtonElement>(null);
+  const insideSortBtnRef = useRef<HTMLButtonElement>(null);
 
   // Inside-set controls
   const [insideTab, setInsideTab] = useState<InsideTab>('CARDS');
@@ -200,7 +204,9 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
         return;
       }
       const rect = el.getBoundingClientRect();
-      setScrolledPastSets(rect.top < 110);
+      const past = rect.top < 110;
+      setScrolledPastSets(past);
+      if (past) setSortOpen(false);
     };
     window.addEventListener('scroll', onScroll, { passive: true });
     onScroll();
@@ -426,6 +432,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
                 </button>
 
                 <button
+                  ref={outerSortBtnRef}
                   type="button"
                   className={`pill-btn sort-btn${isCustomOuterSort ? ' has-active' : ''}`}
                   onClick={() => {
@@ -436,24 +443,21 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
                   {isCustomOuterSort ? SET_SORT_LABELS[setSort].short : 'Sortuj'}
                 </button>
 
-                {sortOpen && (
-                  <div className="sort-menu">
-                    {(['NEWEST', 'OLDEST'] as SetSortOrder[]).map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        className={`sort-menu-item${setSort === opt ? ' selected' : ''}`}
-                        onClick={() => {
-                          setSetSort(opt);
-                          setSortOpen(false);
-                          window.scrollTo(0, 0);
-                        }}
-                      >
-                        {SET_SORT_LABELS[opt].label}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <SortMenuPopover
+                  open={sortOpen}
+                  anchorRef={outerSortBtnRef}
+                  selected={setSort}
+                  items={(['NEWEST', 'OLDEST'] as SetSortOrder[]).map((opt) => ({
+                    value: opt,
+                    label: SET_SORT_LABELS[opt].label,
+                  }))}
+                  onSelect={(opt) => {
+                    setSetSort(opt);
+                    setSortOpen(false);
+                    window.scrollTo(0, 0);
+                  }}
+                  onClose={() => setSortOpen(false)}
+                />
               </div>
 
               <div className={`collapse-grid${filtersOpen ? ' open' : ''}`}>
@@ -561,6 +565,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
                     Karty ({sortedSearchedCards.length})
                   </span>
                   <button
+                    ref={searchSortBtnRef}
                     type="button"
                     className={`pill-btn sort-btn${isCustomSearchSort ? ' has-active' : ''}`}
                     style={{ height: '32px', fontSize: '12px', padding: '0 10px' }}
@@ -568,23 +573,20 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
                   >
                     {SEARCH_CARD_SORT_LABELS[cardSearchSort].short}
                   </button>
-                  {searchSortOpen && (
-                    <div className="sort-menu">
-                      {(Object.keys(SEARCH_CARD_SORT_LABELS) as CardSearchSort[]).map((opt) => (
-                        <button
-                          key={opt}
-                          type="button"
-                          className={`sort-menu-item${cardSearchSort === opt ? ' selected' : ''}`}
-                          onClick={() => {
-                            setCardSearchSort(opt);
-                            setSearchSortOpen(false);
-                          }}
-                        >
-                          {SEARCH_CARD_SORT_LABELS[opt].label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  <SortMenuPopover
+                    open={searchSortOpen}
+                    anchorRef={searchSortBtnRef}
+                    selected={cardSearchSort}
+                    items={(Object.keys(SEARCH_CARD_SORT_LABELS) as CardSearchSort[]).map((opt) => ({
+                      value: opt,
+                      label: SEARCH_CARD_SORT_LABELS[opt].label,
+                    }))}
+                    onSelect={(opt) => {
+                      setCardSearchSort(opt);
+                      setSearchSortOpen(false);
+                    }}
+                    onClose={() => setSearchSortOpen(false)}
+                  />
                 </div>
 
                 <div className="grid-2">
@@ -659,7 +661,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
             <div className="fullscreen-header-wrap">
               <header className="screen-header screen-header--overlay">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
-                  <button type="button" className="icon-btn" onClick={closeSet} aria-label="Wróć">
+                  <button type="button" className="icon-btn round" onClick={closeSet} aria-label="Wróć">
                     <ArrowBackIcon size={20} />
                   </button>
                   <div style={{ minWidth: 0 }}>
@@ -729,6 +731,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
                   </button>
 
                   <button
+                    ref={insideSortBtnRef}
                     type="button"
                     className={`pill-btn sort-btn${insideIsCustomSort ? ' has-active' : ''}`}
                     style={{ height: '36px' }}
@@ -744,36 +747,36 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
                         : INSIDE_SEALED_SORT_LABELS[insideSealedSort].short}
                   </button>
 
-                  {insideSortOpen && (
-                    <div className="sort-menu">
-                      {insideTab === 'CARDS'
-                        ? (Object.keys(INSIDE_SORT_LABELS) as InsideSort[]).map((opt) => (
-                            <button
-                              key={opt}
-                              type="button"
-                              className={`sort-menu-item${insideSort === opt ? ' selected' : ''}`}
-                              onClick={() => {
-                                setManualInsideSort(opt);
-                                setInsideSortOpen(false);
-                              }}
-                            >
-                              {INSIDE_SORT_LABELS[opt].label}
-                            </button>
-                          ))
-                        : (Object.keys(INSIDE_SEALED_SORT_LABELS) as InsideSealedSort[]).map((opt) => (
-                            <button
-                              key={opt}
-                              type="button"
-                              className={`sort-menu-item${insideSealedSort === opt ? ' selected' : ''}`}
-                              onClick={() => {
-                                setManualInsideSealedSort(opt);
-                                setInsideSortOpen(false);
-                              }}
-                            >
-                              {INSIDE_SEALED_SORT_LABELS[opt].label}
-                            </button>
-                          ))}
-                    </div>
+                  {insideTab === 'CARDS' ? (
+                    <SortMenuPopover
+                      open={insideSortOpen}
+                      anchorRef={insideSortBtnRef}
+                      selected={insideSort}
+                      items={(Object.keys(INSIDE_SORT_LABELS) as InsideSort[]).map((opt) => ({
+                        value: opt,
+                        label: INSIDE_SORT_LABELS[opt].label,
+                      }))}
+                      onSelect={(opt) => {
+                        setManualInsideSort(opt);
+                        setInsideSortOpen(false);
+                      }}
+                      onClose={() => setInsideSortOpen(false)}
+                    />
+                  ) : (
+                    <SortMenuPopover
+                      open={insideSortOpen}
+                      anchorRef={insideSortBtnRef}
+                      selected={insideSealedSort}
+                      items={(Object.keys(INSIDE_SEALED_SORT_LABELS) as InsideSealedSort[]).map((opt) => ({
+                        value: opt,
+                        label: INSIDE_SEALED_SORT_LABELS[opt].label,
+                      }))}
+                      onSelect={(opt) => {
+                        setManualInsideSealedSort(opt);
+                        setInsideSortOpen(false);
+                      }}
+                      onClose={() => setInsideSortOpen(false)}
+                    />
                   )}
                 </div>
 
