@@ -13,6 +13,7 @@ import {
   scheduleOneShotBackgroundSync,
   writeSyncMetaToCache,
 } from './backgroundSync';
+import { deleteInstalledModuleGroup, ensureStoragePersistence } from './catalogSync';
 import {
   buildGroupedCards,
   buildGroupedSealed,
@@ -268,6 +269,19 @@ export async function deleteModule(moduleId: string): Promise<void> {
   await importer.deleteModuleData(mod.moduleId, mod.setIds);
   applyInstalledModulesToPrefs(await dao.queryInstalledModules());
   await resetSpotlight();
+}
+
+export async function deleteModuleGroup(moduleIds: string[]): Promise<void> {
+  await deleteInstalledModuleGroup(moduleIds);
+  await resetSpotlight();
+}
+
+export async function finalizeCatalogInstall(): Promise<void> {
+  applyInstalledModulesToPrefs(await dao.queryInstalledModules(), Date.now());
+  await resetSpotlight();
+  await healOwnedCardsMetadataFromCatalog();
+  await ensureTodaySnapshotIfHasCards();
+  void syncCollectionPricesAndRecordSnapshot(true);
 }
 
 /**
@@ -598,9 +612,10 @@ export function startAutoPriceSync(): () => void {
   return autoSyncStop;
 }
 
-/** Call once at app start: snapshot, spotlight card and automatic price sync. */
+/** Call once at app start: persistent storage request, snapshot, spotlight card and automatic price sync. */
 export async function initCore(): Promise<void> {
   try {
+    await ensureStoragePersistence();
     await ensureTodaySnapshotIfHasCards();
     await ensureEmptySpotlightCardPicked();
   } catch (e) {

@@ -24,6 +24,7 @@ export type ZipInput = Blob | ArrayBuffer | Uint8Array;
 
 export interface ModuleImportStats {
   moduleId: string;
+  eraId?: string;
   eraLabel: string;
   builtAt: string;
   schemaVersion: string;
@@ -147,49 +148,27 @@ async function readJsonEntry(zip: JSZip, path: string): Promise<unknown> {
   return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
 }
 
-/** Parse the zip into entities (no DB / media writes). Exposed for tests. */
-export async function parseModuleArchive(
-  zip: JSZip,
-): Promise<ParsedModuleCatalog> {
-  const jsonKeys = new Set<string>();
-  const mediaRel = new Set<string>();
-  zip.forEach((relPath, entry) => {
-    if (entry.dir) return;
-    const norm = sanitizeZipEntryPath(relPath);
-    if (norm == null || shouldSkipZipEntry(norm)) return;
-    const fileName = norm.substring(norm.lastIndexOf('/') + 1);
-    if (fileName === MANIFEST_FILE || fileName === SET_INFO_FILE || fileName === CARD_INFO_FILE || fileName === SEALED_INFO_FILE) {
-      jsonKeys.add(norm);
-    } else if (isExtractableMediaPath(norm)) {
-      mediaRel.add(norm);
-    }
-  });
+/** Derive a logical base era ID from a part/module ID (e.g. "SV_JP_P1" -> "SV_JP", "ME" -> "ME"). */
+export function baseEraIdFromModuleId(moduleId: string): string {
+  return moduleId.trim().replace(/_P\d+$/i, '').toUpperCase();
+}
 
-  const manifestKey = [...jsonKeys].find((k) => k === MANIFEST_FILE || k.endsWith(`/${MANIFEST_FILE}`));
-  if (!manifestKey) throw new Error('Nie znaleziono pliku manifest.json w archiwum modułu.');
-  const slash = manifestKey.lastIndexOf('/');
-  const rootPrefix = slash < 0 ? '' : manifestKey.substring(0, slash);
-  const rootKey = (f: string) => (rootPrefix ? `${rootPrefix}/${f}` : f);
-
-  const manifestRaw = (await readJsonEntry(zip, manifestKey)) as Record<string, unknown> | null;
-  if (!manifestRaw || typeof manifestRaw !== 'object') throw new Error('Nieprawidłowy plik manifest.json.');
-  const moduleId = str(manifestRaw.moduleId).trim();
-  if (!moduleId) throw new Error('Brak pola moduleId w manifest.json.');
-  const builtAt = str(manifestRaw.builtAt);
-  const schemaVersion = str(manifestRaw.schemaVersion, '1.0.0') || '1.0.0';
-
-  if (!jsonKeys.has(rootKey(SET_INFO_FILE))) throw new Error(`Nie znaleziono pliku set_info.json w module ${moduleId}.`);
-  if (!jsonKeys.has(rootKey(CARD_INFO_FILE))) throw new Error(`Nie znaleziono pliku card_info.json w module ${moduleId}.`);
-
-  const rawSets = asArray(await readJsonEntry(zip, rootKey(SET_INFO_FILE)));
-  const rawCards = asArray(await readJsonEntry(zip, rootKey(CARD_INFO_FILE)));
-  const rawSealed = jsonKeys.has(rootKey(SEALED_INFO_FILE))
-    ? asArray(await readJsonEntry(zip, rootKey(SEALED_INFO_FILE)))
-    : [];
-
+/** Shared raw JSON -> ParsedModuleCatalog builder used by both JSZip local import and Web Worker fflate import. */
+export function buildParsedCatalogFromRaw(input: {
+  moduleId: string;
+  builtAt: string;
+  schemaVersion: string;
+  rawSets: Record<string, unknown>[];
+  rawCards: Record<string, unknown>[];
+  rawSealed: Record<string, unknown>[];
+  mediaRelPaths: Iterable<string>;
+  rootPrefix: string;
+  eraLabelOverride?: string;
+}): ParsedModuleCatalog {
+  const { moduleId, builtAt, schemaVersion, rawSets, rawCards, rawSealed, mediaRelPaths, rootPrefix, eraLabelOverride } = input;
   const mediaPrefix = moduleMediaPrefix(moduleId);
   const mediaPaths = new Map<string, string>();
-  for (const rel of mediaRel) mediaPaths.set(rel, mediaPrefix + rel);
+  for (const rel of mediaRelPaths) mediaPaths.set(rel, mediaPrefix + rel);
   const now = Date.now();
 
   const activeRawSets = rawSets.filter((dto) => {
@@ -254,12 +233,14 @@ export async function parseModuleArchive(
     );
   }
 
-  let eraLabel = moduleId;
-  let bestEra = -1;
-  for (const [era, n] of eraCounts) {
-    if (n > bestEra) {
-      bestEra = n;
-      eraLabel = era;
+  let eraLabel = eraLabelOverride?.trim() || moduleId;
+  if (!eraLabelOverride?.trim()) {
+    let bestEra = -1;
+    for (const [era, n] of eraCounts) {
+      if (n > bestEra) {
+        bestEra = n;
+        eraLabel = era;
+      }
     }
   }
 
@@ -353,6 +334,176 @@ export async function parseModuleArchive(
     sealedProducts: sealed,
     mediaPaths,
   };
+}
+
+/** Save a parsed module catalog into IndexedDB (shared by local ZIP & remote catalog worker import). */
+export async function commitParsedModuleToDb(
+  rawParsed: ParsedModuleCatalog,
+  opts: { eraId?: string; extractedImagesCount?: number } = {},
+): Promise<ModuleImportStats> {
+  const allModules = await dao.queryInstalledModules();
+  const prev = allModules.find((m) => m.moduleId.toLowerCase() === rawParsed.moduleId.toLowerCase());
+  const otherModuleSetIds = new Set<string>();
+  for (const m of allModules) {
+    if (m.moduleId.toLowerCase() === rawParsed.moduleId.toLowerCase()) continue;
+    for (const sid of m.setIds) otherModuleSetIds.add(sid);
+  }
+  const parsed = resolveModuleIdConflicts(rawParsed, otherModuleSetIds);
+
+  const now = Date.now();
+  const importedSetIds = new Set(parsed.sets.map((s) => s.setId));
+  const importedCardIds = new Set(parsed.cards.map((c) => c.cardId));
+  const importedSealedIds = new Set(parsed.sealedProducts.map((s) => s.sealedId));
+  const prevSetIds = prev?.setIds ?? [];
+  const eraId = opts.eraId ?? baseEraIdFromModuleId(parsed.moduleId);
+
+  const stats: ModuleImportStats = {
+    moduleId: parsed.moduleId,
+    eraId,
+    eraLabel: parsed.eraLabel,
+    builtAt: parsed.builtAt,
+    schemaVersion: parsed.schemaVersion,
+    setsCount: parsed.sets.length,
+    cardsCount: parsed.cards.length,
+    sealedCount: parsed.sealedProducts.length,
+    setIds: parsed.sets.map((s) => s.setId),
+    extractedImagesCount: opts.extractedImagesCount ?? parsed.mediaPaths.size,
+    importedAtMillis: now,
+  };
+
+  await withTransaction(async () => {
+    const existingCards = new Map<string, CardCatalogEntity>();
+    for (const ch of chunked(parsed.cards.map((c) => c.cardId))) {
+      for (const c of await dao.getCardsByIdsOnce(ch)) existingCards.set(c.cardId, c);
+    }
+    const existingSealed = new Map<string, SealedProductEntity>();
+    for (const ch of chunked(parsed.sealedProducts.map((s) => s.sealedId))) {
+      for (const s of await dao.getSealedByIdsOnce(ch)) existingSealed.set(s.sealedId, s);
+    }
+
+    const mergedCards = parsed.cards.map((fresh) => {
+      const old = existingCards.get(fresh.cardId);
+      return old
+        ? {
+            ...fresh,
+            manualPricePln: old.manualPricePln,
+            trendEur: old.trendEur,
+            trendHoloEur: old.trendHoloEur,
+            avg7Eur: old.avg7Eur,
+            lowEur: old.lowEur,
+            lowHoloEur: old.lowHoloEur,
+            cardmarketUpdated: old.cardmarketUpdated,
+            priceUpdatedAt: old.priceUpdatedAt,
+          }
+        : fresh;
+    });
+    const mergedSealed = parsed.sealedProducts.map((fresh) => {
+      const old = existingSealed.get(fresh.sealedId);
+      return old
+        ? {
+            ...fresh,
+            manualPricePln: old.manualPricePln,
+            trendEur: old.trendEur,
+            avg7Eur: old.avg7Eur,
+            lowEur: old.lowEur,
+            priceUpdatedAt: old.priceUpdatedAt,
+          }
+        : fresh;
+    });
+
+    if (prevSetIds.length > 0) {
+      const staleSetIds = prevSetIds.filter((id) => !importedSetIds.has(id));
+      for (const ch of chunked(staleSetIds)) await dao.deleteSetsByIds(ch);
+      const prevCardIds: string[] = [];
+      for (const ch of chunked(prevSetIds)) prevCardIds.push(...(await dao.getCardIdsBySetIdsOnce(ch)));
+      for (const ch of chunked(prevCardIds.filter((id) => !importedCardIds.has(id)))) {
+        await dao.deleteUnownedCardsByIds(ch);
+      }
+      const prevSealedIds: string[] = [];
+      for (const ch of chunked(prevSetIds)) prevSealedIds.push(...(await dao.getSealedIdsBySetIdsOnce(ch)));
+      for (const ch of chunked(prevSealedIds.filter((id) => !importedSealedIds.has(id)))) {
+        await dao.deleteSealedByIds(ch);
+      }
+    }
+
+    for (const ch of chunked(parsed.sets, BATCH_SIZE)) await dao.upsertSets(ch);
+    for (const ch of chunked(mergedCards, BATCH_SIZE)) await dao.upsertCards(ch);
+    for (const ch of chunked(mergedSealed, BATCH_SIZE)) await dao.upsertSealedProducts(ch);
+
+    await db.installed_modules.put({
+      moduleId: stats.moduleId,
+      eraId: stats.eraId,
+      eraLabel: stats.eraLabel,
+      builtAt: stats.builtAt,
+      schemaVersion: stats.schemaVersion,
+      setsCount: stats.setsCount,
+      cardsCount: stats.cardsCount,
+      sealedCount: stats.sealedCount,
+      setIds: stats.setIds,
+      importedAtMillis: stats.importedAtMillis,
+    });
+  });
+
+  // Remove media of older version of this module that is no longer referenced
+  const keep = new Set(parsed.mediaPaths.values());
+  const existingKeys = (await db.media.where('moduleId').equals(parsed.moduleId).primaryKeys()) as string[];
+  const stale = existingKeys.filter((k) => !keep.has(k));
+  if (stale.length > 0) await db.media.bulkDelete(stale);
+  clearImageCache();
+
+  return stats;
+}
+
+/** Parse the zip into entities (no DB / media writes). Exposed for tests. */
+export async function parseModuleArchive(
+  zip: JSZip,
+): Promise<ParsedModuleCatalog> {
+  const jsonKeys = new Set<string>();
+  const mediaRel = new Set<string>();
+  zip.forEach((relPath, entry) => {
+    if (entry.dir) return;
+    const norm = sanitizeZipEntryPath(relPath);
+    if (norm == null || shouldSkipZipEntry(norm)) return;
+    const fileName = norm.substring(norm.lastIndexOf('/') + 1);
+    if (fileName === MANIFEST_FILE || fileName === SET_INFO_FILE || fileName === CARD_INFO_FILE || fileName === SEALED_INFO_FILE) {
+      jsonKeys.add(norm);
+    } else if (isExtractableMediaPath(norm)) {
+      mediaRel.add(norm);
+    }
+  });
+
+  const manifestKey = [...jsonKeys].find((k) => k === MANIFEST_FILE || k.endsWith(`/${MANIFEST_FILE}`));
+  if (!manifestKey) throw new Error('Nie znaleziono pliku manifest.json w archiwum modułu.');
+  const slash = manifestKey.lastIndexOf('/');
+  const rootPrefix = slash < 0 ? '' : manifestKey.substring(0, slash);
+  const rootKey = (f: string) => (rootPrefix ? `${rootPrefix}/${f}` : f);
+
+  const manifestRaw = (await readJsonEntry(zip, manifestKey)) as Record<string, unknown> | null;
+  if (!manifestRaw || typeof manifestRaw !== 'object') throw new Error('Nieprawidłowy plik manifest.json.');
+  const moduleId = str(manifestRaw.moduleId).trim();
+  if (!moduleId) throw new Error('Brak pola moduleId w manifest.json.');
+  const builtAt = str(manifestRaw.builtAt);
+  const schemaVersion = str(manifestRaw.schemaVersion, '1.0.0') || '1.0.0';
+
+  if (!jsonKeys.has(rootKey(SET_INFO_FILE))) throw new Error(`Nie znaleziono pliku set_info.json w module ${moduleId}.`);
+  if (!jsonKeys.has(rootKey(CARD_INFO_FILE))) throw new Error(`Nie znaleziono pliku card_info.json w module ${moduleId}.`);
+
+  const rawSets = asArray(await readJsonEntry(zip, rootKey(SET_INFO_FILE)));
+  const rawCards = asArray(await readJsonEntry(zip, rootKey(CARD_INFO_FILE)));
+  const rawSealed = jsonKeys.has(rootKey(SEALED_INFO_FILE))
+    ? asArray(await readJsonEntry(zip, rootKey(SEALED_INFO_FILE)))
+    : [];
+
+  return buildParsedCatalogFromRaw({
+    moduleId,
+    builtAt,
+    schemaVersion,
+    rawSets,
+    rawCards,
+    rawSealed,
+    mediaRelPaths: mediaRel,
+    rootPrefix,
+  });
 }
 
 /**
@@ -471,6 +622,7 @@ export async function importModuleZip(
 
     const stats: ModuleImportStats = {
       moduleId: parsed.moduleId,
+      eraId: baseEraIdFromModuleId(parsed.moduleId),
       eraLabel: parsed.eraLabel,
       builtAt: parsed.builtAt,
       schemaVersion: parsed.schemaVersion,
@@ -543,6 +695,7 @@ export async function importModuleZip(
 
       await db.installed_modules.put({
         moduleId: stats.moduleId,
+        eraId: stats.eraId,
         eraLabel: stats.eraLabel,
         builtAt: stats.builtAt,
         schemaVersion: stats.schemaVersion,

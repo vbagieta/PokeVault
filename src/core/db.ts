@@ -13,6 +13,7 @@ import type {
   InstalledModuleMeta,
   MediaRecord,
   PortfolioSnapshotEntity,
+  RemoteCacheRecord,
   SealedCollectionItemEntity,
   SealedCollectionItemWithProduct,
   SealedProductEntity,
@@ -30,6 +31,7 @@ export class PokeVaultDatabase extends Dexie {
   sealed_collection_items!: Table<SealedCollectionItemEntity, number>;
   installed_modules!: Table<InstalledModuleMeta, string>;
   media!: Table<MediaRecord, string>;
+  remote_cache!: Table<RemoteCacheRecord, string>;
 
   constructor(name = 'pokevault') {
     super(name);
@@ -42,6 +44,17 @@ export class PokeVaultDatabase extends Dexie {
       sealed_collection_items: '++id, sealedId',
       installed_modules: 'moduleId',
       media: 'path, moduleId',
+    });
+    this.version(2).stores({
+      sets_cache: 'setId, language',
+      cards_catalog: 'cardId, setId, name, localId, displayNumber, language, cardmarketProductId',
+      collection_items: '++id, cardId',
+      portfolio_snapshots: 'dateKey',
+      sealed_products: 'sealedId, setId, name, setCode, cardmarketProductId',
+      sealed_collection_items: '++id, sealedId',
+      installed_modules: 'moduleId',
+      media: 'path, moduleId',
+      remote_cache: 'key',
     });
   }
 }
@@ -423,3 +436,12 @@ export const clearSealedCollection = (): Promise<void> => db.sealed_collection_i
 
 export const queryInstalledModules = async (): Promise<InstalledModuleMeta[]> =>
   (await db.installed_modules.toArray()).sort((a, b) => cmpStr(a.moduleId.toLowerCase(), b.moduleId.toLowerCase()));
+
+export async function getRemoteCache<T>(key: string): Promise<RemoteCacheRecord & { value: T } | null> {
+  const rec = await db.remote_cache.get(key);
+  return rec ? (rec as RemoteCacheRecord & { value: T }) : null;
+}
+
+export async function setRemoteCache(key: string, value: unknown): Promise<void> {
+  await db.remote_cache.put({ key, value, updatedAt: Date.now() });
+}

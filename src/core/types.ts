@@ -114,6 +114,7 @@ export interface SetOwnedCountTuple {
 /** Meta of an imported module (was InstalledModuleMeta in VaultPreferences.kt). */
 export interface InstalledModuleMeta {
   moduleId: string;
+  eraId?: string;
   eraLabel: string;
   builtAt: string;
   schemaVersion: string;
@@ -122,6 +123,13 @@ export interface InstalledModuleMeta {
   sealedCount: number;
   setIds: string[];
   importedAtMillis: number;
+}
+
+/** Generic key-value cache stored in IndexedDB (e.g. remote catalog manifest). */
+export interface RemoteCacheRecord {
+  key: string;
+  value: unknown;
+  updatedAt: number;
 }
 
 /** Binary media stored in IndexedDB (images extracted from module zips). */

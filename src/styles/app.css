@@ -1176,6 +1176,146 @@ input {
   padding-top: 4px;
 }
 
+/* Remote Catalog Browser (offline-first eras installer) */
+.icon-spin {
+  animation: spin 0.8s linear infinite;
+}
+
+.catalog-notice {
+  background: var(--surface-elevated);
+  border-color: rgba(250, 250, 250, 0.22);
+  padding: 12px 14px;
+}
+
+.catalog-notice-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 3px;
+}
+
+.catalog-notice-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.catalog-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.catalog-era-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+
+.catalog-era-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.catalog-era-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.catalog-era-meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 3px;
+}
+
+.catalog-lang-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 7px;
+  flex-shrink: 0;
+}
+
+.catalog-era-specs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.catalog-status {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.catalog-status--ok {
+  color: var(--green);
+  background: var(--green-bg);
+  border: 1px solid rgba(52, 211, 153, 0.3);
+}
+
+.catalog-status--partial {
+  color: var(--text-primary);
+  background: rgba(250, 250, 250, 0.09);
+  border: 1px solid var(--border-strong);
+}
+
+.catalog-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.catalog-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.catalog-progress-label {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catalog-progress-pct {
+  color: var(--text-primary);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.catalog-error-box {
+  font-size: 12px;
+  color: var(--red);
+  background: var(--red-bg);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 10px;
+  padding: 8px 10px;
+  line-height: 1.35;
+}
+
+.catalog-era-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+}
+
 /* Desktop Sidebar (hidden on mobile — phones keep the current FloatingNavBar layout untouched) */
 .desktop-only {
   display: none;
@@ -1333,6 +1473,11 @@ input {
   /* Desktop multi-column grids */
   .grid-2 {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .catalog-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px;
   }
 
@@ -1533,5 +1678,9 @@ input {
 @media (min-width: 1480px) {
   .grid-3 {
     grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .catalog-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }

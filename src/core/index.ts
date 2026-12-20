@@ -8,6 +8,9 @@ export * from './backup';
 export * from './images';
 export { db, PokeVaultDatabase, queryAllSets, queryPhysicalSets } from './db';
 export {
+  baseEraIdFromModuleId,
+  buildParsedCatalogFromRaw,
+  commitParsedModuleToDb,
   parseModuleArchive,
   resolveModuleIdConflicts,
   sanitizeModuleDirName,
@@ -16,5 +19,6 @@ export {
   parseCardNumber,
 } from './importer';
 export * from './backgroundSync';
+export * from './catalogSync';
 export * from './repository';
 export * from './hooks';

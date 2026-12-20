@@ -3,10 +3,11 @@ import {
   addCustomSetPref,
   clearCollection,
   customSetBadge,
-  deleteModule,
+  deleteModuleGroup,
   downloadBackup,
   formatTimestamp,
   getBackgroundSyncStatus,
+  groupInstalledModulesByEra,
   importBackupFromFile,
   importModuleZip,
   orderedEnabledLanguages,
@@ -24,20 +25,24 @@ import {
   useInstalledModules,
   usePriceSyncState,
   useSets,
+  useStoragePersistState,
   useVaultPrefs,
   type BackgroundSyncStatus,
   type CardLanguage,
   type CardmarketPriceType,
   type CustomSetEntry,
+  type GroupedInstalledEra,
 } from '../../core';
 import {
   ArrowBackIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  DownloadIcon,
   ListIcon,
   PlusIcon,
   TrashIcon,
 } from '../components/Icons';
+import { CatalogBrowserScreen } from './CatalogBrowserScreen';
 
 interface SettingsScreenProps {
   onBack: () => void;
@@ -85,14 +90,17 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
   const prefs = useVaultPrefs();
   const sets = useSets();
   const modules = useInstalledModules();
+  const groupedModules = useMemo(() => groupInstalledModulesByEra(modules ?? []), [modules]);
   const priceSync = usePriceSyncState();
+  const persistState = useStoragePersistState();
 
   const [exiting, setExiting] = useState(false);
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [backupFile, setBackupFile] = useState<File | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [moduleToDelete, setModuleToDelete] = useState<string | null>(null);
+  const [eraToDelete, setEraToDelete] = useState<GroupedInstalledEra | null>(null);
   const [bgSyncStatus, setBgSyncStatus] = useState<BackgroundSyncStatus | null>(null);
 
   useEffect(() => {
@@ -501,7 +509,7 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
             {/* 3. Dane (moduły w rozwijanym menu z wyrównaniem do dołu ekranu) */}
             <div className="settings-section-title">Dane</div>
           <div ref={daneCardRef} className="settings-card">
-            {modules && modules.length > 0 && (
+            {groupedModules.length > 0 && (
               <>
                 <button
                   type="button"
@@ -512,7 +520,7 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
                     <ListIcon size={18} className="muted" />
                     <div>
                       <div className="settings-row-title">Załadowane moduły</div>
-                      <div className="settings-row-sub">Zainstalowane moduły: {modules.length}</div>
+                      <div className="settings-row-sub">Zainstalowane ery: {groupedModules.length}</div>
                     </div>
                   </div>
                   {modulesExpanded ? <ChevronUpIcon size={20} /> : <ChevronDownIcon size={20} />}
@@ -520,22 +528,23 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
 
                 <div className={`collapse-grid${modulesExpanded ? ' open' : ''}`}>
                   <div className="collapse-inner">
-                    {modules.map((m) => (
-                      <div key={m.moduleId}>
+                    {groupedModules.map((g) => (
+                      <div key={g.key}>
                         <div className="settings-divider" />
                         <div className="settings-row">
                           <div style={{ minWidth: 0, flex: 1 }}>
-                            <div style={{ fontSize: '14px', fontWeight: 600 }}>{m.eraLabel || m.moduleId}</div>
+                            <div style={{ fontSize: '14px', fontWeight: 600 }}>{g.eraLabel}</div>
                             <div className="tabular" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                              {m.setsCount} setów · {m.cardsCount} kart
-                              {m.sealedCount > 0 ? ` · ${m.sealedCount} produktów` : ''}
+                              {g.setsCount} setów · {g.cardsCount} kart
+                              {g.sealedCount > 0 ? ` · ${g.sealedCount} produktów` : ''}
+                              {g.partsCount > 1 ? ` · ${g.partsCount} części` : ''}
                             </div>
                           </div>
                           <button
                             type="button"
                             className="pill-btn danger"
                             style={{ height: 32, padding: '0 10px', fontSize: 12 }}
-                            onClick={() => setModuleToDelete(m.moduleId)}
+                            onClick={() => setEraToDelete(g)}
                           >
                             Usuń
                           </button>
@@ -548,7 +557,17 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
               </>
             )}
 
-            <div style={{ padding: '14px 16px' }}>
+            <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <button
+                type="button"
+                className="pill-btn solid-white"
+                style={{ width: '100%', height: 42 }}
+                disabled={Boolean(busyMessage)}
+                onClick={() => setCatalogOpen(true)}
+              >
+                <DownloadIcon size={16} />
+                <span>Instaluj katalogi kart</span>
+              </button>
               <button
                 type="button"
                 className="pill-btn outline"
@@ -556,8 +575,13 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
                 disabled={Boolean(busyMessage)}
                 onClick={() => moduleInputRef.current?.click()}
               >
-                Importuj moduły
+                Importuj moduły (.zip)
               </button>
+              {persistState === 'not-persisted' && (
+                <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                  Wskazówka: zainstaluj aplikację na ekranie głównym (PWA), aby przeglądarka nie usunęła zapisanych kart i baz po nieaktywności.
+                </div>
+              )}
             </div>
           </div>
 
@@ -884,20 +908,20 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
         </div>
       )}
 
-      {/* Confirm Delete Module Dialog */}
-      {moduleToDelete && (
-        <div className="dialog-backdrop" onClick={() => setModuleToDelete(null)}>
+      {/* Confirm Delete Era / Module Group Dialog */}
+      {eraToDelete && (
+        <div className="dialog-backdrop" onClick={() => setEraToDelete(null)}>
           <div className="dialog-box" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: '0 0 8px', fontSize: '18px' }}>Usunąć moduł {moduleToDelete}?</h3>
+            <h3 style={{ margin: '0 0 8px', fontSize: '18px' }}>Usunąć {eraToDelete.eraLabel}?</h3>
             <p style={{ margin: '0 0 18px', fontSize: '13px', color: 'var(--text-secondary)' }}>
-              Usunie sety, karty, produkty oraz zdjęcia z modułu. Karty zapisane w Twojej kolekcji zostaną zachowane.
+              Usunie wszystkie części ({eraToDelete.partsCount}), sety, karty, produkty oraz zdjęcia z tej ery. Karty zapisane w Twojej kolekcji zostaną zachowane.
             </p>
             <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
               <button
                 type="button"
                 className="pill-btn outline"
                 style={{ borderColor: 'transparent', color: 'var(--text-secondary)' }}
-                onClick={() => setModuleToDelete(null)}
+                onClick={() => setEraToDelete(null)}
               >
                 Anuluj
               </button>
@@ -905,10 +929,10 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
                 type="button"
                 className="pill-btn danger"
                 onClick={async () => {
-                  const id = moduleToDelete;
-                  setModuleToDelete(null);
-                  await deleteModule(id);
-                  setStatusBanner(`Usunięto moduł ${id}.`);
+                  const target = eraToDelete;
+                  setEraToDelete(null);
+                  await deleteModuleGroup(target.moduleIds);
+                  setStatusBanner(`Usunięto katalog ${target.eraLabel}.`);
                 }}
               >
                 Usuń
@@ -916,6 +940,13 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
             </div>
           </div>
         </div>
+      )}
+
+      {catalogOpen && (
+        <CatalogBrowserScreen
+          onBack={() => setCatalogOpen(false)}
+          onToast={onToast}
+        />
       )}
     </>
   );
