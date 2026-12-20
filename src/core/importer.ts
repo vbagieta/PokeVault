@@ -721,22 +721,52 @@ export async function importModuleZip(
   }
 }
 
-/** DatabaseZipImporter.deleteModuleData – removes a module's sets, unowned cards/sealed, media and its meta row. */
-export async function deleteModuleData(moduleId: string, moduleSetIds: string[]): Promise<void> {
-  await withTransaction(async () => {
-    if (moduleSetIds.length > 0) {
-      const cardIds: string[] = [];
-      for (const ch of chunked(moduleSetIds)) cardIds.push(...(await dao.getCardIdsBySetIdsOnce(ch)));
-      for (const ch of chunked(cardIds)) await dao.deleteUnownedCardsByIds(ch);
-      const sealedIds: string[] = [];
-      for (const ch of chunked(moduleSetIds)) sealedIds.push(...(await dao.getSealedIdsBySetIdsOnce(ch)));
-      for (const ch of chunked(sealedIds)) await dao.deleteSealedByIds(ch);
-      for (const ch of chunked(moduleSetIds)) await dao.deleteSetsByIds(ch);
-    }
-    await db.media.where('moduleId').equals(moduleId).delete();
-    await db.installed_modules.delete(moduleId);
-  });
+/** Fast chunked deletion of a module's media blobs from IndexedDB (never locks other tables). */
+async function deleteMediaForModule(moduleId: string): Promise<void> {
+  const keys = (await db.media.where('moduleId').equals(moduleId).primaryKeys()) as string[];
+  for (const ch of chunked(keys, 300)) {
+    await db.media.bulkDelete(ch);
+  }
+}
+
+/**
+ * Removes a module's sets, unowned cards/sealed, meta row and media blobs.
+ * Computes owned IDs once and keeps media deletion outside the metadata transaction
+ * so uninstalling large eras feels instant on both iOS Safari and Android Chrome.
+ */
+export async function deleteModuleData(
+  moduleId: string,
+  moduleSetIds: string[],
+  opts: { deferMedia?: boolean } = {},
+): Promise<void> {
+  await db.transaction(
+    'rw',
+    [db.sets_cache, db.cards_catalog, db.sealed_products, db.collection_items, db.sealed_collection_items, db.installed_modules],
+    async () => {
+      if (moduleSetIds.length > 0) {
+        const ownedCards = new Set((await db.collection_items.orderBy('cardId').uniqueKeys()) as string[]);
+        const ownedSealed = new Set((await db.sealed_collection_items.orderBy('sealedId').uniqueKeys()) as string[]);
+
+        const cardIds = (await db.cards_catalog.where('setId').anyOf(moduleSetIds).primaryKeys()) as string[];
+        const unownedCards = cardIds.filter((id) => !ownedCards.has(id));
+        for (const ch of chunked(unownedCards, 500)) await db.cards_catalog.bulkDelete(ch);
+
+        const sealedIds = (await db.sealed_products.where('setId').anyOf(moduleSetIds).primaryKeys()) as string[];
+        const unownedSealed = sealedIds.filter((id) => !ownedSealed.has(id));
+        for (const ch of chunked(unownedSealed, 500)) await db.sealed_products.bulkDelete(ch);
+
+        await db.sets_cache.bulkDelete(moduleSetIds);
+      }
+      await db.installed_modules.delete(moduleId);
+    },
+  );
   clearImageCache();
+
+  if (opts.deferMedia) {
+    void deleteMediaForModule(moduleId).catch(() => undefined);
+  } else {
+    await deleteMediaForModule(moduleId);
+  }
 }
 
 /** Remove all imported catalog data (sets, unowned cards/sealed, media, module list). Owned items are kept. */

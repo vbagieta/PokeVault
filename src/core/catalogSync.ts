@@ -457,12 +457,15 @@ export async function installCatalogEra(
 }
 
 /** Delete all installed parts of an era while keeping owned cards/products in the user's collection. */
-export async function deleteInstalledModuleGroup(moduleIds: string[]): Promise<void> {
+export async function deleteInstalledModuleGroup(
+  moduleIds: string[],
+  opts: { deferMedia?: boolean } = {},
+): Promise<void> {
   const targetSet = new Set(moduleIds.map((id) => id.toLowerCase()));
   const all = await dao.queryInstalledModules();
   for (const mod of all) {
     if (targetSet.has(mod.moduleId.toLowerCase())) {
-      await deleteModuleData(mod.moduleId, mod.setIds);
+      await deleteModuleData(mod.moduleId, mod.setIds, opts);
     }
   }
   applyInstalledModulesToPrefs(await dao.queryInstalledModules());

@@ -272,7 +272,7 @@ export async function deleteModule(moduleId: string): Promise<void> {
 }
 
 export async function deleteModuleGroup(moduleIds: string[]): Promise<void> {
-  await deleteInstalledModuleGroup(moduleIds);
+  await deleteInstalledModuleGroup(moduleIds, { deferMedia: true });
   await resetSpotlight();
 }
 
