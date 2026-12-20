@@ -255,8 +255,14 @@ export function CollectionScreen({
     <div className="app-shell">
       <header className="screen-header">
         <div style={{ minWidth: 0, flex: 1 }}>
-          <h1 className="screen-title">PokéVault</h1>
-          <div className="screen-subtitle">Kolekcja kart Pokémon</div>
+          <h1 className="screen-title">
+            <span className="mobile-only">PokéVault</span>
+            <span className="desktop-only">Kolekcja</span>
+          </h1>
+          <div className="screen-subtitle">
+            <span className="mobile-only">Kolekcja kart Pokémon</span>
+            <span className="desktop-only">Twoja kolekcja kart Pokémon</span>
+          </div>
         </div>
         <div className="header-actions">
           {!isEmptyCollection && (

@@ -284,8 +284,10 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
             </div>
           )}
 
-          {/* 1. Katalog i sortowanie */}
-          <div className="settings-section-title">Katalog</div>
+          <div className="settings-desktop-grid">
+            <div className="settings-col">
+              {/* 1. Katalog i sortowanie */}
+              <div className="settings-section-title">Katalog</div>
           <div className="settings-card">
             {availableLanguages.size > 1 && (
               <>
@@ -493,8 +495,11 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
             </div>
           </div>
 
-          {/* 3. Dane (moduły w rozwijanym menu z wyrównaniem do dołu ekranu) */}
-          <div className="settings-section-title">Dane</div>
+          </div>
+
+          <div className="settings-col">
+            {/* 3. Dane (moduły w rozwijanym menu z wyrównaniem do dołu ekranu) */}
+            <div className="settings-section-title">Dane</div>
           <div ref={daneCardRef} className="settings-card">
             {modules && modules.length > 0 && (
               <>
@@ -716,6 +721,9 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
                   )}
                 </div>
               </div>
+            </div>
+          </div>
+
             </div>
           </div>
 

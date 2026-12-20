@@ -653,6 +653,19 @@ input {
   display: block;
 }
 
+.media-loading {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(110deg, #111113 30%, #1c1c20 50%, #111113 70%);
+  background-size: 200% 100%;
+  animation: mediaShimmer 1.1s linear infinite;
+}
+
+@keyframes mediaShimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
 .media-placeholder {
   width: 100%;
   height: 100%;
@@ -685,7 +698,20 @@ input {
   border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
-.item-thumb--sealed .media-placeholder {
+.item-thumb--sealed .media-loading {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(110deg, #111113 30%, #1c1c20 50%, #111113 70%);
+  background-size: 200% 100%;
+  animation: mediaShimmer 1.1s linear infinite;
+}
+
+@keyframes mediaShimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+.media-placeholder {
   color: #52525b;
 }
 
@@ -1072,7 +1098,63 @@ input {
   text-align: center;
 }
 
+/* Card detail layout (mobile: compact top row; desktop: wide 2-column modal) */
+.card-detail-grid {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  grid-template-areas:
+    "media header"
+    "body body";
+  column-gap: 12px;
+  row-gap: 12px;
+  align-items: start;
+}
+
+.card-detail-media {
+  grid-area: media;
+  width: 92px;
+}
+
+.card-detail-header {
+  grid-area: header;
+  min-width: 0;
+}
+
+.card-detail-body {
+  grid-area: body;
+  min-width: 0;
+}
+
+.card-detail-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+/* Settings & Custom Editor wrappers (single column on mobile) */
+.settings-desktop-grid,
+.settings-col,
+.custom-editor-grid,
+.custom-editor-col {
+  display: flex;
+  flex-direction: column;
+}
+
+.custom-editor-grid,
+.custom-editor-col {
+  gap: 12px;
+}
+
+.custom-editor-grid {
+  padding-top: 4px;
+}
+
 /* Desktop Sidebar (hidden on mobile — phones keep the current FloatingNavBar layout untouched) */
+.desktop-only {
+  display: none;
+}
+
 .desktop-sidebar {
   display: none;
 }
@@ -1080,6 +1162,10 @@ input {
 @media (min-width: 900px) {
   .mobile-only {
     display: none !important;
+  }
+
+  .desktop-only {
+    display: inline;
   }
 
   .floating-nav-wrap {
@@ -1179,9 +1265,10 @@ input {
 
   .app-shell > .screen-header,
   .app-shell > .container {
-    max-width: 1280px;
-    margin-left: auto;
-    margin-right: auto;
+    max-width: none;
+    width: 100%;
+    margin-left: 0;
+    margin-right: 0;
   }
 
   .screen-header {
@@ -1196,7 +1283,7 @@ input {
     gap: 14px;
   }
 
-  /* Desktop overlays sit cleanly to the right of the sidebar */
+  /* Desktop overlays fill the entire workspace to the right of the sidebar */
   .overlay-scrim {
     left: 240px;
   }
@@ -1208,11 +1295,12 @@ input {
 
   .fullscreen-header-wrap,
   .fullscreen-scroll {
-    max-width: 1080px;
+    max-width: none;
+    width: 100%;
   }
 
   .fullscreen-scroll {
-    padding: 4px 24px 36px;
+    padding: 4px 28px 36px;
   }
 
   /* Desktop multi-column grids */
@@ -1264,22 +1352,44 @@ input {
     border-radius: 6px;
   }
 
-  /* Card detail renders as a centered dialog modal on laptop/desktop */
+  /* Card detail renders as a wide centered 2-column modal on laptop/desktop */
   .sheet-backdrop {
     align-items: center;
     padding: 24px;
   }
 
   .sheet-panel {
-    max-width: 560px;
-    max-height: 88dvh;
+    max-width: 920px;
+    width: calc(100vw - 64px);
+    max-height: 90dvh;
     border-radius: 22px;
     border: 1px solid var(--border-strong);
-    padding: 20px 20px 22px;
+    padding: 24px;
   }
 
   .sheet-handle {
     display: none;
+  }
+
+  .card-detail-grid {
+    grid-template-columns: minmax(250px, 340px) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      "media header"
+      "media body";
+    column-gap: 24px;
+    row-gap: 12px;
+    align-items: start;
+  }
+
+  .card-detail-media {
+    width: 100%;
+    position: sticky;
+    top: 0;
+  }
+
+  .card-detail-title {
+    font-size: 22px;
   }
 
   /* Desktop hover polish */
@@ -1338,6 +1448,37 @@ input {
 
   ::-webkit-scrollbar-thumb:hover {
     background: #3f3f46;
+  }
+}
+
+@media (min-width: 1080px) {
+  .settings-desktop-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+    align-items: start;
+  }
+
+  .custom-editor-grid {
+    display: grid;
+    grid-template-columns: minmax(320px, 0.95fr) minmax(0, 1.3fr);
+    gap: 16px 24px;
+    align-items: start;
+  }
+
+  .custom-editor-grid > .custom-editor-col:nth-child(1) {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .custom-editor-grid > .custom-editor-col:nth-child(2) {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+
+  .custom-editor-grid > .custom-editor-col:nth-child(3) {
+    grid-column: 1;
+    grid-row: 2;
   }
 }
 

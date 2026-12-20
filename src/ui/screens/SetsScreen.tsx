@@ -11,6 +11,7 @@ import {
   formatPln,
   languageBadgeLabel,
   parseCardmarketPriceType,
+  prefetchImageUrls,
   sealedEffectiveUnitPricePln,
   setIconUrl,
   useCardSearch,
@@ -168,6 +169,16 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
 
   const setCards = useCardsInSet(selectedSet?.setId ?? null);
   const setSealed = useSealedInSet(selectedSet?.setId ?? null);
+
+  // Batch-prefetch images when opening a set so cards appear instantly
+  useEffect(() => {
+    if (!selectedSet) return;
+    const paths = [
+      ...(setCards ?? []).slice(0, 60).map((c) => c.imageUrl),
+      ...(setSealed ?? []).slice(0, 30).map((s) => s.imageUrl),
+    ];
+    if (paths.length > 0) void prefetchImageUrls(paths);
+  }, [selectedSet?.setId, setCards, setSealed]);
 
   const hasSearchQuery = query.trim().length > 0;
   const searchLang: CardLanguage | null = langFilter === 'ALL' ? null : langFilter;
@@ -811,7 +822,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
                     </div>
                   ) : (
                     <div className="grid-3">
-                      {visibleInsideCards.map((c) => {
+                      {visibleInsideCards.map((c, idx) => {
                         const qty = ownedCardQtyMap.get(c.cardId) ?? 0;
                         const p = effectiveUnitPricePln(c, 'NORMAL', prefs.eurPlnRate, priceType);
                         return (
@@ -822,7 +833,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
                             onClick={() => onSelectTarget({ kind: 'card', card: c })}
                           >
                             <div className="item-thumb">
-                              <MediaImage path={c.imageUrl} alt={c.name} />
+                              <MediaImage path={c.imageUrl} alt={c.name} eager={idx < 18} />
                               {qty > 0 && <span className="badge-qty">×{qty}</span>}
                             </div>
                             <div className="item-name">{c.name}</div>

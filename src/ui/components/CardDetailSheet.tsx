@@ -222,33 +222,31 @@ export function CardDetailSheet({
       <div className={`sheet-panel${closing ? ' sheet-panel--closing' : ''}`}>
         <div className="sheet-handle" />
 
-        {/* Top header (clean set name, no card ID or set ID) */}
-        <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-start', marginBottom: '12px' }}>
+        <div className="card-detail-grid">
           <div
-            className={isCard ? undefined : 'item-thumb--sealed'}
+            className={`card-detail-media${isCard ? '' : ' item-thumb--sealed'}`}
             style={{
-              width: '92px',
               aspectRatio: isCard ? '63 / 88' : '1 / 1',
-              borderRadius: '10px',
+              borderRadius: '12px',
               background: isCard ? '#0a0a0b' : '#ffffff',
-              padding: isCard ? '0' : '6px',
+              padding: isCard ? '0' : '10px',
               border: '1px solid var(--border-strong)',
               overflow: 'hidden',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              flexShrink: 0,
             }}
           >
             <MediaImage
               path={isCard ? card?.imageUrl : sealed?.imageUrl}
               alt={isCard ? (card?.name ?? '') : (sealed?.name ?? '')}
+              eager
             />
           </div>
 
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="card-detail-header">
             <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px' }}>
-              <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 700, lineHeight: 1.25 }}>
+              <h2 className="card-detail-title">
                 {isCard ? card?.name : sealed?.name}
               </h2>
               <button type="button" className="icon-btn round" style={{ width: 36, height: 36 }} onClick={handleClose} aria-label="Zamknij">
@@ -279,7 +277,8 @@ export function CardDetailSheet({
               )}
             </div>
           </div>
-        </div>
+
+          <div className="card-detail-body">
 
         {/* Printings switcher (if multiple prints exist) */}
         {isCard && siblings.length > 1 && (
@@ -595,6 +594,8 @@ export function CardDetailSheet({
             </div>
           </div>
         )}
+          </div>
+        </div>
       </div>
 
       {/* Manual Price Override Dialog (VaultSurface gray) */}

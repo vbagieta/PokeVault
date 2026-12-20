@@ -245,8 +245,9 @@ export function CustomItemScreen({
         </div>
 
         <div className="fullscreen-scroll">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', paddingTop: '4px' }}>
-            {/* Karta / Produkt switcher */}
+          <div className="custom-editor-grid">
+            <div className="custom-editor-col">
+              {/* Karta / Produkt switcher */}
             {!isEditing && (
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button
@@ -330,7 +331,10 @@ export function CustomItemScreen({
               />
             </div>
 
-            {/* Core info */}
+            </div>
+
+            <div className="custom-editor-col">
+              {/* Core info */}
             <div className="vault-card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                 {isProduct ? 'Dane produktu' : 'Dane karty'}
@@ -428,7 +432,10 @@ export function CustomItemScreen({
               )}
             </div>
 
-            {/* Optional pricing */}
+            </div>
+
+            <div className="custom-editor-col custom-editor-col--span-left">
+              {/* Optional pricing */}
             <div className="vault-card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                 Wycena i link (opcjonalne)
@@ -489,6 +496,7 @@ export function CustomItemScreen({
             >
               {isEditing ? 'Zapisz zmiany' : 'Dodaj do kolekcji'}
             </button>
+            </div>
           </div>
         </div>
       </div>

@@ -11,14 +11,19 @@ import type { SetEntity } from './types';
 import { setIconUrl } from './models';
 
 const PASSTHROUGH = /^(https?:|data:|blob:)/i;
-const MAX_CACHED_URLS = 500;
+const MAX_CACHED_URLS = 2500;
 
 interface CacheEntry {
   url: string;
   refs: number;
 }
-const urlCache = new Map<string, CacheEntry>(); // insertion order == LRU-ish
+const urlCache = new Map<string, CacheEntry>(); // insertion order == LRU
+const missingCache = new Set<string>();
 const inflight = new Map<string, Promise<string | null>>();
+
+// Microtask coalescing queue so 100+ simultaneous MediaImage mounts become 1 fast bulkGet()
+const pendingResolvers = new Map<string, Array<(url: string | null) => void>>();
+let flushScheduled = false;
 
 function createObjectUrl(blob: Blob): string | null {
   try {
@@ -28,11 +33,16 @@ function createObjectUrl(blob: Blob): string | null {
   }
 }
 
+function touchCache(path: string, entry: CacheEntry): void {
+  urlCache.delete(path);
+  urlCache.set(path, entry);
+}
+
 function evictIfNeeded(): void {
   if (urlCache.size <= MAX_CACHED_URLS) return;
   for (const [key, entry] of urlCache) {
     if (urlCache.size <= MAX_CACHED_URLS) break;
-    if (entry.refs <= 0) {
+    if (entry.refs <= 0 && !inflight.has(key)) {
       try {
         URL.revokeObjectURL(entry.url);
       } catch {
@@ -43,26 +53,98 @@ function evictIfNeeded(): void {
   }
 }
 
-/** Resolve a stored path to a displayable URL (cached object URL for IndexedDB media). */
+async function flushPendingBatch(): Promise<void> {
+  flushScheduled = false;
+  if (pendingResolvers.size === 0) return;
+
+  const entries = [...pendingResolvers.entries()];
+  pendingResolvers.clear();
+  const paths = entries.map(([p]) => p);
+
+  try {
+    const records = await db.media.bulkGet(paths);
+    for (let i = 0; i < entries.length; i++) {
+      const [path, callbacks] = entries[i];
+      const rec = records[i];
+      let url: string | null = null;
+      if (rec) {
+        url = createObjectUrl(rec.blob);
+        if (url) {
+          urlCache.set(path, { url, refs: 0 });
+          missingCache.delete(path);
+        }
+      } else {
+        missingCache.add(path);
+      }
+      for (const cb of callbacks) cb(url);
+    }
+    evictIfNeeded();
+  } catch {
+    for (const [, callbacks] of entries) {
+      for (const cb of callbacks) cb(null);
+    }
+  }
+}
+
+/** Resolve a stored path to a displayable URL (cached + microtask-batched IndexedDB bulkGet). */
 export async function resolveImageUrl(path: string | null | undefined): Promise<string | null> {
   if (!path) return null;
   if (PASSTHROUGH.test(path)) return path;
   const cached = urlCache.get(path);
-  if (cached) return cached.url;
+  if (cached) {
+    touchCache(path, cached);
+    return cached.url;
+  }
+  if (missingCache.has(path)) return null;
   let p = inflight.get(path);
   if (!p) {
-    p = (async () => {
-      const rec = await db.media.get(path);
-      if (!rec) return null;
-      const url = createObjectUrl(rec.blob);
-      if (!url) return null;
-      urlCache.set(path, { url, refs: 0 });
-      evictIfNeeded();
-      return url;
-    })().finally(() => inflight.delete(path));
+    p = new Promise<string | null>((resolve) => {
+      const list = pendingResolvers.get(path);
+      if (list) list.push(resolve);
+      else pendingResolvers.set(path, [resolve]);
+      if (!flushScheduled) {
+        flushScheduled = true;
+        queueMicrotask(() => {
+          void flushPendingBatch();
+        });
+      }
+    }).finally(() => inflight.delete(path));
     inflight.set(path, p);
   }
   return p;
+}
+
+/** Pre-warm object URLs for a list of image paths in batched IndexedDB reads. */
+export async function prefetchImageUrls(paths: Array<string | null | undefined>): Promise<void> {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const p of paths) {
+    if (!p || PASSTHROUGH.test(p) || seen.has(p) || urlCache.has(p) || missingCache.has(p)) continue;
+    seen.add(p);
+    unique.push(p);
+  }
+  if (unique.length === 0) return;
+  const BATCH = 120;
+  for (let i = 0; i < unique.length; i += BATCH) {
+    const slice = unique.slice(i, i + BATCH);
+    try {
+      const recs = await db.media.bulkGet(slice);
+      for (let j = 0; j < slice.length; j++) {
+        const path = slice[j];
+        if (urlCache.has(path)) continue;
+        const rec = recs[j];
+        if (rec) {
+          const url = createObjectUrl(rec.blob);
+          if (url) urlCache.set(path, { url, refs: 0 });
+        } else {
+          missingCache.add(path);
+        }
+      }
+    } catch {
+      /* ignore individual batch failure */
+    }
+  }
+  evictIfNeeded();
 }
 
 /** Raw Blob of a stored image (e.g. for canvas processing). */
@@ -72,12 +154,15 @@ export async function getMediaBlob(path: string | null | undefined): Promise<Blo
   return rec?.blob ?? null;
 }
 
-/** Hook: object URL for a stored image path. */
-export function useImageUrl(path: string | null | undefined): string | null {
-  const [url, setUrl] = useState<string | null>(() => {
+/** Hook: object URL for a stored image path (undefined while loading, null when missing). */
+export function useImageUrl(path: string | null | undefined): string | null | undefined {
+  const [url, setUrl] = useState<string | null | undefined>(() => {
     if (!path) return null;
     if (PASSTHROUGH.test(path)) return path;
-    return urlCache.get(path)?.url ?? null;
+    const cached = urlCache.get(path)?.url;
+    if (cached) return cached;
+    if (missingCache.has(path)) return null;
+    return undefined;
   });
   useEffect(() => {
     let cancelled = false;
@@ -86,6 +171,26 @@ export function useImageUrl(path: string | null | undefined): string | null {
       setUrl(null);
       return;
     }
+    if (PASSTHROUGH.test(path)) {
+      setUrl(path);
+      return;
+    }
+    const syncHit = urlCache.get(path);
+    if (syncHit) {
+      touchCache(path, syncHit);
+      syncHit.refs++;
+      held = syncHit;
+      setUrl(syncHit.url);
+      return () => {
+        cancelled = true;
+        if (held) held.refs--;
+      };
+    }
+    if (missingCache.has(path)) {
+      setUrl(null);
+      return;
+    }
+    setUrl(undefined);
     resolveImageUrl(path).then((u) => {
       if (cancelled) return;
       setUrl(u);
@@ -110,7 +215,9 @@ export function clearImageCache(): void {
     }
   }
   urlCache.clear();
+  missingCache.clear();
   inflight.clear();
+  pendingResolvers.clear();
 }
 
 // ───────────────────────── Dominant accent colour (SetImageColorExtractor.kt) ─────────────────────────
