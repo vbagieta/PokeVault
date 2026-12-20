@@ -232,13 +232,13 @@ export function CardDetailSheet({
 
         <div className="card-detail-grid">
           <div
-            className={`card-detail-media${isCard ? '' : ' item-thumb--sealed'}`}
+            className={`card-detail-media${isCard ? ' card-detail-media--card' : ' item-thumb--sealed'}`}
             style={{
               aspectRatio: isCard ? '63 / 88' : '1 / 1',
-              borderRadius: '12px',
-              background: isCard ? '#0a0a0b' : '#ffffff',
+              borderRadius: isCard ? '4.8% / 3.4%' : '12px',
+              background: isCard ? 'transparent' : '#ffffff',
               padding: isCard ? '0' : '10px',
-              border: '1px solid var(--border-strong)',
+              border: isCard ? 'none' : '1px solid var(--border-strong)',
               overflow: 'hidden',
               display: 'flex',
               alignItems: 'center',

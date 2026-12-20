@@ -1125,6 +1125,12 @@ input {
   width: 92px;
 }
 
+.card-detail-media--card .media-img {
+  object-fit: cover;
+  transform: scale(1.008);
+  border-radius: 4.8% / 3.4%;
+}
+
 .card-detail-close {
   position: absolute;
   top: 28px;
