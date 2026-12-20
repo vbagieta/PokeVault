@@ -280,25 +280,27 @@ export function CustomItemScreen({
                     width: isProduct ? '84px' : '76px',
                     aspectRatio: isProduct ? '1 / 1' : '63 / 88',
                     borderRadius: '10px',
-                    background: 'var(--surface-elevated)',
+                    background: isProduct ? '#ffffff' : 'var(--surface-elevated)',
+                    padding: isProduct ? '6px' : '0',
                     border: `1px solid ${previewUrl || existingImagePath ? 'rgba(255,255,255,0.25)' : 'var(--border)'}`,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     overflow: 'hidden',
                     flexShrink: 0,
+                    color: isProduct ? '#52525b' : 'var(--text-muted)',
                   }}
                 >
                   {previewUrl ? (
                     <img
                       src={previewUrl}
                       alt="Podgląd"
-                      style={{ width: '100%', height: '100%', objectFit: isProduct ? 'contain' : 'cover' }}
+                      className="media-img"
                     />
                   ) : existingImagePath ? (
                     <MediaImage path={existingImagePath} alt={name} />
                   ) : (
-                    <PlusIcon size={24} className="muted" />
+                    <PlusIcon size={24} />
                   )}
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>

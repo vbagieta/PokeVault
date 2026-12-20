@@ -225,13 +225,18 @@ export function CardDetailSheet({
         {/* Top header (clean set name, no card ID or set ID) */}
         <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-start', marginBottom: '12px' }}>
           <div
+            className={isCard ? undefined : 'item-thumb--sealed'}
             style={{
-              width: '88px',
+              width: '92px',
               aspectRatio: isCard ? '63 / 88' : '1 / 1',
               borderRadius: '10px',
-              background: '#0b0d12',
-              border: '1px solid var(--border)',
+              background: isCard ? '#0a0a0b' : '#ffffff',
+              padding: isCard ? '0' : '6px',
+              border: '1px solid var(--border-strong)',
               overflow: 'hidden',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
               flexShrink: 0,
             }}
           >
@@ -246,7 +251,7 @@ export function CardDetailSheet({
               <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 700, lineHeight: 1.25 }}>
                 {isCard ? card?.name : sealed?.name}
               </h2>
-              <button type="button" className="icon-btn round" style={{ width: 34, height: 34 }} onClick={handleClose} aria-label="Zamknij">
+              <button type="button" className="icon-btn round" style={{ width: 36, height: 36 }} onClick={handleClose} aria-label="Zamknij">
                 <CloseIcon size={17} />
               </button>
             </div>
@@ -364,7 +369,7 @@ export function CardDetailSheet({
           style={{
             padding: '12px',
             marginBottom: '10px',
-            borderColor: editingEntryId != null ? 'rgba(34, 211, 238, 0.55)' : 'var(--border)',
+            borderColor: editingEntryId != null ? 'rgba(250, 250, 250, 0.55)' : 'var(--border)',
             display: 'flex',
             flexDirection: 'column',
             gap: '10px',
@@ -426,7 +431,7 @@ export function CardDetailSheet({
                   height: '44px',
                   borderRadius: '12px',
                   border: '1px solid var(--border)',
-                  background: 'rgba(7,8,11,0.45)',
+                  background: 'rgba(255,255,255,0.05)',
                   padding: '0 4px',
                 }}
               >
@@ -493,7 +498,7 @@ export function CardDetailSheet({
                         padding: '8px 10px',
                         borderRadius: '10px',
                         border: '1px solid var(--border)',
-                        background: 'rgba(7,8,11,0.35)',
+                        background: 'rgba(255,255,255,0.04)',
                       }}
                     >
                       <div style={{ minWidth: 0 }}>
@@ -546,7 +551,7 @@ export function CardDetailSheet({
                         padding: '8px 10px',
                         borderRadius: '10px',
                         border: '1px solid var(--border)',
-                        background: 'rgba(7,8,11,0.35)',
+                        background: 'rgba(255,255,255,0.04)',
                       }}
                     >
                       <div style={{ minWidth: 0 }}>

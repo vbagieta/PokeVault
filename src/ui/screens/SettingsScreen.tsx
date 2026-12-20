@@ -237,7 +237,7 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
   };
 
   const selectStyle = {
-    background: 'rgba(7,8,11,0.45)',
+    background: 'rgba(255,255,255,0.05)',
     border: '1px solid var(--border)',
     borderRadius: '10px',
     padding: '6px 10px',
@@ -268,7 +268,8 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
               style={{
                 marginTop: '4px',
                 marginBottom: '6px',
-                borderColor: 'rgba(34, 211, 238, 0.45)',
+                background: 'var(--surface-elevated)',
+                borderColor: 'rgba(250, 250, 250, 0.45)',
                 fontSize: '13px',
               }}
             >

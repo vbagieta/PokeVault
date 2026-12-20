@@ -13,22 +13,19 @@ export function MediaImage({ path, alt, className, fallbackSrc }: MediaImageProp
 
   if (!src) {
     return (
-      <div
-        className={className}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: 'var(--text-muted)',
-          fontSize: '11px',
-          padding: '8px',
-          textAlign: 'center',
-        }}
-      >
+      <div className={className ? `media-placeholder ${className}` : 'media-placeholder'}>
         Brak zdjęcia
       </div>
     );
   }
 
-  return <img src={src} alt={alt} className={className} loading="lazy" decoding="async" />;
+  return (
+    <img
+      src={src}
+      alt={alt}
+      className={className ? `media-img ${className}` : 'media-img'}
+      loading="lazy"
+      decoding="async"
+    />
+  );
 }
