@@ -489,15 +489,6 @@ export function CustomItemScreen({
             >
               {isEditing ? 'Zapisz zmiany' : 'Dodaj do kolekcji'}
             </button>
-
-            <button
-              type="button"
-              className="pill-btn outline"
-              style={{ width: '100%', height: '42px', borderRadius: '12px', color: 'var(--text-secondary)' }}
-              onClick={handleAnimatedClose}
-            >
-              Anuluj
-            </button>
           </div>
         </div>
       </div>

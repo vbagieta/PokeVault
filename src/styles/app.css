@@ -725,6 +725,54 @@ input {
   color: var(--text-muted);
 }
 
+.vault-select-wrap {
+  position: relative;
+  width: 156px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.vault-select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 38px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  padding: 0 30px 0 11px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.vault-select:focus {
+  outline: none;
+  border-color: rgba(250, 250, 250, 0.45);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.vault-select option {
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+}
+
+.vault-select-chevron {
+  position: absolute;
+  right: 9px;
+  pointer-events: none;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .field-label {
   display: block;
   font-size: 12px;

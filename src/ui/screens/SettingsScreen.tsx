@@ -236,16 +236,6 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
     }
   };
 
-  const selectStyle = {
-    background: 'rgba(255,255,255,0.05)',
-    border: '1px solid var(--border)',
-    borderRadius: '10px',
-    padding: '6px 10px',
-    fontSize: '13px',
-    color: 'var(--text-primary)',
-    maxWidth: '175px',
-  };
-
   return (
     <>
       <div className={`overlay-scrim${exiting ? ' exiting' : ''}`} />
@@ -341,15 +331,18 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
                   <div className="settings-row-sub">Domyślne sortowanie kart.</div>
                 </div>
               </div>
-              <select
-                style={selectStyle}
-                value={prefs.defaultCollectionSort}
-                onChange={(e) => setDefaultCollectionSort((e.target as HTMLSelectElement).value)}
-              >
-                {COLLECTION_CARD_SORTS.map((o) => (
-                  <option key={o.value} value={o.value}>{o.label}</option>
-                ))}
-              </select>
+              <div className="vault-select-wrap">
+                <select
+                  className="vault-select"
+                  value={prefs.defaultCollectionSort}
+                  onChange={(e) => setDefaultCollectionSort((e.target as HTMLSelectElement).value)}
+                >
+                  {COLLECTION_CARD_SORTS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+                <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
+              </div>
             </div>
 
             <div className="settings-divider" />
@@ -362,15 +355,18 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
                   <div className="settings-row-sub">Domyślne sortowanie produktów.</div>
                 </div>
               </div>
-              <select
-                style={selectStyle}
-                value={prefs.defaultCollectionSealedSort}
-                onChange={(e) => setDefaultCollectionSealedSort((e.target as HTMLSelectElement).value)}
-              >
-                {COLLECTION_SEALED_SORTS.map((o) => (
-                  <option key={o.value} value={o.value}>{o.label}</option>
-                ))}
-              </select>
+              <div className="vault-select-wrap">
+                <select
+                  className="vault-select"
+                  value={prefs.defaultCollectionSealedSort}
+                  onChange={(e) => setDefaultCollectionSealedSort((e.target as HTMLSelectElement).value)}
+                >
+                  {COLLECTION_SEALED_SORTS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+                <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
+              </div>
             </div>
 
             <div className="settings-divider" />
@@ -383,15 +379,18 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
                   <div className="settings-row-sub">Domyślne sortowanie wewnątrz seta.</div>
                 </div>
               </div>
-              <select
-                style={selectStyle}
-                value={prefs.defaultSetCardsSort}
-                onChange={(e) => setDefaultSetCardsSort((e.target as HTMLSelectElement).value)}
-              >
-                {SET_CARD_SORTS.map((o) => (
-                  <option key={o.value} value={o.value}>{o.label}</option>
-                ))}
-              </select>
+              <div className="vault-select-wrap">
+                <select
+                  className="vault-select"
+                  value={prefs.defaultSetCardsSort}
+                  onChange={(e) => setDefaultSetCardsSort((e.target as HTMLSelectElement).value)}
+                >
+                  {SET_CARD_SORTS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+                <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
+              </div>
             </div>
 
             <div className="settings-divider" />
@@ -404,15 +403,18 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
                   <div className="settings-row-sub">Domyślne sortowanie produktów w secie.</div>
                 </div>
               </div>
-              <select
-                style={selectStyle}
-                value={prefs.defaultSetSealedSort}
-                onChange={(e) => setDefaultSetSealedSort((e.target as HTMLSelectElement).value)}
-              >
-                {SET_SEALED_SORTS.map((o) => (
-                  <option key={o.value} value={o.value}>{o.label}</option>
-                ))}
-              </select>
+              <div className="vault-select-wrap">
+                <select
+                  className="vault-select"
+                  value={prefs.defaultSetSealedSort}
+                  onChange={(e) => setDefaultSetSealedSort((e.target as HTMLSelectElement).value)}
+                >
+                  {SET_SEALED_SORTS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+                <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
+              </div>
             </div>
           </div>
 
