@@ -120,9 +120,9 @@ export function parsePriceGuide(
       const trendHolo = at(iTrendHolo);
       const entry: CardmarketPriceEntry = {
         idProduct: id,
-        trendEur: posOrNull(trend) ?? posOrNull(avg) ?? posOrNull(avg7) ?? posOrNull(avg30),
+        trendEur: posOrNull(trend) ?? posOrNull(avg),
         trendHoloEur: posOrNull(trendHolo) ?? posOrNull(avgHolo),
-        avg7Eur: posOrNull(avg7) ?? posOrNull(avg) ?? posOrNull(avg30),
+        avg7Eur: posOrNull(avg) ?? posOrNull(avg7) ?? posOrNull(avg30),
         lowEur: posOrNull(low),
         lowHoloEur: posOrNull(lowHolo),
       };

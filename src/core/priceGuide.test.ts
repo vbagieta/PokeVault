@@ -128,20 +128,20 @@ describe('price guide application', () => {
     expect(priceSyncStore.get().lastError?.guideError?.kind).toBe('network');
   });
 
-  it('parsePriceGuide supports compact cradmarket-prices format with embedded eur_pln', () => {
+  it('parsePriceGuide supports compact cradmarket-prices format with embedded eur_pln and holo fields', () => {
     const compact = {
       updated_at: '2026-12-20T14:00:32Z',
       source_date: '2026-12-20T02:41:23+0100',
       currency: 'EUR',
       eur_pln: 4.447,
       eur_pln_date: '2026-12-18',
-      fields: ['avg', 'low', 'trend', 'avg1', 'avg7', 'avg30'],
+      fields: ['avg', 'low', 'trend', 'avg1', 'avg7', 'avg30', 'avg-holo', 'low-holo', 'trend-holo'],
       count: 3,
       prices: {
-        '111': [1.5, 0.5, 1.2, 1.0, 1.4, 1.6],
-        '112': [null, null, null, null, null, 0.9],
-        '113': [0, 0, 0, 0, 0, 0],
-        '999': [10, 9, 9.5, null, null, null],
+        '111': [1.5, 0.5, 1.2, 1.0, 1.4, 1.6, 3.0, 2.0, 0],
+        '112': [null, null, null, null, null, 0.9, null, null, null],
+        '113': [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        '999': [10, 9, 9.5, null, null, null, null, null, null],
       },
     };
     const r = parsePriceGuide(compact, new Set([111, 112, 113]));
@@ -149,12 +149,13 @@ describe('price guide application', () => {
     expect(r.pricesByProductId.get(111)).toEqual({
       idProduct: 111,
       trendEur: 1.2,
-      trendHoloEur: null,
-      avg7Eur: 1.4,
+      trendHoloEur: 3.0,
+      avg7Eur: 1.5,
       lowEur: 0.5,
-      lowHoloEur: null,
+      lowHoloEur: 2.0,
     });
-    expect(r.pricesByProductId.get(112)).toMatchObject({ trendEur: 0.9, avg7Eur: 0.9 });
+    // trendEur matches Android (trend ?? avg only), avg7Eur falls back to avg30
+    expect(r.pricesByProductId.get(112)).toMatchObject({ trendEur: null, avg7Eur: 0.9 });
     expect(r.eurPlnRate).toBe(4.447);
     expect(r.eurPlnDate).toBe('2026-12-18');
     expect(r.createdAt).toBe('2026-12-20T14:00:32Z');

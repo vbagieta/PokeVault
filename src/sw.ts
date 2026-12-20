@@ -259,9 +259,9 @@ async function runBackgroundPriceSync(force = false): Promise<void> {
     const lowHolo = posOrNull(at(iLowHolo));
     const trendHolo = posOrNull(at(iTrendHolo));
     const entry: PriceEntry = {
-      trendEur: trend ?? avg ?? avg7 ?? avg30,
+      trendEur: trend ?? avg,
       trendHoloEur: trendHolo ?? avgHolo,
-      avg7Eur: avg7 ?? avg ?? avg30,
+      avg7Eur: avg ?? avg7 ?? avg30,
       lowEur: low,
       lowHoloEur: lowHolo,
     };
