@@ -339,7 +339,7 @@ export function buildParsedCatalogFromRaw(input: {
 /** Save a parsed module catalog into IndexedDB (shared by local ZIP & remote catalog worker import). */
 export async function commitParsedModuleToDb(
   rawParsed: ParsedModuleCatalog,
-  opts: { eraId?: string; extractedImagesCount?: number } = {},
+  opts: { eraId?: string; extractedImagesCount?: number; sha256?: string } = {},
 ): Promise<ModuleImportStats> {
   const allModules = await dao.queryInstalledModules();
   const prev = allModules.find((m) => m.moduleId.toLowerCase() === rawParsed.moduleId.toLowerCase());
@@ -441,6 +441,7 @@ export async function commitParsedModuleToDb(
       sealedCount: stats.sealedCount,
       setIds: stats.setIds,
       importedAtMillis: stats.importedAtMillis,
+      sha256: opts.sha256 ?? '',
     });
   });
 

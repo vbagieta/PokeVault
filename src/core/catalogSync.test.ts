@@ -9,6 +9,7 @@ import {
   fetchCatalogManifest,
   formatBytesMb,
   groupInstalledModulesByEra,
+  isPartOutdated,
   loadCachedCatalogManifest,
   type RemoteCatalogManifest,
 } from './catalogSync';
@@ -64,6 +65,15 @@ describe('catalogSync helpers', () => {
     expect(en).toMatchObject({ setsCount: 18, cardsCount: 4213, sealedCount: 448, partsCount: 2, moduleIds: ['SV_P1', 'SV_P2'] });
     const jp = grouped.find((g) => g.key === 'SV_JP')!;
     expect(jp).toMatchObject({ setsCount: 14, cardsCount: 2300, sealedCount: 30, partsCount: 1 });
+  });
+
+  it('isPartOutdated compares stored sha256 with manifest sha256', () => {
+    const part = { id: 'SV_P1', file: 'SV_P1.zip', url: 'u', sizeBytes: 1, sha256: 'ABC123' };
+    const base = { moduleId: 'SV_P1', eraLabel: 'SV', builtAt: '', schemaVersion: '1.0.0', setsCount: 1, cardsCount: 1, sealedCount: 0, setIds: [], importedAtMillis: 1 };
+    expect(isPartOutdated(part, undefined)).toBe(false);
+    expect(isPartOutdated(part, { ...base, sha256: 'abc123' })).toBe(false);
+    expect(isPartOutdated(part, { ...base, sha256: 'old' })).toBe(true);
+    expect(isPartOutdated(part, { ...base })).toBe(true);
   });
 
   it('fetchCatalogManifest caches manifest in IndexedDB and falls back offline', async () => {

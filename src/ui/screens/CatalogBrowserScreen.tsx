@@ -6,11 +6,13 @@ import {
   finalizeCatalogInstall,
   formatBytesMb,
   installCatalogEra,
+  isPartOutdated,
   loadCachedCatalogManifest,
   useCatalogDownloadState,
   useInstalledModules,
   useStoragePersistState,
   type RemoteCatalogEra,
+  type InstalledModuleMeta,
   type RemoteCatalogManifest,
 } from '../../core';
 import { ArrowBackIcon, RefreshIcon } from '../components/Icons';
@@ -94,6 +96,12 @@ export function CatalogBrowserScreen({ onBack, onToast }: CatalogBrowserScreenPr
     return s;
   }, [installedModules]);
 
+  const installedById = useMemo(() => {
+    const m = new Map<string, InstalledModuleMeta>();
+    for (const x of installedModules ?? []) m.set(x.moduleId.toLowerCase(), x);
+    return m;
+  }, [installedModules]);
+
   const filteredEras = useMemo(() => {
     const list = manifest?.eras ?? [];
     if (langFilter === 'ALL') return list;
@@ -106,17 +114,19 @@ export function CatalogBrowserScreen({ onBack, onToast }: CatalogBrowserScreenPr
 
   const isAnyDownloading = downloadState.activeEraId != null;
 
-  const handleInstall = async (era: RemoteCatalogEra, isResume: boolean) => {
+  const handleInstall = async (era: RemoteCatalogEra, mode: 'install' | 'resume' | 'update') => {
     const res = await installCatalogEra(era, {
       onAfterChange: finalizeCatalogInstall,
     });
     if (res.ok) {
       onToast(
         res.value.installedParts > 0
-          ? isResume
-            ? `Doinstalowano: ${era.name}`
-            : `Zainstalowano: ${era.name}`
-          : `${era.name} jest już zainstalowane`,
+          ? mode === 'update'
+            ? `Zaktualizowano: ${era.name}`
+            : mode === 'resume'
+              ? `Doinstalowano: ${era.name}`
+              : `Zainstalowano: ${era.name}`
+          : `${era.name} jest już aktualne`,
       );
     } else {
       onToast(res.error);
@@ -218,8 +228,14 @@ export function CatalogBrowserScreen({ onBack, onToast }: CatalogBrowserScreenPr
                   const isThisActive = downloadState.activeEraId === era.id;
                   const hasError = downloadState.errorEraId === era.id && Boolean(downloadState.errorMessage);
                   const remainingBytes = era.parts
-                    .filter((p) => !installedIdSet.has(p.id.toLowerCase()))
+                    .filter((p) => {
+                      const inst = installedById.get(p.id.toLowerCase());
+                      return !inst || isPartOutdated(p, inst);
+                    })
                     .reduce((acc, p) => acc + Math.max(0, p.sizeBytes), 0);
+                  const hasUpdate = installedParts.some((p) =>
+                    isPartOutdated(p, installedById.get(p.id.toLowerCase())),
+                  );
 
                   return (
                     <div key={era.id} className="vault-card catalog-era-card">
@@ -264,7 +280,30 @@ export function CatalogBrowserScreen({ onBack, onToast }: CatalogBrowserScreenPr
                       )}
 
                       <div className="catalog-era-actions">
-                        {isFull ? (
+                        {isFull && hasUpdate ? (
+                          <>
+                            <button
+                              type="button"
+                              className="pill-btn solid-white"
+                              style={{ flex: 1, height: '38px' }}
+                              disabled={isAnyDownloading}
+                              onClick={() => void handleInstall(era, 'update')}
+                            >
+                              {isThisActive ? 'Aktualizowanie…' : `Aktualizuj (${formatBytesMb(remainingBytes)})`}
+                            </button>
+                            <button
+                              type="button"
+                              className="pill-btn danger"
+                              style={{ height: '38px', padding: '0 14px' }}
+                              disabled={isAnyDownloading}
+                              onClick={() =>
+                                setEraToDelete({ era, moduleIds: installedParts.map((p) => p.id) })
+                              }
+                            >
+                              Usuń
+                            </button>
+                          </>
+                        ) : isFull ? (
                           <>
                             <span className="pill-btn outline" style={{ flex: 1, height: '38px', opacity: 0.65, cursor: 'default' }}>
                               Zainstalowano
@@ -288,9 +327,9 @@ export function CatalogBrowserScreen({ onBack, onToast }: CatalogBrowserScreenPr
                               className="pill-btn solid-white"
                               style={{ flex: 1, height: '38px' }}
                               disabled={isAnyDownloading}
-                              onClick={() => void handleInstall(era, true)}
+                              onClick={() => void handleInstall(era, hasUpdate ? 'update' : 'resume')}
                             >
-                              {remainingBytes > 0 ? `Doinstaluj (${formatBytesMb(remainingBytes)})` : 'Doinstaluj'}
+                              {remainingBytes > 0 ? `${hasUpdate ? 'Aktualizuj' : 'Doinstaluj'} (${formatBytesMb(remainingBytes)})` : 'Doinstaluj'}
                             </button>
                             <button
                               type="button"
@@ -310,7 +349,7 @@ export function CatalogBrowserScreen({ onBack, onToast }: CatalogBrowserScreenPr
                             className="pill-btn solid-white"
                             style={{ width: '100%', height: '38px' }}
                             disabled={isAnyDownloading}
-                            onClick={() => void handleInstall(era, false)}
+                            onClick={() => void handleInstall(era, 'install')}
                           >
                             {isThisActive ? 'Instalowanie…' : 'Pobierz'}
                           </button>

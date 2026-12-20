@@ -123,6 +123,8 @@ export interface InstalledModuleMeta {
   sealedCount: number;
   setIds: string[];
   importedAtMillis: number;
+  /** SHA-256 of the remote part zip this module was installed from (empty for manual imports). */
+  sha256?: string;
 }
 
 /** Generic key-value cache stored in IndexedDB (e.g. remote catalog manifest). */

@@ -242,6 +242,7 @@ async function extractAndSavePartViaWorker(
   eraId: string,
   eraName: string,
   zipBuffer: ArrayBuffer,
+  sha256: string,
   onProgress: (ratio: number) => void,
 ): Promise<void> {
   const worker = new Worker(new URL('./catalogZipWorker.ts', import.meta.url), { type: 'module' });
@@ -297,7 +298,7 @@ async function extractAndSavePartViaWorker(
             .then(async () => {
               if (!parsedCatalog) return;
               onProgress(0.92);
-              await commitParsedModuleToDb(parsedCatalog, { eraId, extractedImagesCount });
+              await commitParsedModuleToDb(parsedCatalog, { eraId, extractedImagesCount, sha256 });
               onProgress(1);
               if (!settled) {
                 settled = true;
@@ -327,8 +328,17 @@ export interface EraInstallCallbacks {
   onAfterChange?: () => Promise<void>;
 }
 
+/** True when an installed part's stored hash differs from (or is missing vs.) the manifest hash. */
+export function isPartOutdated(part: RemoteCatalogPart, installed: InstalledModuleMeta | undefined): boolean {
+  if (!installed) return false;
+  const local = (installed.sha256 ?? '').trim().toLowerCase();
+  const remote = part.sha256.trim().toLowerCase();
+  if (!remote) return false;
+  return local !== remote;
+}
+
 /**
- * Download, verify SHA-256, unpack in Web Worker, and install all missing parts of `era`.
+ * Download, verify SHA-256, unpack in Web Worker, and install all missing or outdated parts of `era`.
  * Only one era may install at a time. Each finished part persists independently.
  */
 export async function installCatalogEra(
@@ -353,8 +363,11 @@ export async function installCatalogEra(
     await ensureStoragePersistence();
 
     const installed = await dao.queryInstalledModules();
-    const installedIds = new Set(installed.map((m) => m.moduleId.toLowerCase()));
-    const missingParts = era.parts.filter((p) => !installedIds.has(p.id.toLowerCase()));
+    const installedById = new Map(installed.map((m) => [m.moduleId.toLowerCase(), m]));
+    const missingParts = era.parts.filter((p) => {
+      const inst = installedById.get(p.id.toLowerCase());
+      return !inst || isPartOutdated(p, inst);
+    });
 
     if (missingParts.length === 0) {
       catalogDownloadStore.set({ activeEraId: null, stepLabel: '', progress: 0, errorEraId: null, errorMessage: null });
@@ -416,7 +429,7 @@ export async function installCatalogEra(
         // 3) Extract & save in Web Worker (transfers ownership of buffer)
         const toTransfer = buffer;
         buffer = null;
-        await extractAndSavePartViaWorker(part.id, era.id, era.name, toTransfer, (ratio) => {
+        await extractAndSavePartViaWorker(part.id, era.id, era.name, toTransfer, expectedHash, (ratio) => {
           const partBase = 0.72 + (idx / totalParts) * 0.28;
           const partSpan = (1 / totalParts) * 0.28;
           catalogDownloadStore.set({
