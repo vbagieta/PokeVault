@@ -6,7 +6,7 @@
  */
 import { createStore } from './store';
 import * as dao from './db';
-import { db, withTransaction } from './db';
+import { chunked, db, withTransaction } from './db';
 import {
   buildGroupedCards,
   buildGroupedSealed,
@@ -365,20 +365,29 @@ async function liveRateOrSaved(): Promise<number> {
   return (await fetchEurPlnRate()) ?? (saved >= 2.5 && saved <= 8.0 ? saved : 4.3);
 }
 
-/** Apply a parsed guide to cards + sealed (the core of syncCollectionPricesAndRecordSnapshot). */
+/** Apply a parsed guide to cards + sealed using a single read pass and chunked bulkPut (fast on Safari/Chrome). */
 export async function applyPriceGuideResult(
   guide: CardmarketPriceGuideResult,
   cardProductIds: Set<number>,
   sealedProductIds: Set<number>,
   now: number,
 ): Promise<number> {
-  let pricedCount = 0;
-  if (guide.notModified) return 0;
-  await withTransaction(async () => {
-    for (const [productId, entry] of guide.pricesByProductId) {
-      let matched = false;
-      if (cardProductIds.has(productId)) {
-        await dao.updateCardPricingByProductId(productId, {
+  if (guide.notModified || guide.pricesByProductId.size === 0) return 0;
+
+  const cardsToUpdate: CardCatalogEntity[] = [];
+  const sealedToUpdate: SealedProductEntity[] = [];
+  const matchedIds = new Set<number>();
+
+  await db.transaction('r', [db.cards_catalog, db.sealed_products], async () => {
+    if (cardProductIds.size > 0) {
+      await db.cards_catalog.each((card) => {
+        const pid = card.cardmarketProductId;
+        if (pid == null) return;
+        const entry = guide.pricesByProductId.get(pid);
+        if (!entry) return;
+        matchedIds.add(pid);
+        cardsToUpdate.push({
+          ...card,
           trendEur: entry.trendEur,
           trendHoloEur: entry.trendHoloEur,
           avg7Eur: entry.avg7Eur,
@@ -387,21 +396,34 @@ export async function applyPriceGuideResult(
           cardmarketUpdated: guide.createdAt,
           priceUpdatedAt: now,
         });
-        matched = true;
-      }
-      if (sealedProductIds.has(productId)) {
-        await dao.updateSealedPricingByProductId(productId, {
+      });
+    }
+    if (sealedProductIds.size > 0) {
+      await db.sealed_products.each((sealed) => {
+        const pid = sealed.cardmarketProductId;
+        if (pid == null) return;
+        const entry = guide.pricesByProductId.get(pid);
+        if (!entry) return;
+        matchedIds.add(pid);
+        sealedToUpdate.push({
+          ...sealed,
           trendEur: entry.trendEur,
           avg7Eur: entry.avg7Eur,
           lowEur: entry.lowEur,
           priceUpdatedAt: now,
         });
-        matched = true;
-      }
-      if (matched) pricedCount++;
+      });
     }
   });
-  return pricedCount;
+
+  for (const ch of chunked(cardsToUpdate, 500)) {
+    await db.cards_catalog.bulkPut(ch);
+  }
+  for (const ch of chunked(sealedToUpdate, 500)) {
+    await db.sealed_products.bulkPut(ch);
+  }
+
+  return matchedIds.size;
 }
 
 async function allProductIds(): Promise<{ cards: Set<number>; sealed: Set<number>; all: Set<number> }> {

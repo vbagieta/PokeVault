@@ -183,7 +183,7 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
       const file = files[i];
       setBusyMessage(`Importowanie ${i + 1}/${files.length}: ${file.name}…`);
       const res = await importModuleZip(file, {
-        syncPrices: i === files.length - 1,
+        syncPrices: false,
         onProgress: (p) => setBusyMessage(`${file.name}: ${p.phase} (${p.done}/${p.total})`),
       });
       if (res.ok) {
@@ -201,6 +201,7 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
           ? `Zaimportowano modułów: ${okCount} (${totalCards} kart)`
           : `Zaimportowano ${okCount}/${files.length} modułów (błędów: ${errCount})`,
       );
+      void syncCollectionPricesAndRecordSnapshot(true);
     }
     if (moduleInputRef.current) moduleInputRef.current.value = '';
   };
@@ -210,9 +211,12 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
     const res = await syncCollectionPricesAndRecordSnapshot(true);
     setBusyMessage(null);
     if (res.ok) {
-      setStatusBanner(`Zaktualizowano ceny (${res.value.pricedCount} / ${res.value.checkedCount})`);
+      const msg = `Zaktualizowano ceny (${res.value.pricedCount} / ${res.value.checkedCount})`;
+      setStatusBanner(msg);
+      onToast(msg);
     } else {
       setStatusBanner(res.error);
+      onToast(res.error);
     }
   };
 
@@ -454,7 +458,7 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
                 disabled={Boolean(busyMessage) || priceSync.running}
                 onClick={handleSyncPrices}
               >
-                Aktualizuj ceny całej kolekcji
+                {priceSync.running ? 'Aktualizowanie cen…' : 'Aktualizuj ceny całej kolekcji'}
               </button>
 
               {prefs.lastPriceSyncAtMillis > 0 && (

@@ -294,7 +294,7 @@ input {
   border-radius: 10px;
   font-size: 13px;
   font-weight: 500;
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text-primary);
   white-space: nowrap;
