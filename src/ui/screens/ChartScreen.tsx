@@ -267,21 +267,18 @@ export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
                     />
                   ))}
 
-                  {/* Single-point guide line + halo */}
+                  {/* Single-point subtle horizontal line */}
                   {coords.length === 1 && (
-                    <>
-                      <line
-                        x1={sidePad}
-                        y1={coords[0].y}
-                        x2={W - sidePad}
-                        y2={coords[0].y}
-                        stroke={lineColor}
-                        strokeOpacity="0.35"
-                        strokeWidth="1.5"
-                        strokeDasharray="6 5"
-                      />
-                      <circle cx={coords[0].x} cy={coords[0].y} r="13" fill={lineColor} fillOpacity="0.2" />
-                    </>
+                    <line
+                      x1={sidePad}
+                      y1={coords[0].y}
+                      x2={W - sidePad}
+                      y2={coords[0].y}
+                      stroke={lineColor}
+                      strokeOpacity="0.3"
+                      strokeWidth="1.25"
+                      strokeDasharray="6 5"
+                    />
                   )}
 
                   {/* Multi-point area + line */}
@@ -299,28 +296,25 @@ export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
                     </>
                   )}
 
-                  {/* Vertical selection guide */}
-                  {selectedDotIdx != null && coords[selectedDotIdx] && (
+                  {/* Vertical guide only while scrubbing multiple points */}
+                  {scrubIdx != null && coords.length > 1 && coords[scrubIdx] && (
                     <line
-                      x1={coords[selectedDotIdx].x}
+                      x1={coords[scrubIdx].x}
                       y1="0"
-                      x2={coords[selectedDotIdx].x}
+                      x2={coords[scrubIdx].x}
                       y2={H}
                       stroke={lineColor}
-                      strokeOpacity="0.45"
-                      strokeWidth="1.5"
+                      strokeOpacity="0.35"
+                      strokeWidth="1"
                     />
                   )}
 
-                  {/* Data point markers */}
+                  {/* Minimal data point markers */}
                   {coords.map((pt, idx) =>
                     idx === selectedDotIdx ? (
-                      <g key={idx}>
-                        <circle cx={pt.x} cy={pt.y} r="7.5" fill="#000000" />
-                        <circle cx={pt.x} cy={pt.y} r="5" fill={lineColor} />
-                      </g>
+                      <circle key={idx} cx={pt.x} cy={pt.y} r="3.5" fill={lineColor} />
                     ) : (
-                      <circle key={idx} cx={pt.x} cy={pt.y} r="2.75" fill={lineColor} fillOpacity="0.72" />
+                      <circle key={idx} cx={pt.x} cy={pt.y} r="2" fill={lineColor} fillOpacity="0.6" />
                     ),
                   )}
                 </svg>
