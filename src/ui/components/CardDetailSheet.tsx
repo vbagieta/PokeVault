@@ -6,10 +6,11 @@ import {
   CARD_VARIANTS,
   deleteCollectionEntry,
   deleteSealedCollectionEntry,
-  effectiveUnitPricePln,
   effectiveUnitPricePlnWithFallback,
   formatPln,
   getSiblingPrintVariants,
+  isCustomCard,
+  isCustomSealed,
   languageBadgeLabel,
   parseCardmarketPriceType,
   printVariantLabel,
@@ -26,7 +27,7 @@ import {
   type CardVariant,
   type SealedProductEntity,
 } from '../../core';
-import { CloseIcon, ExternalLinkIcon, MinusIcon, PlusIcon, TrashIcon } from './Icons';
+import { CloseIcon, EditIcon, ExternalLinkIcon, MinusIcon, PlusIcon, TrashIcon } from './Icons';
 import { MediaImage } from './MediaImage';
 
 export type DetailTarget =
@@ -36,25 +37,25 @@ export type DetailTarget =
 interface CardDetailSheetProps {
   target: DetailTarget | null;
   onClose: () => void;
+  onEditCustomCard?: (card: CardCatalogEntity) => void;
+  onEditCustomSealed?: (sealed: SealedProductEntity) => void;
   onToast: (msg: string) => void;
 }
 
-const CONDITION_LABELS: Record<CardCondition, string> = {
-  NM: 'NM',
-  LP: 'LP',
-  MP: 'MP',
-  HP: 'HP',
-  DMG: 'DMG',
-};
-
 const VARIANT_LABELS: Record<CardVariant, string> = {
-  NORMAL: 'Podstawowa',
+  NORMAL: 'Normal',
   HOLO: 'Holo',
   REVERSE_HOLO: 'Reverse',
   FIRST_EDITION: '1st Ed',
 };
 
-export function CardDetailSheet({ target, onClose, onToast }: CardDetailSheetProps) {
+export function CardDetailSheet({
+  target,
+  onClose,
+  onEditCustomCard,
+  onEditCustomSealed,
+  onToast,
+}: CardDetailSheetProps) {
   const [closing, setClosing] = useState(false);
   const prefs = useVaultPrefs();
   const priceType = parseCardmarketPriceType(prefs.priceMetricMode);
@@ -69,6 +70,7 @@ export function CardDetailSheet({ target, onClose, onToast }: CardDetailSheetPro
   const [condition, setCondition] = useState<CardCondition>('NM');
   const [quantity, setQuantity] = useState(1);
   const [purchaseInput, setPurchaseInput] = useState('');
+  const [editingEntryId, setEditingEntryId] = useState<number | null>(null);
   const [showOverride, setShowOverride] = useState(false);
   const [overrideInput, setOverrideInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -84,6 +86,7 @@ export function CardDetailSheet({ target, onClose, onToast }: CardDetailSheetPro
   useEffect(() => {
     if (!target) return;
     setClosing(false);
+    setEditingEntryId(null);
     setQuantity(1);
     setPurchaseInput('');
     setShowOverride(false);
@@ -131,15 +134,23 @@ export function CardDetailSheet({ target, onClose, onToast }: CardDetailSheetPro
   const isCard = target.kind === 'card';
   const card = activeCard;
   const sealed = target.kind === 'sealed' ? target.sealed : null;
+  const isCustom = isCard && card ? isCustomCard(card) : sealed ? isCustomSealed(sealed) : false;
 
   const langBadge = isCard && card ? languageBadgeLabel(card) : sealed ? languageBadgeLabel(sealed) : null;
   const cmId = isCard ? card?.cardmarketProductId : sealed?.cardmarketProductId;
+  const isManualOverride =
+    isCard && card
+      ? card.manualPricePln != null && card.manualPricePln > 0
+      : sealed
+        ? sealed.manualPricePln != null && sealed.manualPricePln > 0
+        : false;
 
-  const priceInfo = isCard && card
-    ? effectiveUnitPricePlnWithFallback(card, variant, prefs.eurPlnRate, siblings, priceType)
-    : sealed
-      ? { price: sealedEffectiveUnitPricePln(sealed, prefs.eurPlnRate, priceType), isFallback: false }
-      : { price: null, isFallback: false };
+  const priceInfo =
+    isCard && card
+      ? effectiveUnitPricePlnWithFallback(card, variant, prefs.eurPlnRate, siblings, priceType)
+      : sealed
+        ? { price: sealedEffectiveUnitPricePln(sealed, prefs.eurPlnRate, priceType), isFallback: false }
+        : { price: null, isFallback: false };
 
   const availableVariants: CardVariant[] = card
     ? CARD_VARIANTS.filter((v) => {
@@ -150,39 +161,50 @@ export function CardDetailSheet({ target, onClose, onToast }: CardDetailSheetPro
       })
     : [];
 
+  const resetForm = () => {
+    setEditingEntryId(null);
+    setQuantity(1);
+    setPurchaseInput('');
+    setCondition('NM');
+  };
+
   const handleSave = async () => {
     if (busy) return;
     setBusy(true);
     try {
       const parsedPrice = parseFloat(purchaseInput.replace(',', '.'));
       const purchasePrice = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0;
-      if (isCard && card) {
-        await addCardToCollection(card, variant, condition, quantity, purchasePrice);
-      } else if (sealed) {
-        await addSealedToCollection(sealed, condition, quantity, purchasePrice);
+
+      if (editingEntryId != null) {
+        if (isCard) {
+          await updateCollectionEntry(editingEntryId, variant, condition, quantity, purchasePrice);
+        } else {
+          await updateSealedCollectionEntry(editingEntryId, condition, quantity, purchasePrice);
+        }
+        onToast('Zapisano zmiany');
+        resetForm();
+      } else {
+        if (isCard && card) {
+          await addCardToCollection(card, variant, condition, quantity, purchasePrice);
+        } else if (sealed) {
+          await addSealedToCollection(sealed, condition, quantity, purchasePrice);
+        }
+        onToast('Dodano do kolekcji');
+        resetForm();
       }
-      onToast('Dodano do kolekcji');
-      setQuantity(1);
-      setPurchaseInput('');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleApplyOverride = async () => {
-    const raw = overrideInput.trim().replace(',', '.');
-    const val = raw === '' ? null : parseFloat(raw);
-    if (raw !== '' && (!Number.isFinite(val) || (val ?? 0) <= 0)) {
-      onToast('Podaj poprawną cenę');
-      return;
-    }
+  const handleApplyOverride = async (val: number | null) => {
     if (isCard && card) {
       await setManualCardPricePln(card.cardId, val);
     } else if (sealed) {
       await setManualSealedPricePln(sealed.sealedId, val);
     }
     setShowOverride(false);
-    onToast(val == null ? 'Usunięto ręczną cenę' : 'Zapisano cenę ręczną');
+    onToast(val == null ? 'Usunięto nadpisanie' : 'Zapisano cenę');
   };
 
   const openCardmarket = () => {
@@ -200,11 +222,11 @@ export function CardDetailSheet({ target, onClose, onToast }: CardDetailSheetPro
       <div className={`sheet-panel${closing ? ' sheet-panel--closing' : ''}`}>
         <div className="sheet-handle" />
 
-        {/* Top header */}
-        <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-start', marginBottom: '14px' }}>
+        {/* Top header (clean set name, no card ID or set ID) */}
+        <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-start', marginBottom: '12px' }}>
           <div
             style={{
-              width: '84px',
+              width: '88px',
               aspectRatio: isCard ? '63 / 88' : '1 / 1',
               borderRadius: '10px',
               background: '#0b0d12',
@@ -224,7 +246,7 @@ export function CardDetailSheet({ target, onClose, onToast }: CardDetailSheetPro
               <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 700, lineHeight: 1.25 }}>
                 {isCard ? card?.name : sealed?.name}
               </h2>
-              <button type="button" className="icon-btn" style={{ width: 34, height: 34 }} onClick={handleClose} aria-label="Zamknij">
+              <button type="button" className="icon-btn round" style={{ width: 34, height: 34 }} onClick={handleClose} aria-label="Zamknij">
                 <CloseIcon size={17} />
               </button>
             </div>
@@ -244,330 +266,382 @@ export function CardDetailSheet({ target, onClose, onToast }: CardDetailSheetPro
                   {card.rarity}
                 </span>
               )}
-              <span className="tabular" style={{ fontSize: '15px', fontWeight: 700, color: priceInfo.price != null ? 'var(--green)' : 'var(--text-muted)' }}>
-                {priceInfo.price != null ? formatPln(priceInfo.price) : 'Brak ceny'}
-              </span>
+              {/* Hide CUSTOM set code on custom products */}
+              {!isCard && sealed && !isCustom && sealed.setCode && sealed.setCode.toUpperCase() !== 'CUSTOM' && (
+                <span className="pill-btn" style={{ height: 24, padding: '0 8px', fontSize: 11 }}>
+                  {sealed.setCode}
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Print siblings (e.g. Reverse / Pokeball / Staff) */}
+        {/* Printings switcher (if multiple prints exist) */}
         {isCard && siblings.length > 1 && (
-          <div className="vault-card" style={{ marginBottom: '10px' }}>
-            <div className="filter-section-label">Wariant wydruku</div>
+          <div style={{ marginBottom: '10px' }}>
+            <div className="field-label">Wariant druku</div>
             <div className="chip-wrap">
               {siblings.map((sib) => (
                 <button
                   key={sib.cardId}
                   type="button"
-                  className={`pill-btn${sib.cardId === card?.cardId ? ' active' : ''}`}
+                  className={`option-chip${sib.cardId === activeCard?.cardId ? ' active' : ''}`}
+                  style={{ height: 32, fontSize: 12 }}
                   onClick={() => setSelectedCardId(sib.cardId)}
                 >
-                  {printVariantLabel(sib, card?.name)}
+                  {printVariantLabel(sib, siblings[0]?.name)}
                 </button>
               ))}
             </div>
           </div>
         )}
 
-        {/* Finish variant (cards only) */}
-        {isCard && availableVariants.length > 0 && (
-          <div className="vault-card" style={{ marginBottom: '10px' }}>
-            <div className="filter-section-label">Wykończenie</div>
-            <div className="chip-wrap">
+        {/* Pricing Card (neutral VaultBorder — no amber/white border; single configured price, no Trend/Avg/Low) */}
+        <div className="vault-card" style={{ padding: '12px', marginBottom: '10px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+            <span style={{ fontSize: '13px', fontWeight: 600, color: isManualOverride ? 'var(--amber)' : 'var(--text-secondary)' }}>
+              {isManualOverride ? 'Wycena (ręczna)' : priceInfo.isFallback ? 'Wycena (z wersji podstawowej)' : 'Wycena Cardmarket'}
+            </span>
+            <span
+              className="tabular"
+              style={{
+                fontSize: '16px',
+                fontWeight: 700,
+                color: priceInfo.price != null ? 'var(--green)' : 'var(--text-muted)',
+              }}
+            >
+              {priceInfo.price != null ? formatPln(priceInfo.price) : 'Brak ceny'}
+            </span>
+          </div>
+
+          {/* Single-row action buttons: Cardmarket / Override price / Edit custom data */}
+          <div style={{ display: 'flex', gap: '8px' }}>
+            {cmId != null && cmId > 0 && (
+              <button
+                type="button"
+                className="pill-btn cyan"
+                style={{ flex: 1, height: 36, fontSize: 12, padding: '0 8px' }}
+                onClick={openCardmarket}
+              >
+                <ExternalLinkIcon size={13} />
+                <span>Cardmarket</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="pill-btn outline"
+              style={{ flex: 1, height: 36, fontSize: 12, padding: '0 8px', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+              onClick={() => setShowOverride(true)}
+            >
+              <EditIcon size={13} />
+              <span>{isManualOverride ? 'Zmień cenę' : 'Nadpisz cenę'}</span>
+            </button>
+            {isCustom && (
+              <button
+                type="button"
+                className="pill-btn outline"
+                style={{ flex: 1, height: 36, fontSize: 12, padding: '0 8px', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+                onClick={() => {
+                  if (isCard && card && onEditCustomCard) {
+                    onClose();
+                    onEditCustomCard(card);
+                  } else if (sealed && onEditCustomSealed) {
+                    onClose();
+                    onEditCustomSealed(sealed);
+                  }
+                }}
+              >
+                <EditIcon size={13} />
+                <span>Edytuj dane</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Inline Add / Edit Form (consistent spacing in both states) */}
+        <div
+          className="vault-card"
+          style={{
+            padding: '12px',
+            marginBottom: '10px',
+            borderColor: editingEntryId != null ? 'rgba(34, 211, 238, 0.55)' : 'var(--border)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', height: '24px' }}>
+            <span style={{ fontSize: '13px', fontWeight: 600, color: editingEntryId != null ? 'var(--cyan)' : 'var(--text-primary)' }}>
+              {editingEntryId != null ? (isCard ? 'Edytuj egzemplarz' : 'Edytuj produkt') : 'Dodaj do kolekcji'}
+            </span>
+            {editingEntryId != null && (
+              <button
+                type="button"
+                style={{ fontSize: '12px', color: 'var(--text-muted)', padding: '2px 6px' }}
+                onClick={resetForm}
+              >
+                Anuluj
+              </button>
+            )}
+          </div>
+
+          {isCard && availableVariants.length > 0 && (
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
               {availableVariants.map((v) => (
                 <button
                   key={v}
                   type="button"
-                  className={`pill-btn${variant === v ? ' active' : ''}`}
+                  className={`option-chip${variant === v ? ' active' : ''}`}
+                  style={{ flex: 1, minWidth: '72px', height: 34, fontSize: 12 }}
                   onClick={() => setVariant(v)}
                 >
                   {VARIANT_LABELS[v]}
                 </button>
               ))}
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Condition */}
-        <div className="vault-card" style={{ marginBottom: '10px' }}>
-          <div className="filter-section-label">Stan</div>
-          <div className="chip-wrap">
+          <div style={{ display: 'flex', gap: '6px' }}>
             {CARD_CONDITIONS.map((c) => (
               <button
                 key={c}
                 type="button"
-                className={`pill-btn${condition === c ? ' active' : ''}`}
+                className={`option-chip${condition === c ? ' active' : ''}`}
+                style={{ flex: 1, height: 34, padding: 0, fontSize: 12 }}
                 onClick={() => setCondition(c)}
               >
-                {CONDITION_LABELS[c]}
+                {c}
               </button>
             ))}
           </div>
-        </div>
 
-        {/* Quantity + Purchase price + Zapisz */}
-        <div className="vault-card" style={{ marginBottom: '10px' }}>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '10px' }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                height: '42px',
-                borderRadius: '10px',
-                border: '1px solid var(--border-strong)',
-                background: 'transparent',
-                overflow: 'hidden',
-              }}
-            >
-              <button
-                type="button"
-                style={{ width: 38, height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                aria-label="Zmniejsz ilość"
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', alignItems: 'end' }}>
+            <div>
+              <label className="field-label">Ilość</label>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  height: '44px',
+                  borderRadius: '12px',
+                  border: '1px solid var(--border)',
+                  background: 'rgba(7,8,11,0.45)',
+                  padding: '0 4px',
+                }}
               >
-                <MinusIcon size={16} />
-              </button>
-              <span className="tabular" style={{ minWidth: 28, textAlign: 'center', fontWeight: 700, fontSize: 15 }}>
-                {quantity}
-              </span>
-              <button
-                type="button"
-                style={{ width: 38, height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                onClick={() => setQuantity((q) => q + 1)}
-                aria-label="Zwiększ ilość"
-              >
-                <PlusIcon size={16} />
-              </button>
+                <button
+                  type="button"
+                  style={{ width: 34, height: 34, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                  onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                  aria-label="Mniej"
+                >
+                  <MinusIcon size={16} />
+                </button>
+                <span className="tabular" style={{ fontSize: '15px', fontWeight: 700 }}>{quantity}</span>
+                <button
+                  type="button"
+                  style={{ width: 34, height: 34, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                  onClick={() => setQuantity((q) => q + 1)}
+                  aria-label="Więcej"
+                >
+                  <PlusIcon size={16} />
+                </button>
+              </div>
             </div>
 
-            <input
-              type="text"
-              inputMode="decimal"
-              value={purchaseInput}
-              onInput={(e) => setPurchaseInput((e.target as HTMLInputElement).value)}
-              placeholder="Zakup"
-              style={{
-                flex: 1,
-                minWidth: 0,
-                height: '42px',
-                borderRadius: '10px',
-                border: '1px solid var(--border-strong)',
-                background: 'transparent',
-                padding: '0 12px',
-                fontSize: '14px',
-              }}
-            />
-
-            <button
-              type="button"
-              className="pill-btn tonal"
-              style={{ height: '42px', padding: '0 18px' }}
-              disabled={busy}
-              onClick={handleSave}
-            >
-              Zapisz
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button
-              type="button"
-              className="pill-btn"
-              style={{ flex: 1, background: 'transparent', borderColor: 'var(--border-strong)' }}
-              onClick={() => setShowOverride((s) => !s)}
-            >
-              Nadpisz cenę
-            </button>
-            {cmId != null && (
-              <button
-                type="button"
-                className="pill-btn"
-                style={{ flex: 1, background: 'transparent', borderColor: 'var(--border-strong)' }}
-                onClick={openCardmarket}
-              >
-                <ExternalLinkIcon size={14} />
-                <span>Sprawdź na Cardmarket</span>
-              </button>
-            )}
-          </div>
-
-          {showOverride && (
-            <div style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
+            <div>
+              <label className="field-label">Zakup</label>
               <input
                 type="text"
                 inputMode="decimal"
-                value={overrideInput}
-                onInput={(e) => setOverrideInput((e.target as HTMLInputElement).value)}
-                placeholder="Własna cena"
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  height: '40px',
-                  borderRadius: '10px',
-                  border: '1px solid var(--border-strong)',
-                  background: 'transparent',
-                  padding: '0 12px',
-                  fontSize: '14px',
-                }}
+                className="vault-input"
+                style={{ height: '44px' }}
+                value={purchaseInput}
+                onInput={(e) => setPurchaseInput((e.target as HTMLInputElement).value.replace(/[^0-9.,]/g, ''))}
+                placeholder="0.00"
               />
-              <button type="button" className="pill-btn tonal" style={{ height: '40px' }} onClick={handleApplyOverride}>
-                Ustaw
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Owned entries */}
-        {isCard && ownedCardEntries.length > 0 && (
-          <div className="vault-card">
-            <div className="filter-section-label">W Twojej kolekcji</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {ownedCardEntries.map((entry) => {
-                const entryId = entry.item.id;
-                const entryVar = (entry.item.variant as CardVariant) || 'NORMAL';
-                const entryCond = (entry.item.condition as CardCondition) || 'NM';
-                return (
-                <div
-                  key={entryId}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '8px',
-                    padding: '8px 10px',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border)',
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: '13px', fontWeight: 600 }}>
-                      {VARIANT_LABELS[entryVar] ?? entryVar} · {entryCond}
-                    </div>
-                    <div className="tabular" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                      Ilość: {entry.item.quantity} · Zakup: {formatPln(entry.item.purchasePricePln)}
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      style={{ width: 32, height: 32 }}
-                      onClick={() => {
-                        if (entryId == null) return;
-                        if (entry.item.quantity <= 1) {
-                          deleteCollectionEntry(entryId);
-                        } else {
-                          updateCollectionEntry(entryId, entryVar, entryCond, entry.item.quantity - 1, entry.item.purchasePricePln);
-                        }
-                      }}
-                      aria-label="Odejmij"
-                    >
-                      <MinusIcon size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      style={{ width: 32, height: 32 }}
-                      onClick={() => {
-                        if (entryId != null) {
-                          updateCollectionEntry(entryId, entryVar, entryCond, entry.item.quantity + 1, entry.item.purchasePricePln);
-                        }
-                      }}
-                      aria-label="Dodaj"
-                    >
-                      <PlusIcon size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      style={{ width: 32, height: 32, color: 'var(--red)', borderColor: 'rgba(239,68,68,0.35)' }}
-                      onClick={() => { if (entryId != null) deleteCollectionEntry(entryId); }}
-                      aria-label="Usuń wpis"
-                    >
-                      <TrashIcon size={14} />
-                    </button>
-                  </div>
-                </div>
-                );
-              })}
             </div>
           </div>
-        )}
 
-        {!isCard && ownedSealedEntries.length > 0 && (
-          <div className="vault-card">
-            <div className="filter-section-label">W Twojej kolekcji</div>
+          <button
+            type="button"
+            className="pill-btn solid-white"
+            style={{ width: '100%', height: '46px', borderRadius: '10px', fontSize: '14px' }}
+            disabled={busy}
+            onClick={handleSave}
+          >
+            {editingEntryId != null ? <EditIcon size={16} /> : <PlusIcon size={16} />}
+            <span>{editingEntryId != null ? 'Zapisz zmiany' : 'Dodaj do kolekcji'}</span>
+          </button>
+        </div>
+
+        {/* Owned entries list */}
+        {(ownedCardEntries.length > 0 || ownedSealedEntries.length > 0) && (
+          <div className="vault-card" style={{ padding: '12px' }}>
+            <div className="field-label" style={{ marginBottom: '8px' }}>Twoje egzemplarze</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {ownedSealedEntries.map((entry) => {
-                const entryId = entry.id;
-                const entryCond = (entry.condition as CardCondition) || 'NM';
-                return (
-                <div
-                  key={entryId}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '8px',
-                    padding: '8px 10px',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border)',
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: '13px', fontWeight: 600 }}>{entryCond}</div>
-                    <div className="tabular" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                      Ilość: {entry.quantity} · Zakup: {formatPln(entry.purchasePricePln)}
+              {isCard
+                ? ownedCardEntries.map(({ item }) => (
+                    <div
+                      key={item.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        padding: '8px 10px',
+                        borderRadius: '10px',
+                        border: '1px solid var(--border)',
+                        background: 'rgba(7,8,11,0.35)',
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '13px', fontWeight: 600 }}>
+                          {VARIANT_LABELS[(item.variant as CardVariant) || 'NORMAL']} · {item.condition} · ×{item.quantity}
+                        </div>
+                        {item.purchasePricePln > 0 && (
+                          <div className="tabular" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                            Zakup: {formatPln(item.purchasePricePln)}
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <button
+                          type="button"
+                          className="pill-btn outline"
+                          style={{ height: 30, padding: '0 10px', fontSize: 12, borderColor: 'var(--border)' }}
+                          onClick={() => {
+                            if (item.id == null) return;
+                            setEditingEntryId(item.id);
+                            setVariant((item.variant as CardVariant) || 'NORMAL');
+                            setCondition((item.condition as CardCondition) || 'NM');
+                            setQuantity(item.quantity);
+                            setPurchaseInput(item.purchasePricePln > 0 ? String(item.purchasePricePln) : '');
+                          }}
+                        >
+                          Edytuj
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Usuń wpis"
+                          style={{ width: 32, height: 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--red)' }}
+                          onClick={async () => {
+                            if (item.id != null) await deleteCollectionEntry(item.id);
+                          }}
+                        >
+                          <TrashIcon size={18} />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      style={{ width: 32, height: 32 }}
-                      onClick={() => {
-                        if (entryId == null) return;
-                        if (entry.quantity <= 1) {
-                          deleteSealedCollectionEntry(entryId);
-                        } else {
-                          updateSealedCollectionEntry(entryId, entryCond, entry.quantity - 1, entry.purchasePricePln);
-                        }
+                  ))
+                : ownedSealedEntries.map((item) => (
+                    <div
+                      key={item.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        padding: '8px 10px',
+                        borderRadius: '10px',
+                        border: '1px solid var(--border)',
+                        background: 'rgba(7,8,11,0.35)',
                       }}
-                      aria-label="Odejmij"
                     >
-                      <MinusIcon size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      style={{ width: 32, height: 32 }}
-                      onClick={() => {
-                        if (entryId != null) {
-                          updateSealedCollectionEntry(entryId, entryCond, entry.quantity + 1, entry.purchasePricePln);
-                        }
-                      }}
-                      aria-label="Dodaj"
-                    >
-                      <PlusIcon size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      style={{ width: 32, height: 32, color: 'var(--red)', borderColor: 'rgba(239,68,68,0.35)' }}
-                      onClick={() => { if (entryId != null) deleteSealedCollectionEntry(entryId); }}
-                      aria-label="Usuń wpis"
-                    >
-                      <TrashIcon size={14} />
-                    </button>
-                  </div>
-                </div>
-                );
-              })}
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '13px', fontWeight: 600 }}>
+                          {item.condition} · ×{item.quantity}
+                        </div>
+                        {item.purchasePricePln > 0 && (
+                          <div className="tabular" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                            Zakup: {formatPln(item.purchasePricePln)}
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <button
+                          type="button"
+                          className="pill-btn outline"
+                          style={{ height: 30, padding: '0 10px', fontSize: 12, borderColor: 'var(--border)' }}
+                          onClick={() => {
+                            if (item.id == null) return;
+                            setEditingEntryId(item.id);
+                            setCondition((item.condition as CardCondition) || 'NM');
+                            setQuantity(item.quantity);
+                            setPurchaseInput(item.purchasePricePln > 0 ? String(item.purchasePricePln) : '');
+                          }}
+                        >
+                          Edytuj
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Usuń wpis"
+                          style={{ width: 32, height: 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--red)' }}
+                          onClick={async () => {
+                            if (item.id != null) await deleteSealedCollectionEntry(item.id);
+                          }}
+                        >
+                          <TrashIcon size={18} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
             </div>
           </div>
         )}
       </div>
+
+      {/* Manual Price Override Dialog (VaultSurface gray) */}
+      {showOverride && (
+        <div className="dialog-backdrop" onClick={() => setShowOverride(false)}>
+          <div className="dialog-box" onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: '0 0 8px', fontSize: '18px' }}>Nadpisz cenę</h3>
+            <p style={{ margin: '0 0 12px', fontSize: '13px', color: 'var(--text-secondary)' }}>
+              Wpisz własną cenę w złotówkach, aby zastąpić wycenę rynkową.
+            </p>
+            <input
+              type="text"
+              inputMode="decimal"
+              className="vault-input"
+              value={overrideInput}
+              onInput={(e) => setOverrideInput((e.target as HTMLInputElement).value.replace(/[^0-9.,]/g, ''))}
+              placeholder="0.00"
+              style={{ marginBottom: '16px' }}
+            />
+            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              {isManualOverride && (
+                <button
+                  type="button"
+                  className="pill-btn danger"
+                  onClick={() => handleApplyOverride(null)}
+                >
+                  Usuń nadpisanie
+                </button>
+              )}
+              <button
+                type="button"
+                className="pill-btn outline"
+                style={{ borderColor: 'transparent', color: 'var(--text-secondary)' }}
+                onClick={() => setShowOverride(false)}
+              >
+                Anuluj
+              </button>
+              <button
+                type="button"
+                className="pill-btn cyan"
+                onClick={() => {
+                  const raw = overrideInput.trim().replace(',', '.');
+                  const parsed = parseFloat(raw);
+                  handleApplyOverride(raw && Number.isFinite(parsed) && parsed > 0 ? parsed : null);
+                }}
+              >
+                Zapisz
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

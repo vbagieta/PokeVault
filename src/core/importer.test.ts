@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from './db';
 import { buildModuleZip, PNG, resetDb } from './testUtils';
 import { deleteModule, deleteLocalDatabase, importModuleZip, searchLocalCatalog, addCardToCollection, spotlightStore, ensureEmptySpotlightCardPicked } from './repository';
-import { parseCardNumber, normalizeReleaseDate, sanitizeModuleDirName } from './importer';
+import { parseCardNumber, normalizeReleaseDate, sanitizeModuleDirName, resolveModuleIdConflicts } from './importer';
 import { prefsStore, resetPrefsForTests } from './prefs';
 
 beforeEach(resetDb);
@@ -33,11 +33,11 @@ describe('module zip import', () => {
     expect(res.value.extractedImagesCount).toBe(4);
 
     const sets = await db.sets_cache.toArray();
-    expect(sets.map((s) => s.setId).sort()).toEqual(['sv1', 'sv1-jp']);
+    expect(sets.map((s) => s.setId).sort()).toEqual(['SV-ERA_sv1-jp', 'sv1']);
     const sv1 = sets.find((s) => s.setId === 'sv1')!;
     expect(sv1).toMatchObject({ apiSetId: 'SVI', releaseDate: '2023-03-31', language: 'en', officialCount: 3, totalCount: 4, cardsSynced: true });
     expect(sv1.logoUrl).toBe('modules/sv-era/images/sv1/logo.webp');
-    expect(sets.find((s) => s.setId === 'sv1-jp')).toMatchObject({ language: 'ja', apiSetId: 'sv1-jp' });
+    expect(sets.find((s) => s.setId === 'SV-ERA_sv1-jp')).toMatchObject({ language: 'ja', apiSetId: 'sv1-jp' });
 
     const c1 = (await db.cards_catalog.get('sv1-001'))!;
     expect(c1).toMatchObject({
@@ -46,7 +46,7 @@ describe('module zip import', () => {
     });
     expect(c1.imageUrl).toBe('modules/sv-era/images/sv1/001.webp');
     expect((await db.cards_catalog.get('sv1-TG01'))!.imageUrl).toBeNull(); // missing image
-    expect((await db.cards_catalog.get('jp-1'))!.language).toBe('ja');
+    expect((await db.cards_catalog.get('SV-ERA_sv1-jp__jp-1'))!).toMatchObject({ language: 'ja', apiCardId: 'jp-1', setId: 'SV-ERA_sv1-jp' });
     expect(await db.cards_catalog.get('cn-1')).toBeUndefined();
     expect(await db.cards_catalog.get('orphan')).toBeUndefined();
 
@@ -55,13 +55,13 @@ describe('module zip import', () => {
     expect(await db.media.count()).toBe(4);
     const rec = (await db.media.get('modules/sv-era/images/sv1/001.webp'))!;
     expect(rec.blob.size).toBe(PNG.length);
-    expect((await db.installed_modules.get('sv-era'))!.setIds).toEqual(['sv1', 'sv1-jp']);
+    expect((await db.installed_modules.get('sv-era'))!.setIds).toEqual(['sv1', 'SV-ERA_sv1-jp']);
     expect(prefsStore.get()).toMatchObject({ databaseImported: true, databaseSetsCount: 2, databaseCardsCount: 4, databaseSealedCount: 1 });
 
     // search works over imported data
     const found = await searchLocalCatalog('sprig', null, 'ENGLISH');
     expect(found.map((c) => c.cardId)).toEqual(['sv1-001']);
-    expect((await searchLocalCatalog('', null, 'JAPANESE')).map((c) => c.cardId)).toEqual(['jp-1']);
+    expect((await searchLocalCatalog('', null, 'JAPANESE')).map((c) => c.cardId)).toEqual(['SV-ERA_sv1-jp__jp-1']);
     expect((await searchLocalCatalog('1/198', 'sv1', 'ENGLISH')).map((c) => c.cardId)).toEqual(['sv1-001']);
   });
 
@@ -127,6 +127,34 @@ describe('module zip import', () => {
     await importModuleZip(await buildModuleZip(), { syncPrices: false });
     await ensureEmptySpotlightCardPicked();
     expect(spotlightStore.get()).not.toBeNull();
+  });
+
+  it('resolveModuleIdConflicts namespaces colliding setIds (e.g. SV10 EN vs JP)', () => {
+    const parsed = {
+      moduleId: 'SV_JP',
+      eraLabel: 'Scarlet & Violet (JP)',
+      builtAt: '',
+      schemaVersion: '1.0.0',
+      sets: [{
+        setId: 'SV10',
+        name: 'The Glory of Team Rocket',
+        logoUrl: null,
+        symbolUrl: null,
+        officialCount: 98,
+        totalCount: 98,
+        releaseDate: '2025-04-18',
+        cardsSynced: true,
+        updatedAt: 1,
+        language: 'ja',
+        apiSetId: 'sv10',
+      }],
+      cards: [],
+      sealedProducts: [],
+      mediaPaths: new Map<string, string>(),
+    };
+    const resolved = resolveModuleIdConflicts(parsed, new Set(['SV10']));
+    expect(resolved.sets[0].setId).toBe('SV_JP_SV10');
+    expect(resolved.sets[0].apiSetId).toBe('sv10');
   });
 });
 

@@ -48,14 +48,18 @@ export const CHART_RANGE_INFO: Record<ChartRange, { label: string; days: number 
   ALL: { label: 'Od początku', days: null },
 };
 
-export type CardLanguage = 'ENGLISH' | 'JAPANESE';
-export const CARD_LANGUAGES: CardLanguage[] = ['ENGLISH', 'JAPANESE'];
+export type CardLanguage = 'ENGLISH' | 'JAPANESE' | 'CHINESE';
+export const CARD_LANGUAGES: CardLanguage[] = ['ENGLISH', 'JAPANESE', 'CHINESE'];
 export const CARD_LANGUAGE_INFO: Record<CardLanguage, { labelPl: string; shortBadge: string; apiLanguages: string[] }> = {
   ENGLISH: { labelPl: 'Angielskie', shortBadge: 'EN', apiLanguages: ['en'] },
   JAPANESE: { labelPl: 'Japońskie', shortBadge: 'JP', apiLanguages: ['ja'] },
+  CHINESE: { labelPl: 'Chińskie', shortBadge: 'ZH', apiLanguages: ['zh'] },
 };
 export function cardLanguageFromApi(lang: string | null | undefined): CardLanguage {
-  return (lang ?? '').trim().toLowerCase() === 'ja' ? 'JAPANESE' : 'ENGLISH';
+  const l = (lang ?? '').trim().toLowerCase();
+  if (l === 'ja' || l === 'jp' || l === 'japanese') return 'JAPANESE';
+  if (l.startsWith('zh') || l === 'cn' || l === 'chinese') return 'CHINESE';
+  return 'ENGLISH';
 }
 
 export type CardmarketPriceType = 'TREND' | 'AVG' | 'LOW';
@@ -176,9 +180,16 @@ export const effectiveApiCardId = (card: CardCatalogEntity): string =>
   card.apiCardId.trim() ? card.apiCardId : substringAfter(card.cardId, ':');
 export const cardEffectiveApiSetId = (card: CardCatalogEntity): string => substringAfter(card.setId, ':');
 export const cardLanguage = (card: { language: string }): CardLanguage => cardLanguageFromApi(card.language);
-/** "JP" for Japanese items, null otherwise (EN has no badge). Works for cards and sealed products. */
-export const languageBadgeLabel = (item: { language: string }): string | null =>
-  item.language.toLowerCase() === 'ja' ? 'JP' : null;
+/** "JP" for Japanese, "ZH" for Chinese, null for English. */
+export const languageBadgeLabel = (item: { language: string }): string | null => {
+  const l = item.language.toLowerCase();
+  if (l === 'ja' || l === 'jp') return 'JP';
+  if (l.startsWith('zh') || l === 'cn') return 'ZH';
+  return null;
+};
+
+export const isCustomCard = (card: { cardId: string }): boolean => card.cardId.startsWith('custom_');
+export const isCustomSealed = (sealed: { sealedId: string }): boolean => sealed.sealedId.startsWith('custom_sealed_');
 
 export const isChineseLanguage = (language: string): boolean => language.toLowerCase().startsWith('zh');
 

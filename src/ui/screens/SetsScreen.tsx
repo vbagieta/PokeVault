@@ -4,6 +4,7 @@ import {
   compareByNumber,
   compareByPriceAsc,
   compareByPriceDesc,
+  compareByRarityAsc,
   compareByRarityDesc,
   displaySetCode,
   effectiveUnitPricePln,
@@ -18,7 +19,6 @@ import {
   useGroupedSealedCollection,
   useSealedInSet,
   useSealedSearch,
-  useSetAccentColor,
   useSetOwnedCountMap,
   useSets,
   useVaultPrefs,
@@ -28,26 +28,62 @@ import {
   type SetEntity,
 } from '../../core';
 import type { DetailTarget } from '../components/CardDetailSheet';
-import { ArrowBackIcon, CloseIcon, FilterIcon, SearchIcon, SettingsIcon } from '../components/Icons';
+import {
+  ArrowBackIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CloseIcon,
+  SearchIcon,
+  SettingsIcon,
+} from '../components/Icons';
 import { MediaImage } from '../components/MediaImage';
 
 interface SetsScreenProps {
+  resetTrigger: number;
   onOpenSettings: () => void;
   onSelectTarget: (target: DetailTarget) => void;
 }
 
-type SetLangFilter = 'ALL' | CardLanguage;
+type SetLangFilter = 'ALL' | 'ENGLISH' | 'JAPANESE';
 type SetStatusFilter = 'ALL' | 'STARTED' | 'COMPLETED';
 type SetSortOrder = 'NEWEST' | 'OLDEST';
+type CardSearchSort = 'DEFAULT' | 'PRICE_DESC' | 'PRICE_ASC' | 'RARITY_DESC' | 'RARITY_ASC';
 type InsideTab = 'CARDS' | 'SEALED';
 type InsideOwnedFilter = 'ALL' | 'UNOWNED' | 'OWNED';
-type InsideSort = 'NUMBER' | 'PRICE_DESC' | 'PRICE_ASC' | 'RARITY';
+type InsideSort = 'NUMBER' | 'PRICE_DESC' | 'PRICE_ASC' | 'RARITY_DESC' | 'RARITY_ASC';
+type InsideSealedSort = 'DEFAULT' | 'PRICE_DESC' | 'PRICE_ASC';
 
-const INSIDE_SORT_LABELS: Record<InsideSort, string> = {
-  NUMBER: 'Numer karty',
-  PRICE_DESC: 'Cena malejąco',
-  PRICE_ASC: 'Cena rosnąco',
-  RARITY: 'Rzadkość',
+const SET_SORT_LABELS: Record<SetSortOrder, { label: string; short: string }> = {
+  NEWEST: { label: 'Najnowsze', short: 'Najnowsze' },
+  OLDEST: { label: 'Najstarsze', short: 'Najstarsze' },
+};
+
+const SEARCH_CARD_SORT_LABELS: Record<CardSearchSort, { label: string; short: string }> = {
+  DEFAULT: { label: 'Domyślnie', short: 'Sortuj' },
+  PRICE_DESC: { label: 'Cena malejąco', short: 'Cena ↓' },
+  PRICE_ASC: { label: 'Cena rosnąco', short: 'Cena ↑' },
+  RARITY_DESC: { label: 'Rzadkość malejąco', short: 'Rzadkość ↓' },
+  RARITY_ASC: { label: 'Rzadkość rosnąco', short: 'Rzadkość ↑' },
+};
+
+const INSIDE_SORT_LABELS: Record<InsideSort, { label: string; short: string }> = {
+  NUMBER: { label: 'Numer karty', short: 'Numer' },
+  PRICE_DESC: { label: 'Cena malejąco', short: 'Cena ↓' },
+  PRICE_ASC: { label: 'Cena rosnąco', short: 'Cena ↑' },
+  RARITY_DESC: { label: 'Rzadkość malejąco', short: 'Rzadkość ↓' },
+  RARITY_ASC: { label: 'Rzadkość rosnąco', short: 'Rzadkość ↑' },
+};
+
+const INSIDE_SEALED_SORT_LABELS: Record<InsideSealedSort, { label: string; short: string }> = {
+  DEFAULT: { label: 'Domyślnie', short: 'Domyślnie' },
+  PRICE_DESC: { label: 'Cena malejąco', short: 'Cena ↓' },
+  PRICE_ASC: { label: 'Cena rosnąco', short: 'Cena ↑' },
+};
+
+const OWNED_LABELS: Record<InsideOwnedFilter, string> = {
+  ALL: 'Wszystkie',
+  UNOWNED: 'Niezebrane',
+  OWNED: 'Zebrane',
 };
 
 function SetGridTile({
@@ -61,13 +97,11 @@ function SetGridTile({
   total: number;
   onClick: () => void;
 }) {
-  const accent = useSetAccentColor(set);
   const pct = total > 0 ? Math.min(100, Math.round((owned / total) * 100)) : 0;
 
   return (
     <button type="button" className="set-tile" onClick={onClick}>
       <div className="set-logo-wrap">
-        {accent && <div className="set-logo-glow" style={{ background: accent }} />}
         <MediaImage
           path={setIconUrl(set) ?? set.logoUrl}
           alt={set.name}
@@ -76,51 +110,102 @@ function SetGridTile({
         />
       </div>
       <div className="set-name">{set.name}</div>
-      <div className="set-meta-row">
-        <span>{displaySetCode(set) || set.language.toUpperCase()}</span>
-        <span className="tabular">
-          {owned} / {total}
-        </span>
-      </div>
-      <div className="progress-track">
-        <div className="progress-fill" style={{ width: `${pct}%` }} />
+      <div className="set-progress-row">
+        <div className="progress-track">
+          <div className="progress-fill" style={{ width: `${pct}%` }} />
+        </div>
+        <span className="progress-pct tabular">{pct}%</span>
       </div>
     </button>
   );
 }
 
-export function SetsScreen({ onOpenSettings, onSelectTarget }: SetsScreenProps) {
+export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: SetsScreenProps) {
   const sets = useSets();
   const ownedMap = useSetOwnedCountMap();
   const prefs = useVaultPrefs();
   const priceType = parseCardmarketPriceType(prefs.priceMetricMode);
 
+  const defaultSetCardsSort = (
+    prefs.defaultSetCardsSort in INSIDE_SORT_LABELS ? prefs.defaultSetCardsSort : 'NUMBER'
+  ) as InsideSort;
+  const defaultSetSealedSort = (
+    prefs.defaultSetSealedSort in INSIDE_SEALED_SORT_LABELS ? prefs.defaultSetSealedSort : 'DEFAULT'
+  ) as InsideSealedSort;
+
   const groupedCards = useGroupedCollection();
   const groupedSealed = useGroupedSealedCollection();
 
   const [selectedSet, setSelectedSet] = useState<SetEntity | null>(null);
-  const savedScrollY = useRef(0);
+  const [setExiting, setSetExiting] = useState(false);
 
   // Outer sets list controls
   const [query, setQuery] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
+  const [searchSortOpen, setSearchSortOpen] = useState(false);
   const [langFilter, setLangFilter] = useState<SetLangFilter>('ALL');
   const [statusFilter, setStatusFilter] = useState<SetStatusFilter>('ALL');
   const [setSort, setSetSort] = useState<SetSortOrder>('NEWEST');
+  const [cardSearchSort, setCardSearchSort] = useState<CardSearchSort>('DEFAULT');
+  const [scrolledPastSets, setScrolledPastSets] = useState(false);
+  const cardsSectionRef = useRef<HTMLDivElement>(null);
 
   // Inside-set controls
   const [insideTab, setInsideTab] = useState<InsideTab>('CARDS');
   const [insideFilter, setInsideFilter] = useState<InsideOwnedFilter>('ALL');
-  const [insideSort, setInsideSort] = useState<InsideSort>('NUMBER');
+  const [insideFiltersOpen, setInsideFiltersOpen] = useState(false);
+  const [manualInsideSort, setManualInsideSort] = useState<InsideSort | null>(null);
+  const [manualInsideSealedSort, setManualInsideSealedSort] = useState<InsideSealedSort | null>(null);
   const [insideSortOpen, setInsideSortOpen] = useState(false);
+
+  const insideSort = manualInsideSort ?? defaultSetCardsSort;
+  const insideSealedSort = manualInsideSealedSort ?? defaultSetSealedSort;
 
   const setCards = useCardsInSet(selectedSet?.setId ?? null);
   const setSealed = useSealedInSet(selectedSet?.setId ?? null);
 
+  const hasSearchQuery = query.trim().length > 0;
   const searchLang: CardLanguage | null = langFilter === 'ALL' ? null : langFilter;
   const searchedCards = useCardSearch(selectedSet ? '' : query, null, searchLang);
   const searchedSealed = useSealedSearch(selectedSet ? '' : query, null, searchLang);
+
+  // Navbar Sety tap resets query, filters, sort, closes open set and scrolls to top
+  useEffect(() => {
+    if (resetTrigger > 0) {
+      setSelectedSet(null);
+      setSetExiting(false);
+      setQuery('');
+      setFiltersOpen(false);
+      setSortOpen(false);
+      setSearchSortOpen(false);
+      setLangFilter('ALL');
+      setStatusFilter('ALL');
+      setSetSort('NEWEST');
+      setCardSearchSort('DEFAULT');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [resetTrigger]);
+
+  // Hide "Filtry / Sortuj" when user has scrolled past the sets section during search
+  useEffect(() => {
+    if (!hasSearchQuery || selectedSet) {
+      setScrolledPastSets(false);
+      return;
+    }
+    const onScroll = () => {
+      const el = cardsSectionRef.current;
+      if (!el) {
+        setScrolledPastSets(false);
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      setScrolledPastSets(rect.top < 110);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [hasSearchQuery, selectedSet]);
 
   const ownedCardQtyMap = useMemo(() => {
     const m = new Map<string, number>();
@@ -135,37 +220,68 @@ export function SetsScreen({ onOpenSettings, onSelectTarget }: SetsScreenProps) 
   }, [groupedSealed]);
 
   const openSet = (s: SetEntity) => {
-    savedScrollY.current = window.scrollY;
     setSelectedSet(s);
+    setSetExiting(false);
     setInsideTab('CARDS');
     setInsideFilter('ALL');
-    setInsideSort('NUMBER');
+    setInsideFiltersOpen(false);
+    setManualInsideSort(null);
+    setManualInsideSealedSort(null);
     setInsideSortOpen(false);
-    window.scrollTo(0, 0);
   };
 
   const closeSet = () => {
-    setSelectedSet(null);
+    setSetExiting(true);
+    window.setTimeout(() => {
+      setSelectedSet(null);
+      setSetExiting(false);
+    }, 220);
   };
 
-  useEffect(() => {
-    if (!selectedSet) {
-      requestAnimationFrame(() => window.scrollTo(0, savedScrollY.current));
-    }
-  }, [selectedSet]);
+  // Dynamic catalog languages
+  const availableLanguages = useMemo(() => {
+    const langs = new Set<SetLangFilter>();
+    sets?.forEach((s) => {
+      if (cardLanguage(s) === 'JAPANESE') langs.add('JAPANESE');
+      else langs.add('ENGLISH');
+    });
+    return langs;
+  }, [sets]);
 
-  const filteredSets = useMemo(() => {
-    if (!sets) return [];
+  const hasPriceOrCmIdCard = (c: CardCatalogEntity) =>
+    !prefs.hideUnmappedSealed ||
+    (c.cardmarketProductId != null && c.cardmarketProductId > 0) ||
+    (c.manualPricePln != null && c.manualPricePln > 0);
+
+  const hasPriceOrCmIdSealed = (s: SealedProductEntity) =>
+    !prefs.hideUnmappedSealed ||
+    (s.cardmarketProductId != null && s.cardmarketProductId > 0) ||
+    (s.manualPricePln != null && s.manualPricePln > 0);
+
+  const { filteredSets, startedCount, completedCount } = useMemo(() => {
+    if (!sets) return { filteredSets: [] as SetEntity[], startedCount: 0, completedCount: 0 };
+    let started = 0;
+    let completed = 0;
+    for (const s of sets) {
+      if (prefs.hiddenSetIds.includes(s.setId)) continue;
+      if (langFilter !== 'ALL' && cardLanguage(s) !== langFilter) continue;
+      const owned = ownedMap?.get(s.setId)?.uniqueOwnedCount ?? 0;
+      const total = s.totalCount || s.officialCount;
+      if (owned > 0) started++;
+      if (total > 0 && owned >= total) completed++;
+    }
+
     const q = query.trim().toLowerCase();
     const list = sets.filter((s) => {
+      if (prefs.hiddenSetIds.includes(s.setId)) return false;
       if (langFilter !== 'ALL' && cardLanguage(s) !== langFilter) return false;
       if (q) {
-        const hit = s.name.toLowerCase().includes(q) || displaySetCode(s).toLowerCase().includes(q);
-        if (!hit) return false;
-      } else if (statusFilter !== 'ALL') {
+        return s.name.toLowerCase().includes(q) || displaySetCode(s).toLowerCase().includes(q);
+      }
+      if (statusFilter !== 'ALL') {
         const owned = ownedMap?.get(s.setId)?.uniqueOwnedCount ?? 0;
         const total = s.totalCount || s.officialCount;
-        if (statusFilter === 'STARTED' && !(owned > 0 && owned < total)) return false;
+        if (statusFilter === 'STARTED' && owned === 0) return false;
         if (statusFilter === 'COMPLETED' && !(total > 0 && owned >= total)) return false;
       }
       return true;
@@ -177,224 +293,104 @@ export function SetsScreen({ onOpenSettings, onSelectTarget }: SetsScreenProps) 
     } else {
       sorted.sort((a, b) => (b.releaseDate || '').localeCompare(a.releaseDate || ''));
     }
-    return sorted;
-  }, [sets, query, langFilter, statusFilter, setSort, ownedMap]);
+    return { filteredSets: sorted, startedCount: started, completedCount: completed };
+  }, [sets, prefs.hiddenSetIds, query, langFilter, statusFilter, setSort, ownedMap]);
 
-  const filteredInsideCards = useMemo(() => {
+  const sortedSearchedCards = useMemo(() => {
+    const base = (searchedCards ?? []).filter(hasPriceOrCmIdCard);
+    if (cardSearchSort === 'DEFAULT') return base;
+    const copy = [...base];
+    if (cardSearchSort === 'PRICE_DESC') {
+      copy.sort((a, b) => compareByPriceDesc(a, b, prefs.eurPlnRate, [], [], priceType));
+    } else if (cardSearchSort === 'PRICE_ASC') {
+      copy.sort((a, b) => compareByPriceAsc(a, b, prefs.eurPlnRate, [], [], priceType));
+    } else if (cardSearchSort === 'RARITY_DESC') {
+      copy.sort((a, b) => compareByRarityDesc(a, b, prefs.customRarityOrder));
+    } else if (cardSearchSort === 'RARITY_ASC') {
+      copy.sort((a, b) => compareByRarityAsc(a, b, prefs.customRarityOrder));
+    }
+    return copy;
+  }, [searchedCards, cardSearchSort, prefs.eurPlnRate, prefs.customRarityOrder, prefs.hideUnmappedSealed, priceType]);
+
+  const filteredSearchedSealed = useMemo(
+    () => (searchedSealed ?? []).filter(hasPriceOrCmIdSealed),
+    [searchedSealed, prefs.hideUnmappedSealed],
+  );
+
+  const visibleInsideCards = useMemo(() => {
     if (!setCards) return [];
     const list = setCards.filter((c) => {
+      if (!hasPriceOrCmIdCard(c)) return false;
       const qty = ownedCardQtyMap.get(c.cardId) ?? 0;
       if (insideFilter === 'OWNED') return qty > 0;
       if (insideFilter === 'UNOWNED') return qty === 0;
       return true;
     });
-
     const sorted = [...list];
-    if (insideSort === 'NUMBER') {
-      sorted.sort(compareByNumber);
-    } else if (insideSort === 'RARITY') {
-      sorted.sort((a, b) => compareByRarityDesc(a, b, prefs.customRarityOrder));
-    } else if (insideSort === 'PRICE_DESC') {
-      sorted.sort((a, b) => compareByPriceDesc(a, b, prefs.eurPlnRate, [], [], priceType));
-    } else if (insideSort === 'PRICE_ASC') {
-      sorted.sort((a, b) => compareByPriceAsc(a, b, prefs.eurPlnRate, [], [], priceType));
-    }
+    if (insideSort === 'NUMBER') sorted.sort(compareByNumber);
+    else if (insideSort === 'RARITY_DESC') sorted.sort((a, b) => compareByRarityDesc(a, b, prefs.customRarityOrder));
+    else if (insideSort === 'RARITY_ASC') sorted.sort((a, b) => compareByRarityAsc(a, b, prefs.customRarityOrder));
+    else if (insideSort === 'PRICE_DESC') sorted.sort((a, b) => compareByPriceDesc(a, b, prefs.eurPlnRate, [], [], priceType));
+    else if (insideSort === 'PRICE_ASC') sorted.sort((a, b) => compareByPriceAsc(a, b, prefs.eurPlnRate, [], [], priceType));
     return sorted;
-  }, [setCards, ownedCardQtyMap, insideFilter, insideSort, prefs.eurPlnRate, priceType, prefs.customRarityOrder]);
+  }, [setCards, ownedCardQtyMap, insideFilter, insideSort, prefs.eurPlnRate, prefs.hideUnmappedSealed, priceType, prefs.customRarityOrder]);
 
-  const filteredInsideSealed = useMemo(() => {
+  const visibleInsideSealed = useMemo(() => {
     if (!setSealed) return [];
     const list = setSealed.filter((s) => {
+      if (!hasPriceOrCmIdSealed(s)) return false;
       const qty = ownedSealedQtyMap.get(s.sealedId) ?? 0;
       if (insideFilter === 'OWNED') return qty > 0;
       if (insideFilter === 'UNOWNED') return qty === 0;
       return true;
     });
-
     const sorted = [...list];
-    if (insideSort === 'PRICE_DESC' || insideSort === 'PRICE_ASC') {
-      sorted.sort((a, b) => {
-        const pa = sealedEffectiveUnitPricePln(a, prefs.eurPlnRate, priceType);
-        const pb = sealedEffectiveUnitPricePln(b, prefs.eurPlnRate, priceType);
-        if (pa == null && pb == null) return a.name.localeCompare(b.name);
-        if (pa == null) return 1;
-        if (pb == null) return -1;
-        return insideSort === 'PRICE_DESC' ? pb - pa : pa - pb;
-      });
-    }
+    sorted.sort((a, b) => {
+      const pa = sealedEffectiveUnitPricePln(a, prefs.eurPlnRate, priceType);
+      const pb = sealedEffectiveUnitPricePln(b, prefs.eurPlnRate, priceType);
+      if (pa == null && pb == null) return a.name.localeCompare(b.name);
+      if (pa == null) return 1;
+      if (pb == null) return -1;
+      if (insideSealedSort === 'PRICE_DESC') return pb - pa;
+      if (insideSealedSort === 'PRICE_ASC') return pa - pb;
+      return a.name.localeCompare(b.name);
+    });
     return sorted;
-  }, [setSealed, ownedSealedQtyMap, insideFilter, insideSort, prefs.eurPlnRate, priceType]);
+  }, [setSealed, ownedSealedQtyMap, insideFilter, insideSealedSort, prefs.eurPlnRate, prefs.hideUnmappedSealed, priceType]);
 
-  // ───────── Inside Set View ─────────
-  if (selectedSet) {
-    const hasSealed = (setSealed?.length ?? 0) > 0;
-    const owned = ownedMap?.get(selectedSet.setId)?.uniqueOwnedCount ?? 0;
-    const total = selectedSet.totalCount || selectedSet.officialCount;
+  const hasActiveOuterFilter = statusFilter !== 'ALL' || (availableLanguages.size > 1 && langFilter !== 'ALL');
+  const isCustomOuterSort = setSort !== 'NEWEST';
+  const isCustomSearchSort = cardSearchSort !== 'DEFAULT';
 
-    return (
-      <div className="app-shell">
-        <header className="screen-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
-            <button type="button" className="icon-btn" onClick={closeSet} aria-label="Wróć">
-              <ArrowBackIcon size={20} />
-            </button>
-            <div style={{ minWidth: 0 }}>
-              <h1 className="screen-title" style={{ fontSize: '18px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {selectedSet.name}
-              </h1>
-              <div className="tabular" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                {owned} / {total} kart
-              </div>
-            </div>
-          </div>
-          <button type="button" className="icon-btn" onClick={onOpenSettings} aria-label="Ustawienia">
-            <SettingsIcon size={20} />
-          </button>
-        </header>
-
-        <div className="container">
-          {hasSealed && (
-            <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
-              <button
-                type="button"
-                className={`pill-btn${insideTab === 'CARDS' ? ' active' : ''}`}
-                style={{ flex: 1 }}
-                onClick={() => setInsideTab('CARDS')}
-              >
-                Karty ({setCards?.length ?? 0})
-              </button>
-              <button
-                type="button"
-                className={`pill-btn${insideTab === 'SEALED' ? ' active' : ''}`}
-                style={{ flex: 1 }}
-                onClick={() => {
-                  setInsideTab('SEALED');
-                  if (insideSort === 'RARITY') setInsideSort('NUMBER');
-                }}
-              >
-                Sealed ({setSealed?.length ?? 0})
-              </button>
-            </div>
-          )}
-
-          {/* Single-row filter + sort bar without fade masks */}
-          <div className="chip-row" style={{ marginBottom: '10px' }}>
-            {(['ALL', 'UNOWNED', 'OWNED'] as InsideOwnedFilter[]).map((f) => (
-              <button
-                key={f}
-                type="button"
-                className={`pill-btn${insideFilter === f ? ' active' : ''}`}
-                style={{ height: 32, padding: '0 10px', fontSize: 12 }}
-                onClick={() => setInsideFilter(f)}
-              >
-                {f === 'ALL' ? 'Wszystkie' : f === 'UNOWNED' ? 'Niezebrane' : 'Zebrane'}
-              </button>
-            ))}
-
-            <button
-              type="button"
-              className="pill-btn"
-              style={{ height: 32, padding: '0 10px', fontSize: 12, color: '#ffffff', marginLeft: 'auto' }}
-              onClick={() => setInsideSortOpen((v) => !v)}
-            >
-              {insideSort === 'NUMBER' ? 'Sortuj' : INSIDE_SORT_LABELS[insideSort]}
-            </button>
-          </div>
-
-          {insideSortOpen && (
-            <div className="dropdown-panel">
-              <div className="filter-section-label">Sortowanie</div>
-              <div className="chip-wrap">
-                {(['NUMBER', 'PRICE_DESC', 'PRICE_ASC', ...(insideTab === 'CARDS' ? ['RARITY'] : [])] as InsideSort[]).map(
-                  (s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      className={`pill-btn${insideSort === s ? ' active' : ''}`}
-                      onClick={() => {
-                        setInsideSort(s);
-                        setInsideSortOpen(false);
-                      }}
-                    >
-                      {INSIDE_SORT_LABELS[s]}
-                    </button>
-                  ),
-                )}
-              </div>
-            </div>
-          )}
-
-          {insideTab === 'CARDS' ? (
-            <div className="grid-2">
-              {filteredInsideCards.map((c) => {
-                const qty = ownedCardQtyMap.get(c.cardId) ?? 0;
-                const price = effectiveUnitPricePln(c, 'NORMAL', prefs.eurPlnRate, priceType);
-                return (
-                  <button
-                    key={c.cardId}
-                    type="button"
-                    className="item-tile"
-                    onClick={() => onSelectTarget({ kind: 'card', card: c })}
-                  >
-                    <div className="item-thumb">
-                      <MediaImage path={c.imageUrl} alt={c.name} />
-                      {qty > 0 && <span className="badge-qty tabular">{qty}x</span>}
-                    </div>
-                    <div className="item-name">{c.name}</div>
-                    <div className="item-sub tabular">{c.displayNumber}</div>
-                    {price != null && <div className="item-price tabular">{formatPln(price)}</div>}
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="grid-2">
-              {filteredInsideSealed.map((s) => {
-                const qty = ownedSealedQtyMap.get(s.sealedId) ?? 0;
-                const price = sealedEffectiveUnitPricePln(s, prefs.eurPlnRate, priceType);
-                return (
-                  <button
-                    key={s.sealedId}
-                    type="button"
-                    className="item-tile"
-                    onClick={() => onSelectTarget({ kind: 'sealed', sealed: s })}
-                  >
-                    <div className="item-thumb item-thumb--sealed">
-                      <MediaImage path={s.imageUrl} alt={s.name} />
-                      {qty > 0 && <span className="badge-qty tabular">{qty}x</span>}
-                    </div>
-                    <div className="item-name">{s.name}</div>
-                    {price != null && <div className="item-price tabular">{formatPln(price)}</div>}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // ───────── Sets & Global Search View ─────────
-  const isSearching = query.trim().length > 0;
+  const insideTotalSealed = (setSealed ?? []).filter(hasPriceOrCmIdSealed).length;
+  const insideTotalCards = (setCards ?? []).filter(hasPriceOrCmIdCard).length;
+  const insideHasActiveFilter = insideFilter !== 'ALL';
+  const insideIsCustomSort =
+    insideTab === 'CARDS' ? insideSort !== defaultSetCardsSort : insideSealedSort !== defaultSetSealedSort;
 
   return (
     <div className="app-shell">
       <header className="screen-header">
-        <h1 className="screen-title">Sety</h1>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <h1 className="screen-title">Sety</h1>
+          <div className="screen-subtitle">
+            {startedCount} rozpoczętych · {completedCount} kompletnych
+          </div>
+        </div>
         <button type="button" className="icon-btn" onClick={onOpenSettings} aria-label="Ustawienia">
           <SettingsIcon size={20} />
         </button>
       </header>
 
       <div className="container">
+        {/* Search bar (no ellipsis in placeholder!) */}
         <div className="search-box">
-          <SearchIcon size={17} />
+          <SearchIcon size={17} className="muted" />
           <input
             type="search"
             value={query}
             onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
-            placeholder="Szukaj setu, karty, numeru lub Sealed..."
+            placeholder="Szukaj setu, karty lub produktu"
           />
           {query && (
             <button type="button" onClick={() => setQuery('')} aria-label="Wyczyść">
@@ -403,108 +399,138 @@ export function SetsScreen({ onOpenSettings, onSelectTarget }: SetsScreenProps) 
           )}
         </div>
 
-        <div className="filter-bar">
-          <button
-            type="button"
-            className={`pill-btn${filtersOpen ? ' active' : ''}`}
-            onClick={() => {
-              setFiltersOpen((v) => !v);
-              setSortOpen(false);
-            }}
-          >
-            <FilterIcon size={15} />
-            <span>Filtry</span>
-          </button>
-
-          <button
-            type="button"
-            className="pill-btn"
-            style={{ color: '#ffffff' }}
-            onClick={() => {
-              setSortOpen((v) => !v);
-              setFiltersOpen(false);
-            }}
-          >
-            <span>{setSort === 'NEWEST' ? 'Sortuj' : 'Najstarsze'}</span>
-          </button>
-        </div>
-
-        {filtersOpen && (
-          <div className="dropdown-panel">
-            <div style={{ marginBottom: '12px' }}>
-              <div className="filter-section-label">Język</div>
-              <div className="chip-wrap">
-                {(['ALL', 'ENGLISH', 'JAPANESE'] as SetLangFilter[]).map((l) => (
-                  <button
-                    key={l}
-                    type="button"
-                    className={`pill-btn${langFilter === l ? ' active' : ''}`}
-                    onClick={() => setLangFilter(l)}
-                  >
-                    {l === 'ALL' ? 'Wszystkie' : l === 'ENGLISH' ? 'EN' : 'JP'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {!isSearching && (
-              <div>
-                <div className="filter-section-label">Status setu</div>
-                <div className="chip-wrap">
-                  {(['ALL', 'STARTED', 'COMPLETED'] as SetStatusFilter[]).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      className={`pill-btn${statusFilter === st ? ' active' : ''}`}
-                      onClick={() => setStatusFilter(st)}
-                    >
-                      {st === 'ALL' ? 'Wszystkie' : st === 'STARTED' ? 'Rozpoczęte' : 'Kompletne'}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {sortOpen && (
-          <div className="dropdown-panel">
-            <div className="filter-section-label">Kolejność setów</div>
-            <div className="chip-wrap">
-              {(['NEWEST', 'OLDEST'] as SetSortOrder[]).map((o) => (
+        {/* Hide "Filtry / Sortuj" once user scrolls past sets during search */}
+        <div className={`collapse-grid${!(hasSearchQuery && scrolledPastSets && filteredSets.length > 0 && sortedSearchedCards.length > 0) ? ' open' : ''}`}>
+          <div className="collapse-inner">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingBottom: '2px' }}>
+              <div className="filter-bar">
                 <button
-                  key={o}
                   type="button"
-                  className={`pill-btn${setSort === o ? ' active' : ''}`}
+                  className={`filter-toggle-btn${hasActiveOuterFilter || filtersOpen ? ' has-active' : ''}`}
                   onClick={() => {
-                    setSetSort(o);
+                    setFiltersOpen((v) => !v);
                     setSortOpen(false);
-                    window.scrollTo(0, 0);
                   }}
                 >
-                  {o === 'NEWEST' ? 'Najnowsze' : 'Najstarsze'}
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {hasActiveOuterFilter
+                      ? `Filtry · ${[
+                          langFilter === 'ENGLISH' ? 'EN' : langFilter === 'JAPANESE' ? 'JP' : null,
+                          statusFilter === 'STARTED' ? 'Rozpoczęte' : statusFilter === 'COMPLETED' ? 'Kompletne' : null,
+                        ]
+                          .filter(Boolean)
+                          .join(', ')}`
+                      : 'Filtry'}
+                  </span>
+                  {filtersOpen ? <ChevronUpIcon size={18} /> : <ChevronDownIcon size={18} />}
                 </button>
-              ))}
+
+                <button
+                  type="button"
+                  className={`pill-btn sort-btn${isCustomOuterSort ? ' has-active' : ''}`}
+                  onClick={() => {
+                    setSortOpen((v) => !v);
+                    setFiltersOpen(false);
+                  }}
+                >
+                  {isCustomOuterSort ? SET_SORT_LABELS[setSort].short : 'Sortuj'}
+                </button>
+
+                {sortOpen && (
+                  <div className="sort-menu">
+                    {(['NEWEST', 'OLDEST'] as SetSortOrder[]).map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        className={`sort-menu-item${setSort === opt ? ' selected' : ''}`}
+                        onClick={() => {
+                          setSetSort(opt);
+                          setSortOpen(false);
+                          window.scrollTo(0, 0);
+                        }}
+                      >
+                        {SET_SORT_LABELS[opt].label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className={`collapse-grid${filtersOpen ? ' open' : ''}`}>
+                <div className="collapse-inner">
+                  <div className="dropdown-panel" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    {availableLanguages.size > 1 && (
+                      <div>
+                        <div className="filter-section-label">Język</div>
+                        <div className="chip-wrap">
+                          {(['ALL', 'ENGLISH', 'JAPANESE'] as SetLangFilter[]).map((l) => (
+                            <button
+                              key={l}
+                              type="button"
+                              className={`option-chip${langFilter === l ? ' active' : ''}`}
+                              onClick={() => setLangFilter(l)}
+                            >
+                              {l === 'ALL' ? 'Wszystkie' : l === 'ENGLISH' ? 'EN' : 'JP'}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    <div>
+                      <div className="filter-section-label">Status setu</div>
+                      <div className="chip-wrap">
+                        {(['ALL', 'STARTED', 'COMPLETED'] as SetStatusFilter[]).map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            className={`option-chip${statusFilter === st ? ' active' : ''}`}
+                            onClick={() => setStatusFilter(st)}
+                          >
+                            {st === 'ALL' ? 'Wszystkie' : st === 'STARTED' ? 'Rozpoczęte' : 'Kompletne'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-        )}
+        </div>
 
-        {!isSearching ? (
-          <div className="grid-2">
-            {filteredSets.map((s) => (
-              <SetGridTile
-                key={s.setId}
-                set={s}
-                owned={ownedMap?.get(s.setId)?.uniqueOwnedCount ?? 0}
-                total={s.totalCount || s.officialCount}
-                onClick={() => openSet(s)}
-              />
-            ))}
+        {/* Empty / Search / Grid */}
+        {!hasSearchQuery ? (
+          filteredSets.length === 0 ? (
+            <div className="vault-card" style={{ textAlign: 'center', padding: '28px 18px', marginTop: '8px' }}>
+              <div style={{ fontSize: '15px', fontWeight: 600, marginBottom: '6px' }}>Brak setów do wyświetlenia</div>
+              <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
+                Zaimportuj moduły kart w Ustawieniach lub zmień filtry.
+              </div>
+            </div>
+          ) : (
+            <div className="grid-2">
+              {filteredSets.map((s) => (
+                <SetGridTile
+                  key={s.setId}
+                  set={s}
+                  owned={ownedMap?.get(s.setId)?.uniqueOwnedCount ?? 0}
+                  total={s.totalCount || s.officialCount}
+                  onClick={() => openSet(s)}
+                />
+              ))}
+            </div>
+          )
+        ) : filteredSets.length === 0 && sortedSearchedCards.length === 0 && filteredSearchedSealed.length === 0 ? (
+          <div className="vault-card" style={{ textAlign: 'center', padding: '28px 18px' }}>
+            <div style={{ fontSize: '15px', fontWeight: 600, marginBottom: '6px' }}>Brak wyników wyszukiwania</div>
+            <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
+              Wpisz nazwę lub kod setu, nazwę/numer karty albo nazwę produktu.
+            </div>
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             {filteredSets.length > 0 && (
-              <section>
+              <div>
                 <div className="filter-section-label">Sety ({filteredSets.length})</div>
                 <div className="grid-2">
                   {filteredSets.map((s) => (
@@ -517,16 +543,54 @@ export function SetsScreen({ onOpenSettings, onSelectTarget }: SetsScreenProps) 
                     />
                   ))}
                 </div>
-              </section>
+              </div>
             )}
 
-            {searchedCards && searchedCards.length > 0 && (
-              <section>
-                <div className="filter-section-label">Karty ({searchedCards.length})</div>
+            {sortedSearchedCards.length > 0 && (
+              <div ref={cardsSectionRef}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: '8px',
+                    position: 'relative',
+                  }}
+                >
+                  <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                    Karty ({sortedSearchedCards.length})
+                  </span>
+                  <button
+                    type="button"
+                    className={`pill-btn sort-btn${isCustomSearchSort ? ' has-active' : ''}`}
+                    style={{ height: '32px', fontSize: '12px', padding: '0 10px' }}
+                    onClick={() => setSearchSortOpen((v) => !v)}
+                  >
+                    {SEARCH_CARD_SORT_LABELS[cardSearchSort].short}
+                  </button>
+                  {searchSortOpen && (
+                    <div className="sort-menu">
+                      {(Object.keys(SEARCH_CARD_SORT_LABELS) as CardSearchSort[]).map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          className={`sort-menu-item${cardSearchSort === opt ? ' selected' : ''}`}
+                          onClick={() => {
+                            setCardSearchSort(opt);
+                            setSearchSortOpen(false);
+                          }}
+                        >
+                          {SEARCH_CARD_SORT_LABELS[opt].label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <div className="grid-2">
-                  {searchedCards.map((c: CardCatalogEntity) => {
+                  {sortedSearchedCards.map((c) => {
+                    const p = effectiveUnitPricePln(c, 'NORMAL', prefs.eurPlnRate, priceType);
                     const qty = ownedCardQtyMap.get(c.cardId) ?? 0;
-                    const price = effectiveUnitPricePln(c, 'NORMAL', prefs.eurPlnRate, priceType);
                     const badge = languageBadgeLabel(c);
                     return (
                       <button
@@ -538,25 +602,27 @@ export function SetsScreen({ onOpenSettings, onSelectTarget }: SetsScreenProps) 
                         <div className="item-thumb">
                           <MediaImage path={c.imageUrl} alt={c.name} />
                           {badge && <span className="badge-lang">{badge}</span>}
-                          {qty > 0 && <span className="badge-qty tabular">{qty}x</span>}
+                          {qty > 0 && <span className="badge-qty">×{qty}</span>}
                         </div>
                         <div className="item-name">{c.name}</div>
                         <div className="item-sub">{c.setName}</div>
-                        {price != null && <div className="item-price tabular">{formatPln(price)}</div>}
+                        <div className="item-price tabular" style={{ color: p != null ? 'var(--green)' : 'var(--text-muted)' }}>
+                          {p != null ? formatPln(p) : '—'}
+                        </div>
                       </button>
                     );
                   })}
                 </div>
-              </section>
+              </div>
             )}
 
-            {searchedSealed && searchedSealed.length > 0 && (
-              <section>
-                <div className="filter-section-label">Sealed ({searchedSealed.length})</div>
+            {filteredSearchedSealed.length > 0 && (
+              <div>
+                <div className="filter-section-label">Produkty ({filteredSearchedSealed.length})</div>
                 <div className="grid-2">
-                  {searchedSealed.map((s: SealedProductEntity) => {
+                  {filteredSearchedSealed.map((s) => {
+                    const p = sealedEffectiveUnitPricePln(s, prefs.eurPlnRate, priceType);
                     const qty = ownedSealedQtyMap.get(s.sealedId) ?? 0;
-                    const price = sealedEffectiveUnitPricePln(s, prefs.eurPlnRate, priceType);
                     const badge = languageBadgeLabel(s);
                     return (
                       <button
@@ -568,20 +634,238 @@ export function SetsScreen({ onOpenSettings, onSelectTarget }: SetsScreenProps) 
                         <div className="item-thumb item-thumb--sealed">
                           <MediaImage path={s.imageUrl} alt={s.name} />
                           {badge && <span className="badge-lang">{badge}</span>}
-                          {qty > 0 && <span className="badge-qty tabular">{qty}x</span>}
+                          {qty > 0 && <span className="badge-qty">×{qty}</span>}
                         </div>
                         <div className="item-name">{s.name}</div>
                         <div className="item-sub">{s.setName}</div>
-                        {price != null && <div className="item-price tabular">{formatPln(price)}</div>}
+                        <div className="item-price tabular" style={{ color: p != null ? 'var(--green)' : 'var(--text-muted)' }}>
+                          {p != null ? formatPln(p) : '—'}
+                        </div>
                       </button>
                     );
                   })}
                 </div>
-              </section>
+              </div>
             )}
           </div>
         )}
       </div>
+
+      {/* Full-screen Set Detail Overlay (slides right over live Sets list) */}
+      {selectedSet && (
+        <>
+          <div className={`overlay-scrim${setExiting ? ' exiting' : ''}`} />
+          <div className={`app-shell--fullscreen entering${setExiting ? ' exiting' : ''}`}>
+            <div className="fullscreen-header-wrap">
+              <header className="screen-header screen-header--overlay">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                  <button type="button" className="icon-btn" onClick={closeSet} aria-label="Wróć">
+                    <ArrowBackIcon size={20} />
+                  </button>
+                  <div style={{ minWidth: 0 }}>
+                    <h1 className="screen-title" style={{ fontSize: '18px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {selectedSet.name}
+                    </h1>
+                    <div className="screen-subtitle tabular">
+                      {displaySetCode(selectedSet) || selectedSet.language.toUpperCase()} ·{' '}
+                      {insideTab === 'SEALED'
+                        ? `Produkty (${insideTotalSealed})`
+                        : `${ownedMap?.get(selectedSet.setId)?.uniqueOwnedCount ?? 0} / ${selectedSet.totalCount || selectedSet.officialCount} kart`}
+                    </div>
+                  </div>
+                </div>
+                <button type="button" className="icon-btn" onClick={onOpenSettings} aria-label="Ustawienia">
+                  <SettingsIcon size={20} />
+                </button>
+              </header>
+            </div>
+
+            <div className="fullscreen-scroll" style={{ paddingBottom: 'calc(96px + var(--safe-bottom))' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingTop: '4px' }}>
+                {insideTotalSealed > 0 && (
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <button
+                      type="button"
+                      className={`option-chip${insideTab === 'CARDS' ? ' active' : ''}`}
+                      style={{ flex: 1 }}
+                      onClick={() => {
+                        setInsideTab('CARDS');
+                        setInsideFiltersOpen(false);
+                        setInsideSortOpen(false);
+                      }}
+                    >
+                      Karty ({insideTotalCards})
+                    </button>
+                    <button
+                      type="button"
+                      className={`option-chip${insideTab === 'SEALED' ? ' active' : ''}`}
+                      style={{ flex: 1 }}
+                      onClick={() => {
+                        setInsideTab('SEALED');
+                        setInsideFiltersOpen(false);
+                        setInsideSortOpen(false);
+                      }}
+                    >
+                      Produkty ({insideTotalSealed})
+                    </button>
+                  </div>
+                )}
+
+                {/* Single full-width expandable "Filtry" button up to "Sortuj" */}
+                <div className="filter-bar">
+                  <button
+                    type="button"
+                    className={`filter-toggle-btn${insideHasActiveFilter || insideFiltersOpen ? ' has-active' : ''}`}
+                    style={{ height: '36px' }}
+                    onClick={() => {
+                      setInsideFiltersOpen((v) => !v);
+                      setInsideSortOpen(false);
+                    }}
+                  >
+                    <span>
+                      {insideHasActiveFilter ? `Filtry · ${OWNED_LABELS[insideFilter]}` : 'Filtry'}
+                    </span>
+                    {insideFiltersOpen ? <ChevronUpIcon size={18} /> : <ChevronDownIcon size={18} />}
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`pill-btn sort-btn${insideIsCustomSort ? ' has-active' : ''}`}
+                    style={{ height: '36px' }}
+                    onClick={() => {
+                      setInsideSortOpen((v) => !v);
+                      setInsideFiltersOpen(false);
+                    }}
+                  >
+                    {!insideIsCustomSort
+                      ? 'Sortuj'
+                      : insideTab === 'CARDS'
+                        ? INSIDE_SORT_LABELS[insideSort].short
+                        : INSIDE_SEALED_SORT_LABELS[insideSealedSort].short}
+                  </button>
+
+                  {insideSortOpen && (
+                    <div className="sort-menu">
+                      {insideTab === 'CARDS'
+                        ? (Object.keys(INSIDE_SORT_LABELS) as InsideSort[]).map((opt) => (
+                            <button
+                              key={opt}
+                              type="button"
+                              className={`sort-menu-item${insideSort === opt ? ' selected' : ''}`}
+                              onClick={() => {
+                                setManualInsideSort(opt);
+                                setInsideSortOpen(false);
+                              }}
+                            >
+                              {INSIDE_SORT_LABELS[opt].label}
+                            </button>
+                          ))
+                        : (Object.keys(INSIDE_SEALED_SORT_LABELS) as InsideSealedSort[]).map((opt) => (
+                            <button
+                              key={opt}
+                              type="button"
+                              className={`sort-menu-item${insideSealedSort === opt ? ' selected' : ''}`}
+                              onClick={() => {
+                                setManualInsideSealedSort(opt);
+                                setInsideSortOpen(false);
+                              }}
+                            >
+                              {INSIDE_SEALED_SORT_LABELS[opt].label}
+                            </button>
+                          ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Expandable ownership filter panel */}
+                <div className={`collapse-grid${insideFiltersOpen ? ' open' : ''}`}>
+                  <div className="collapse-inner">
+                    <div className="dropdown-panel" style={{ display: 'flex', gap: '8px' }}>
+                      {(['ALL', 'UNOWNED', 'OWNED'] as InsideOwnedFilter[]).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          className={`option-chip${insideFilter === f ? ' active' : ''}`}
+                          style={{ flex: 1 }}
+                          onClick={() => {
+                            setInsideFilter(f);
+                            setInsideFiltersOpen(false);
+                          }}
+                        >
+                          {OWNED_LABELS[f]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {insideTab === 'CARDS' ? (
+                  visibleInsideCards.length === 0 ? (
+                    <div className="vault-card" style={{ textAlign: 'center', padding: '24px 16px', fontSize: '13px', color: 'var(--text-secondary)' }}>
+                      {insideFilter === 'UNOWNED'
+                        ? 'Wszystkie karty z tego setu zostały zebrane!'
+                        : 'Brak kart pasujących do filtra.'}
+                    </div>
+                  ) : (
+                    <div className="grid-2">
+                      {visibleInsideCards.map((c) => {
+                        const qty = ownedCardQtyMap.get(c.cardId) ?? 0;
+                        const p = effectiveUnitPricePln(c, 'NORMAL', prefs.eurPlnRate, priceType);
+                        return (
+                          <button
+                            key={c.cardId}
+                            type="button"
+                            className="item-tile"
+                            onClick={() => onSelectTarget({ kind: 'card', card: c })}
+                          >
+                            <div className="item-thumb">
+                              <MediaImage path={c.imageUrl} alt={c.name} />
+                              {qty > 0 && <span className="badge-qty">×{qty}</span>}
+                            </div>
+                            <div className="item-name">{c.name}</div>
+                            <div className="item-sub">{c.displayNumber || c.localId}</div>
+                            <div className="item-price tabular" style={{ color: p != null ? 'var(--green)' : 'var(--text-muted)' }}>
+                              {p != null ? formatPln(p) : '—'}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : visibleInsideSealed.length === 0 ? (
+                  <div className="vault-card" style={{ textAlign: 'center', padding: '24px 16px', fontSize: '13px', color: 'var(--text-secondary)' }}>
+                    Brak produktów pasujących do filtra.
+                  </div>
+                ) : (
+                  <div className="grid-2">
+                    {visibleInsideSealed.map((s) => {
+                      const qty = ownedSealedQtyMap.get(s.sealedId) ?? 0;
+                      const p = sealedEffectiveUnitPricePln(s, prefs.eurPlnRate, priceType);
+                      return (
+                        <button
+                          key={s.sealedId}
+                          type="button"
+                          className="item-tile"
+                          onClick={() => onSelectTarget({ kind: 'sealed', sealed: s })}
+                        >
+                          <div className="item-thumb item-thumb--sealed">
+                            <MediaImage path={s.imageUrl} alt={s.name} />
+                            {qty > 0 && <span className="badge-qty">×{qty}</span>}
+                          </div>
+                          <div className="item-name">{s.name}</div>
+                          <div className="item-price tabular" style={{ color: p != null ? 'var(--green)' : 'var(--text-muted)' }}>
+                            {p != null ? formatPln(p) : '—'}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

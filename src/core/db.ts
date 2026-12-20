@@ -192,6 +192,17 @@ export const updateCardPricing = (cardId: string, p: PricingFields): Promise<num
 export const updateCardManualPricePln = (cardId: string, manualPricePln: number | null): Promise<number> =>
   db.cards_catalog.where('cardId').equals(cardId).modify({ manualPricePln });
 
+export async function updateCustomCardsSetMeta(
+  oldSetName: string,
+  newSetName: string,
+  newLanguage: string,
+): Promise<number> {
+  const oldLower = oldSetName.trim().toLowerCase();
+  return db.cards_catalog
+    .filter((c) => c.cardId.startsWith('custom_') && c.setName.trim().toLowerCase() === oldLower)
+    .modify({ setName: newSetName.trim(), language: newLanguage });
+}
+
 async function ownedCardIdSet(): Promise<Set<string>> {
   return new Set((await db.collection_items.orderBy('cardId').uniqueKeys()) as string[]);
 }
@@ -289,6 +300,7 @@ export const queryAllSnapshots = (): Promise<PortfolioSnapshotEntity[]> =>
   db.portfolio_snapshots.orderBy('dateKey').toArray();
 export const upsertSnapshot = (s: PortfolioSnapshotEntity): Promise<unknown> => db.portfolio_snapshots.put(s);
 export const upsertSnapshots = (s: PortfolioSnapshotEntity[]): Promise<unknown> => db.portfolio_snapshots.bulkPut(s);
+export const deleteSnapshotByDateKey = (dateKey: string): Promise<void> => db.portfolio_snapshots.delete(dateKey);
 export const clearSnapshots = (): Promise<void> => db.portfolio_snapshots.clear();
 
 // ───────────────────────── Sealed ─────────────────────────
@@ -337,6 +349,17 @@ export const upsertSealedProducts = (items: SealedProductEntity[]): Promise<unkn
 export const upsertSealedProduct = (item: SealedProductEntity): Promise<unknown> => db.sealed_products.put(item);
 export const updateSealedManualPricePln = (sealedId: string, manualPricePln: number | null): Promise<number> =>
   db.sealed_products.where('sealedId').equals(sealedId).modify({ manualPricePln });
+
+export async function updateCustomSealedSetMeta(
+  oldSetName: string,
+  newSetName: string,
+  newLanguage: string,
+): Promise<number> {
+  const oldLower = oldSetName.trim().toLowerCase();
+  return db.sealed_products
+    .filter((s) => s.sealedId.startsWith('custom_sealed_') && s.setName.trim().toLowerCase() === oldLower)
+    .modify({ setName: newSetName.trim(), language: newLanguage });
+}
 export async function deleteSealedByIds(ids: string[]): Promise<void> {
   const owned = await ownedSealedIdSet();
   await db.sealed_products.bulkDelete(ids.filter((id) => !owned.has(id)));

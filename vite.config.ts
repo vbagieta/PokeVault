@@ -12,12 +12,14 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['apple-touch-icon.png', 'fallback-logo.png'],
       manifest: {
-        name: 'PokeVault',
-        short_name: 'PokeVault',
+        name: 'PokéVault',
+        short_name: 'PokéVault',
         description: 'Kolekcja kart Pokémon TCG',
+        lang: 'pl',
         start_url: '/PokeVault/',
         scope: '/PokeVault/',
         display: 'standalone',
+        orientation: 'portrait',
         background_color: '#000000',
         theme_color: '#000000',
         icons: [
@@ -25,7 +27,19 @@ export default defineConfig({
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
         ],
       },
-      workbox: { globPatterns: ['**/*.{js,css,html,png,svg,webp}'] },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,png,svg,webp,webmanifest}'],
+        runtimeCaching: [
+          {
+            urlPattern: /^https:\/\/vbagieta\.github\.io\/cradmarket-prices\/prices\.json/i,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'pokevault-prices',
+              expiration: { maxEntries: 1, maxAgeSeconds: 24 * 60 * 60 },
+            },
+          },
+        ],
+      },
     }),
   ],
   test: { environment: 'node' },

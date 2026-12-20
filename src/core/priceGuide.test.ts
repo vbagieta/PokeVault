@@ -128,6 +128,61 @@ describe('price guide application', () => {
     expect(priceSyncStore.get().lastError?.guideError?.kind).toBe('network');
   });
 
+  it('parsePriceGuide supports compact cradmarket-prices format with embedded eur_pln', () => {
+    const compact = {
+      updated_at: '2026-12-20T14:00:32Z',
+      source_date: '2026-12-20T02:41:23+0100',
+      currency: 'EUR',
+      eur_pln: 4.447,
+      eur_pln_date: '2026-12-18',
+      fields: ['avg', 'low', 'trend', 'avg1', 'avg7', 'avg30'],
+      count: 3,
+      prices: {
+        '111': [1.5, 0.5, 1.2, 1.0, 1.4, 1.6],
+        '112': [null, null, null, null, null, 0.9],
+        '113': [0, 0, 0, 0, 0, 0],
+        '999': [10, 9, 9.5, null, null, null],
+      },
+    };
+    const r = parsePriceGuide(compact, new Set([111, 112, 113]));
+    expect([...r.pricesByProductId.keys()].sort()).toEqual([111, 112]);
+    expect(r.pricesByProductId.get(111)).toEqual({
+      idProduct: 111,
+      trendEur: 1.2,
+      trendHoloEur: null,
+      avg7Eur: 1.4,
+      lowEur: 0.5,
+      lowHoloEur: null,
+    });
+    expect(r.pricesByProductId.get(112)).toMatchObject({ trendEur: 0.9, avg7Eur: 0.9 });
+    expect(r.eurPlnRate).toBe(4.447);
+    expect(r.eurPlnDate).toBe('2026-12-18');
+    expect(r.createdAt).toBe('2026-12-20T14:00:32Z');
+  });
+
+  it('automatic sync uses embedded eur_pln from prices.json without calling NBP', async () => {
+    await seed();
+    const compact = {
+      updated_at: '2026-12-20T14:00:32Z',
+      eur_pln: 4.45,
+      eur_pln_date: '2026-12-18',
+      fields: ['avg', 'low', 'trend', 'avg1', 'avg7', 'avg30'],
+      prices: {
+        '111': [1.5, 0.5, 1.2, 1.0, 1.4, 1.6],
+        '900': [45, 40, 42, null, 44, null],
+      },
+    };
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('nbp.pl')) throw new Error('NBP should not be called when eur_pln is embedded');
+      return new Response(JSON.stringify(compact), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const res = await syncCollectionPricesAndRecordSnapshot(true);
+    expect(res).toMatchObject({ ok: true, value: { pricedCount: 2, eurPlnRate: 4.45 } });
+    expect(prefsStore.get().eurPlnRate).toBe(4.45);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('automatic sync success uses NBP rate and guide', async () => {
     await seed();
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {

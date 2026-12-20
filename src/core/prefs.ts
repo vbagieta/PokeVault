@@ -1,10 +1,28 @@
 /**
- * Preferences (port of VaultPreferences.kt) backed by localStorage.
- * Use `prefsStore` + `useVaultPrefs()` in UI, `setXxx` functions to mutate.
+ * Preferences (port of VaultPreferences.kt v1.6.2) backed by localStorage.
  */
 import { createStore, useStore } from './store';
 import { CARD_LANGUAGES, CARD_LANGUAGE_INFO, DEFAULT_EUR_PLN_RATE, type CardLanguage } from './models';
 import type { InstalledModuleMeta } from './types';
+
+export interface CustomSetEntry {
+  name: string;
+  language: 'en' | 'ja' | 'zh';
+}
+
+export const customSetBadge = (entry: CustomSetEntry): string => {
+  const l = entry.language.toLowerCase();
+  if (l === 'ja' || l === 'jp') return 'JP';
+  if (l === 'zh' || l === 'cn') return 'ZH';
+  return 'EN';
+};
+
+export const normalizeCustomLang = (raw: string): 'en' | 'ja' | 'zh' => {
+  const l = raw.trim().toLowerCase();
+  if (l === 'ja' || l === 'jp' || l === 'japanese') return 'ja';
+  if (l === 'zh' || l === 'cn' || l === 'chinese') return 'zh';
+  return 'en';
+};
 
 export interface VaultPrefs {
   enabledLanguages: CardLanguage[];
@@ -20,8 +38,12 @@ export interface VaultPrefs {
   lastSnapshotDateKey: string;
   hiddenSetIds: string[];
   customRarityOrder: string[];
-  /** CardSortMode name chosen by the UI (free string, default "DEFAULT") */
   defaultCollectionSort: string;
+  defaultCollectionSealedSort: string;
+  defaultSetCardsSort: string;
+  defaultSetSealedSort: string;
+  hideUnmappedSealed: boolean;
+  customSets: CustomSetEntry[];
   /** CardmarketPriceType name: "TREND" | "AVG" | "LOW" */
   priceMetricMode: string;
 }
@@ -41,12 +63,16 @@ export const DEFAULT_PREFS: VaultPrefs = {
   hiddenSetIds: [],
   customRarityOrder: [],
   defaultCollectionSort: 'DEFAULT',
+  defaultCollectionSealedSort: 'DEFAULT',
+  defaultSetCardsSort: 'NUMBER',
+  defaultSetSealedSort: 'DEFAULT',
+  hideUnmappedSealed: true,
+  customSets: [],
   priceMetricMode: 'TREND',
 };
 
 const STORAGE_KEY = 'pokevault_prefs';
 
-// localStorage with in-memory fallback (tests / private mode)
 const memoryStorage = new Map<string, string>();
 const storage = {
   getItem(k: string): string | null {
@@ -78,6 +104,26 @@ const storage = {
   },
 };
 
+function sanitizeCustomSets(raw: unknown): CustomSetEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: CustomSetEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      name,
+      language: normalizeCustomLang(typeof rec.language === 'string' ? rec.language : 'en'),
+    });
+  }
+  return out;
+}
+
 function sanitize(raw: Partial<VaultPrefs> | null | undefined): VaultPrefs {
   const r = raw ?? {};
   const langs = Array.isArray(r.enabledLanguages)
@@ -102,6 +148,11 @@ function sanitize(raw: Partial<VaultPrefs> | null | undefined): VaultPrefs {
     hiddenSetIds: strArr(r.hiddenSetIds),
     customRarityOrder: strArr(r.customRarityOrder),
     defaultCollectionSort: str(r.defaultCollectionSort, 'DEFAULT') || 'DEFAULT',
+    defaultCollectionSealedSort: str(r.defaultCollectionSealedSort, 'DEFAULT') || 'DEFAULT',
+    defaultSetCardsSort: str(r.defaultSetCardsSort, 'NUMBER') || 'NUMBER',
+    defaultSetSealedSort: str(r.defaultSetSealedSort, 'DEFAULT') || 'DEFAULT',
+    hideUnmappedSealed: bool(r.hideUnmappedSealed, true),
+    customSets: sanitizeCustomSets(r.customSets),
     priceMetricMode: str(r.priceMetricMode, 'TREND') || 'TREND',
   };
 }
@@ -125,7 +176,6 @@ function update(patch: (p: VaultPrefs) => Partial<VaultPrefs>): void {
   });
 }
 
-/** Test helper: reset prefs to defaults (also clears persisted copy). */
 export function resetPrefsForTests(): void {
   storage.removeItem(STORAGE_KEY);
   prefsStore.set({ ...DEFAULT_PREFS });
@@ -133,14 +183,12 @@ export function resetPrefsForTests(): void {
 
 export const getPrefs = (): VaultPrefs => prefsStore.get();
 
-/** Hook: current preferences (re-renders on change). Optional selector for fine-grained updates. */
 export function useVaultPrefs(): VaultPrefs;
 export function useVaultPrefs<S>(selector: (p: VaultPrefs) => S): S;
 export function useVaultPrefs<S>(selector?: (p: VaultPrefs) => S): VaultPrefs | S {
   return selector ? useStore(prefsStore, selector) : useStore(prefsStore);
 }
 
-// Derived helpers (VaultPrefsSnapshot members)
 export function orderedEnabledLanguages(p: VaultPrefs = prefsStore.get()): CardLanguage[] {
   const l = CARD_LANGUAGES.filter((x) => p.enabledLanguages.includes(x));
   return l.length > 0 ? l : ['ENGLISH'];
@@ -152,7 +200,6 @@ export const singleEnabledLanguage = (p: VaultPrefs = prefsStore.get()): CardLan
 export const enabledApiLanguages = (p: VaultPrefs = prefsStore.get()): string[] =>
   orderedEnabledLanguages(p).flatMap((l) => CARD_LANGUAGE_INFO[l].apiLanguages);
 
-// Mutations
 export function setEnabledLanguages(languages: Iterable<CardLanguage>): void {
   const set = new Set(languages);
   const sanitized = CARD_LANGUAGES.filter((l) => set.has(l));
@@ -200,10 +247,110 @@ export function setCustomRarityOrder(order: string[]): void {
 export const setDefaultCollectionSort = (sortName: string): void =>
   update(() => ({ defaultCollectionSort: sortName.trim() || 'DEFAULT' }));
 
+export const setDefaultCollectionSealedSort = (sortName: string): void =>
+  update(() => ({ defaultCollectionSealedSort: sortName.trim() || 'DEFAULT' }));
+
+export const setDefaultSetCardsSort = (sortName: string): void =>
+  update(() => ({ defaultSetCardsSort: sortName.trim() || 'NUMBER' }));
+
+export const setDefaultSetSealedSort = (sortName: string): void =>
+  update(() => ({ defaultSetSealedSort: sortName.trim() || 'DEFAULT' }));
+
+export const setHideUnmappedSealed = (hide: boolean): void =>
+  update(() => ({ hideUnmappedSealed: hide }));
+
 export const setPriceMetricMode = (modeName: string): void =>
   update(() => ({ priceMetricMode: modeName.trim() || 'TREND' }));
 
-/** Recompute database counters from the full installed-module list (used by importer / delete). */
+export function addCustomSetPref(name: string, language: string): void {
+  const cleanName = name.trim();
+  if (!cleanName) return;
+  const lang = normalizeCustomLang(language);
+  update((p) => {
+    if (p.customSets.some((e) => e.name.toLowerCase() === cleanName.toLowerCase())) return {};
+    return { customSets: [...p.customSets, { name: cleanName, language: lang }] };
+  });
+}
+
+export function removeCustomSetPref(name: string): void {
+  const clean = name.trim().toLowerCase();
+  update((p) => ({
+    customSets: p.customSets.filter((e) => e.name.toLowerCase() !== clean),
+  }));
+}
+
+export function updateCustomSetPref(oldName: string, newName: string, newLanguage: string): void {
+  const cleanOld = oldName.trim().toLowerCase();
+  const cleanNew = newName.trim();
+  if (!cleanNew) return;
+  const lang = normalizeCustomLang(newLanguage);
+  update((p) => ({
+    customSets: p.customSets.map((e) =>
+      e.name.toLowerCase() === cleanOld ? { name: cleanNew, language: lang } : e,
+    ),
+  }));
+}
+
+export function restorePrefsFromBackup(opts: {
+  enabledLanguages?: CardLanguage[] | null;
+  eurPlnRate?: number | null;
+  dailyPriceSnapshotsEnabled?: boolean | null;
+  hiddenSetIds?: string[] | null;
+  customRarityOrder?: string[] | null;
+  defaultCollectionSort?: string | null;
+  defaultCollectionSealedSort?: string | null;
+  defaultSetCardsSort?: string | null;
+  defaultSetSealedSort?: string | null;
+  hideUnmappedSealed?: boolean | null;
+  priceMetricMode?: string | null;
+  customSets: CustomSetEntry[];
+  replaceExisting: boolean;
+}): void {
+  update((p) => {
+    const patch: Partial<VaultPrefs> = {};
+    if (opts.enabledLanguages && opts.enabledLanguages.length > 0) {
+      patch.enabledLanguages = CARD_LANGUAGES.filter((l) => opts.enabledLanguages!.includes(l));
+    }
+    if (opts.eurPlnRate != null && opts.eurPlnRate >= 2.5 && opts.eurPlnRate <= 8.0) {
+      patch.eurPlnRate = opts.eurPlnRate;
+    }
+    if (opts.dailyPriceSnapshotsEnabled != null) {
+      patch.dailyPriceSnapshotsEnabled = opts.dailyPriceSnapshotsEnabled;
+    }
+    if (opts.hiddenSetIds != null) {
+      patch.hiddenSetIds = opts.hiddenSetIds;
+    }
+    if (opts.customRarityOrder != null) {
+      patch.customRarityOrder = opts.customRarityOrder;
+    }
+    if (opts.defaultCollectionSort && opts.defaultCollectionSort.trim()) {
+      patch.defaultCollectionSort = opts.defaultCollectionSort.trim();
+    }
+    if (opts.defaultCollectionSealedSort && opts.defaultCollectionSealedSort.trim()) {
+      patch.defaultCollectionSealedSort = opts.defaultCollectionSealedSort.trim();
+    }
+    if (opts.defaultSetCardsSort && opts.defaultSetCardsSort.trim()) {
+      patch.defaultSetCardsSort = opts.defaultSetCardsSort.trim();
+    }
+    if (opts.defaultSetSealedSort && opts.defaultSetSealedSort.trim()) {
+      patch.defaultSetSealedSort = opts.defaultSetSealedSort.trim();
+    }
+    if (opts.hideUnmappedSealed != null) {
+      patch.hideUnmappedSealed = opts.hideUnmappedSealed;
+    }
+    if (opts.priceMetricMode && opts.priceMetricMode.trim()) {
+      patch.priceMetricMode = opts.priceMetricMode.trim();
+    }
+    if (opts.customSets.length > 0 || opts.replaceExisting) {
+      const merged = opts.replaceExisting
+        ? sanitizeCustomSets(opts.customSets)
+        : sanitizeCustomSets([...p.customSets, ...opts.customSets]);
+      patch.customSets = merged;
+    }
+    return patch;
+  });
+}
+
 export function applyInstalledModulesToPrefs(modules: InstalledModuleMeta[], lastImportedAtMillis?: number): void {
   update((p) => ({
     databaseImported: modules.length > 0,

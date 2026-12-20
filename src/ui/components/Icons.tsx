@@ -25,7 +25,10 @@ function Svg({ size = 20, className, children }: IconProps & { children: JSX.Ele
 }
 
 export const ArrowBackIcon = (p: IconProps) => (
-  <Svg {...p}><path d="M15 18l-6-6 6-6" /></Svg>
+  <Svg {...p}>
+    <path d="M19 12H5" />
+    <path d="M12 19l-7-7 7-7" />
+  </Svg>
 );
 
 export const SettingsIcon = (p: IconProps) => (
@@ -96,12 +99,59 @@ export const MinusIcon = (p: IconProps) => (
   <Svg {...p}><path d="M5 12h14" /></Svg>
 );
 
-export const TrashIcon = (p: IconProps) => (
+export const EditIcon = (p: IconProps) => (
   <Svg {...p}>
-    <path d="M3 6h18" />
-    <path d="M8 6V4h8v2" />
-    <path d="M6 6l1 14h10l1-14" />
+    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
   </Svg>
+);
+
+export const ListIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <line x1="8" y1="6" x2="21" y2="6" />
+    <line x1="8" y1="12" x2="21" y2="12" />
+    <line x1="8" y1="18" x2="21" y2="18" />
+    <line x1="3" y1="6" x2="3.01" y2="6" />
+    <line x1="3" y1="12" x2="3.01" y2="12" />
+    <line x1="3" y1="18" x2="3.01" y2="18" />
+  </Svg>
+);
+
+export const RefreshIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <polyline points="23 4 23 10 17 10" />
+    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+  </Svg>
+);
+
+export const DownloadIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <polyline points="7 10 12 15 17 10" />
+    <line x1="12" y1="15" x2="12" y2="3" />
+  </Svg>
+);
+
+export const UploadIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <polyline points="17 8 12 3 7 8" />
+    <line x1="12" y1="3" x2="12" y2="15" />
+  </Svg>
+);
+
+/** Unified Material Symbols Outlined "delete" trash icon (matches Android VaultIcons.DeleteOutlined). */
+export const TrashIcon = ({ size = 20, className }: IconProps) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 -960 960 960"
+    fill="currentColor"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M280-120q-33 0-56.5-23.5T200-200v-520h-40v-80h200v-40h240v40h200v80h-40v520q0 33-23.5 56.5T680-120H280Zm400-600H280v520h400v-520ZM360-280h80v-360h-80v360Zm160 0h80v-360h-80v360ZM280-720v520-520Z" />
+  </svg>
 );
 
 export const ExternalLinkIcon = (p: IconProps) => (

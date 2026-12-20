@@ -9,6 +9,7 @@ import {
   addSealedToCollection,
   buildBackupPayload,
   clearCollection,
+  deleteSnapshot,
   exportBackupJson,
   importBackupJson,
   queryChartPoints,
@@ -89,15 +90,28 @@ describe('backup', () => {
     expect(count).toBe(4);
     expect(filename).toMatch(/^pokevault_backup_\d{4}-\d{2}-\d{2}\.json$/);
 
-    // schema check
+    // schema check (v4: no images, includes customSets & preferences)
     const parsed = JSON.parse(json);
-    expect(Object.keys(parsed)).toEqual(['schemaVersion', 'app', 'exportedAt', 'eurPlnRate', 'items', 'sealedItems', 'snapshots']);
-    expect(parsed.schemaVersion).toBe(3);
+    expect(Object.keys(parsed)).toEqual([
+      'schemaVersion',
+      'app',
+      'exportedAt',
+      'eurPlnRate',
+      'items',
+      'sealedItems',
+      'snapshots',
+      'customSets',
+      'preferences',
+    ]);
+    expect(parsed.schemaVersion).toBe(4);
     expect(parsed.app).toBe('PokeVault');
     expect(parsed.eurPlnRate).toBe(4.5);
+    expect(parsed.preferences).toMatchObject({ eurPlnRate: 4.5, hideUnmappedSealed: true });
+    expect(Array.isArray(parsed.customSets)).toBe(true);
     const item0 = parsed.items.find((i: { cardId: string }) => i.cardId === 'ja:1');
     expect(item0.apiCardId).toBe('1'); // effectiveApiCardId strips the "ja:" scope
-    expect('imageUrl' in item0).toBe(false); // nulls omitted like Moshi
+    expect('imageUrl' in item0).toBe(false); // imageUrl: null omitted like Moshi
+    expect('imageUrl' in parsed.items.find((i: { cardId: string }) => i.cardId === 'sv1-001')).toBe(false);
     expect(json).toContain('\n  "items": [');
     expect(Object.keys(parsed.items[0])).toEqual([
       'cardId', 'setId', 'setName', 'localId', 'setCardCount', 'displayNumber', 'name', 'rarity', 'category', 'imageUrl',
@@ -105,7 +119,7 @@ describe('backup', () => {
       'manualPricePln', 'cardmarketProductId', 'variant', 'condition', 'quantity', 'purchasePricePln', 'addedAt', 'language', 'apiCardId',
     ].filter((k) => k in parsed.items[0]));
 
-    // wipe and re-import
+    // wipe and re-import (backup omits images; existing local catalog images are preserved when not wiped)
     await clearCollection();
     await Promise.all([db.cards_catalog.clear(), db.sealed_products.clear()]);
     const res = await importBackupJson(json, true);
@@ -116,7 +130,7 @@ describe('backup', () => {
     const sv = grouped.find((g) => g.card.cardId === 'sv1-001')!;
     expect(sv.totalQuantity).toBe(3);
     expect(sv.entries.map((e) => e.item.variant).sort()).toEqual(['HOLO', 'NORMAL']);
-    expect(sv.card).toMatchObject({ trendEur: 2, trendHoloEur: 4, avg7Eur: 1.8, lowEur: 1, lowHoloEur: 3, cardmarketProductId: 111, imageUrl: 'modules/x/1.webp' });
+    expect(sv.card).toMatchObject({ trendEur: 2, trendHoloEur: 4, avg7Eur: 1.8, lowEur: 1, lowHoloEur: 3, cardmarketProductId: 111, imageUrl: null });
     expect(grouped.find((g) => g.card.cardId === 'ja:1')!.card.manualPricePln).toBe(20);
     const after = await queryPortfolioSummary();
     expect(after.totalValuePln).toBeCloseTo(before.totalValuePln);
@@ -140,5 +154,19 @@ describe('backup', () => {
     expect((await db.cards_catalog.get('sv1-001'))!.imageUrl).toBe('modules/sv/images/001.webp');
     await importBackupJson(ANDROID_BACKUP, true);
     expect(await db.collection_items.count()).toBe(1);
+  });
+
+  it('deleteSnapshot keeps today snapshot and removes older snapshots', async () => {
+    const todayKey = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    const today = `${todayKey.getFullYear()}-${p(todayKey.getMonth() + 1)}-${p(todayKey.getDate())}`;
+    await db.portfolio_snapshots.bulkPut([
+      { dateKey: '2025-01-01', totalValuePln: 10, totalValueEur: 2.3, totalCostPln: 5, eurPlnRate: 4.3, totalCardsCount: 1, recordedAt: 1 },
+      { dateKey: today, totalValuePln: 20, totalValueEur: 4.6, totalCostPln: 10, eurPlnRate: 4.3, totalCardsCount: 2, recordedAt: 2 },
+    ]);
+    await deleteSnapshot(today);
+    expect(await db.portfolio_snapshots.get(today)).toBeTruthy();
+    await deleteSnapshot('2025-01-01');
+    expect(await db.portfolio_snapshots.get('2025-01-01')).toBeUndefined();
   });
 });

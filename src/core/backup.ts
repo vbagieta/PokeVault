@@ -72,6 +72,25 @@ export interface BackupSnapshotDto {
   recordedAt: number;
 }
 
+export interface BackupCustomSetDto {
+  name: string;
+  language: string;
+}
+
+export interface BackupPreferencesDto {
+  enabledLanguages?: string[];
+  eurPlnRate?: number;
+  dailyPriceSnapshotsEnabled?: boolean;
+  hiddenSetIds?: string[];
+  customRarityOrder?: string[];
+  defaultCollectionSort?: string;
+  defaultCollectionSealedSort?: string;
+  defaultSetCardsSort?: string;
+  defaultSetSealedSort?: string;
+  hideUnmappedSealed?: boolean;
+  priceMetricMode?: string;
+}
+
 export interface BackupPayloadDto {
   schemaVersion: number;
   app: string;
@@ -80,6 +99,8 @@ export interface BackupPayloadDto {
   items: BackupCollectionItemDto[];
   sealedItems: BackupSealedItemDto[];
   snapshots: BackupSnapshotDto[];
+  customSets?: BackupCustomSetDto[];
+  preferences?: BackupPreferencesDto | null;
 }
 
 /** Moshi-like serialisation: nulls omitted, 2-space indent. */
@@ -179,14 +200,43 @@ export function deserializeBackup(json: string): BackupPayloadDto | null {
         recordedAt: reqNum(x, 'recordedAt'),
       };
     });
+    const customSets = arr(root.customSets)
+      .filter(isObj)
+      .map((x) => ({
+        name: optStr(x, 'name', '').trim(),
+        language: optStr(x, 'language', 'en'),
+      }))
+      .filter((x) => x.name.length > 0);
+    const rawPrefs = isObj(root.preferences) ? root.preferences : null;
+    const preferences: BackupPreferencesDto | null = rawPrefs
+      ? {
+          enabledLanguages: arr(rawPrefs.enabledLanguages).filter((v): v is string => typeof v === 'string'),
+          eurPlnRate: nullNum(rawPrefs, 'eurPlnRate') ?? undefined,
+          dailyPriceSnapshotsEnabled:
+            typeof rawPrefs.dailyPriceSnapshotsEnabled === 'boolean'
+              ? rawPrefs.dailyPriceSnapshotsEnabled
+              : undefined,
+          hiddenSetIds: arr(rawPrefs.hiddenSetIds).filter((v): v is string => typeof v === 'string'),
+          customRarityOrder: arr(rawPrefs.customRarityOrder).filter((v): v is string => typeof v === 'string'),
+          defaultCollectionSort: optStr(rawPrefs, 'defaultCollectionSort', '') || undefined,
+          defaultCollectionSealedSort: optStr(rawPrefs, 'defaultCollectionSealedSort', '') || undefined,
+          defaultSetCardsSort: optStr(rawPrefs, 'defaultSetCardsSort', '') || undefined,
+          defaultSetSealedSort: optStr(rawPrefs, 'defaultSetSealedSort', '') || undefined,
+          hideUnmappedSealed:
+            typeof rawPrefs.hideUnmappedSealed === 'boolean' ? rawPrefs.hideUnmappedSealed : undefined,
+          priceMetricMode: optStr(rawPrefs, 'priceMetricMode', '') || undefined,
+        }
+      : null;
     return {
-      schemaVersion: optNum(root, 'schemaVersion', 3),
+      schemaVersion: optNum(root, 'schemaVersion', 4),
       app: optStr(root, 'app', 'PokeVault'),
       exportedAt: optNum(root, 'exportedAt', Date.now()),
       eurPlnRate: optNum(root, 'eurPlnRate', 4.3),
       items,
       sealedItems,
       snapshots,
+      customSets,
+      preferences,
     };
   } catch {
     return null;

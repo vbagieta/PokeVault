@@ -17,6 +17,8 @@ import {
   CARD_LANGUAGES,
   effectiveApiCardId,
   isChineseLanguage,
+  isCustomCard,
+  isCustomSealed,
   isPhysicalSet,
   parseCardmarketPriceType,
   sortedPrintVariants,
@@ -34,7 +36,10 @@ import {
   clearDatabaseImportedPrefs,
   orderedEnabledLanguages,
   prefsStore,
+  restorePrefsFromBackup,
+  updateCustomSetPref,
   updatePriceSyncMeta,
+  normalizeCustomLang,
 } from './prefs';
 import * as importer from './importer';
 import type { ImportProgress, ModuleImportStats, ZipInput } from './importer';
@@ -146,12 +151,14 @@ export async function getSiblingPrintVariants(card: CardCatalogEntity): Promise<
   return siblings.length > 0 ? siblings : [card];
 }
 
-/** Collection rows (zh filtered) – raw input for grouped views / summary. */
+/** Collection rows – preserves custom_ / custom_sealed_ items even in ZH language. */
 export async function queryCollectionRows(): Promise<CollectionItemWithCard[]> {
-  return (await dao.queryCollectionWithCards()).filter((r) => notChinese(r.card.language));
+  return (await dao.queryCollectionWithCards()).filter((r) => isCustomCard(r.card) || notChinese(r.card.language));
 }
 export async function querySealedCollectionRows(): Promise<SealedCollectionItemWithProduct[]> {
-  return (await dao.querySealedCollectionWithProducts()).filter((r) => notChinese(r.sealed.language));
+  return (await dao.querySealedCollectionWithProducts()).filter(
+    (r) => isCustomSealed(r.sealed) || notChinese(r.sealed.language),
+  );
 }
 export async function queryGroupedCollection(): Promise<GroupedCollectionCard[]> {
   return buildGroupedCards(await queryCollectionRows());
@@ -415,11 +422,12 @@ export function syncCollectionPricesAndRecordSnapshot(forceAll = false): Promise
   syncInFlight = (async (): Promise<PriceSyncResult> => {
     try {
       const prefs = prefsStore.get();
-      const liveRate = await liveRateOrSaved();
+      const savedRate = prefs.eurPlnRate >= 2.5 && prefs.eurPlnRate <= 8.0 ? prefs.eurPlnRate : 4.3;
       const ids = await allProductIds();
       const now = Date.now();
       const todayKey = localDateKey();
       if (ids.all.size === 0) {
+        const liveRate = (await fetchEurPlnRate()) ?? savedRate;
         updatePriceSyncMeta({ eurPlnRate: liveRate, syncedAtMillis: now, snapshotDateKey: todayKey });
         await recordTodaySnapshot(liveRate);
         priceSyncStore.set({ running: false, lastError: null, manualFileSuggested: false });
@@ -429,7 +437,7 @@ export function syncCollectionPricesAndRecordSnapshot(forceAll = false): Promise
       if (!res.ok) {
         const message =
           res.error.kind === 'network'
-            ? 'Nie udało się pobrać pliku cen Cardmarket. Możesz wczytać go ręcznie z pliku.'
+            ? 'Nie udało się pobrać aktualnych cen. Sprawdź połączenie z internetem.'
             : res.error.message;
         priceSyncStore.set({
           running: false,
@@ -438,6 +446,7 @@ export function syncCollectionPricesAndRecordSnapshot(forceAll = false): Promise
         });
         return { ok: false, error: message, guideError: res.error };
       }
+      const liveRate = res.value.eurPlnRate ?? (await fetchEurPlnRate()) ?? savedRate;
       const pricedCount = await applyPriceGuideResult(res.value, ids.cards, ids.sealed, now);
       updatePriceSyncMeta({
         eurPlnRate: liveRate,
@@ -475,8 +484,8 @@ export async function importPriceGuideFromFile(file: Blob): Promise<PriceSyncRes
     }
     const ids = await allProductIds();
     const now = Date.now();
-    const liveRate = await liveRateOrSaved();
     if (ids.all.size === 0) {
+      const liveRate = await liveRateOrSaved();
       updatePriceSyncMeta({ eurPlnRate: liveRate, syncedAtMillis: now, snapshotDateKey: localDateKey() });
       await recordTodaySnapshot(liveRate);
       return { ok: true, value: { checkedCount: 0, pricedCount: 0, eurPlnRate: liveRate } };
@@ -488,6 +497,7 @@ export async function importPriceGuideFromFile(file: Blob): Promise<PriceSyncRes
       const err: PriceGuideError = { kind: 'parse', message: e instanceof Error ? e.message : String(e) };
       return { ok: false, error: err.message, guideError: err };
     }
+    const liveRate = guide.eurPlnRate ?? (await liveRateOrSaved());
     const pricedCount = await applyPriceGuideResult(guide, ids.cards, ids.sealed, now);
     updatePriceSyncMeta({
       eurPlnRate: liveRate,
@@ -736,20 +746,243 @@ export async function clearCollection(): Promise<void> {
   await resetSpotlight();
 }
 
+// ───────────────────────── Custom cards, products & sets ─────────────────────────
+
+async function saveCustomImageBlob(id: string, file: Blob): Promise<string> {
+  const path = `custom/${id}`;
+  await db.media.put({ path, moduleId: '__custom__', blob: file });
+  clearImageCache();
+  return path;
+}
+
+export interface CustomCardInput {
+  name: string;
+  setName: string;
+  number: string;
+  imageFile: Blob | null;
+  cardmarketId: number | null;
+  manualPricePln: number | null;
+  purchasePricePln: number | null;
+  language: string;
+  variant: CardVariant;
+  rarity: string;
+}
+
+export interface CustomProductInput {
+  name: string;
+  setName: string;
+  imageFile: Blob | null;
+  cardmarketId: number | null;
+  manualPricePln: number | null;
+  purchasePricePln: number | null;
+  language: string;
+}
+
+export async function addCustomCardToCollection(input: CustomCardInput): Promise<Result<CardCatalogEntity>> {
+  try {
+    const cleanName = input.name.trim();
+    if (!cleanName) return fail('Podaj nazwę karty.');
+    const cleanSetName = input.setName.trim() || 'Custom';
+    const cleanLang = normalizeCustomLang(input.language);
+    const cleanRarity = input.rarity.trim() || 'Custom';
+    const cardId = `custom_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const imageUrl = input.imageFile ? await saveCustomImageBlob(cardId, input.imageFile) : null;
+    const parts = importer.parseCardNumber(input.number, 0);
+
+    const entity: CardCatalogEntity = {
+      cardId,
+      setId: 'CUSTOM',
+      setName: cleanSetName,
+      localId: parts.localId,
+      setCardCount: parts.setCardCount,
+      displayNumber: parts.displayNumber,
+      name: cleanName,
+      rarity: cleanRarity,
+      category: 'Pokemon',
+      imageUrl,
+      hasNormal: true,
+      hasHolo: true,
+      hasReverse: true,
+      hasFirstEdition: false,
+      trendEur: null,
+      trendHoloEur: null,
+      avg7Eur: null,
+      lowEur: null,
+      lowHoloEur: null,
+      cardmarketUpdated: null,
+      priceUpdatedAt: 0,
+      manualPricePln: input.manualPricePln != null && input.manualPricePln > 0 ? input.manualPricePln : null,
+      language: cleanLang,
+      apiCardId: cardId,
+      cardmarketProductId: input.cardmarketId != null && input.cardmarketId > 0 ? input.cardmarketId : null,
+    };
+
+    await dao.upsertCard(entity);
+    await dao.insertCollectionItem({
+      cardId: entity.cardId,
+      variant: input.variant,
+      condition: 'NM',
+      quantity: 1,
+      purchasePricePln: Math.max(0, input.purchasePricePln ?? 0),
+      addedAt: Date.now(),
+    });
+    const finalEntity =
+      entity.cardmarketProductId != null ? await refreshPriceForCard(entity, true) : entity;
+    await recordTodaySnapshot();
+    spotlightStore.set(null);
+    return ok(finalEntity);
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function updateCustomCard(
+  existingCard: CardCatalogEntity,
+  input: Omit<CustomCardInput, 'purchasePricePln' | 'variant'>,
+): Promise<Result<CardCatalogEntity>> {
+  try {
+    const cleanName = input.name.trim();
+    if (!cleanName) return fail('Podaj nazwę karty.');
+    const cleanSetName = input.setName.trim() || 'Custom';
+    const cleanLang = normalizeCustomLang(input.language);
+    const cleanRarity = input.rarity.trim() || 'Custom';
+    const imageUrl = input.imageFile
+      ? await saveCustomImageBlob(existingCard.cardId, input.imageFile)
+      : existingCard.imageUrl;
+    const parts = importer.parseCardNumber(input.number, 0);
+
+    const updated: CardCatalogEntity = {
+      ...existingCard,
+      name: cleanName,
+      setName: cleanSetName,
+      localId: parts.localId,
+      setCardCount: parts.setCardCount,
+      displayNumber: parts.displayNumber,
+      rarity: cleanRarity,
+      imageUrl,
+      language: cleanLang,
+      cardmarketProductId: input.cardmarketId != null && input.cardmarketId > 0 ? input.cardmarketId : null,
+      manualPricePln: input.manualPricePln != null && input.manualPricePln > 0 ? input.manualPricePln : null,
+    };
+    await dao.upsertCard(updated);
+    const finalEntity =
+      updated.cardmarketProductId != null && updated.cardmarketProductId !== existingCard.cardmarketProductId
+        ? await refreshPriceForCard(updated, true)
+        : updated;
+    await recordTodaySnapshot();
+    return ok(finalEntity);
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function addCustomProductToCollection(
+  input: CustomProductInput,
+): Promise<Result<SealedProductEntity>> {
+  try {
+    const cleanName = input.name.trim();
+    if (!cleanName) return fail('Podaj nazwę produktu.');
+    const cleanSetName = input.setName.trim() || 'Custom';
+    const cleanLang = normalizeCustomLang(input.language);
+    const sealedId = `custom_sealed_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const imageUrl = input.imageFile ? await saveCustomImageBlob(sealedId, input.imageFile) : null;
+
+    const entity: SealedProductEntity = {
+      sealedId,
+      setId: 'CUSTOM',
+      setName: cleanSetName,
+      setCode: 'CUSTOM',
+      name: cleanName,
+      imageUrl,
+      manualPricePln: input.manualPricePln != null && input.manualPricePln > 0 ? input.manualPricePln : null,
+      language: cleanLang,
+      cardmarketProductId: input.cardmarketId != null && input.cardmarketId > 0 ? input.cardmarketId : null,
+      trendEur: null,
+      avg7Eur: null,
+      lowEur: null,
+      priceUpdatedAt: 0,
+    };
+    await dao.upsertSealedProduct(entity);
+    await dao.insertSealedCollectionItem({
+      sealedId: entity.sealedId,
+      condition: 'NM',
+      quantity: 1,
+      purchasePricePln: Math.max(0, input.purchasePricePln ?? 0),
+      addedAt: Date.now(),
+    });
+    const finalEntity =
+      entity.cardmarketProductId != null ? await refreshPriceForSealed(entity, true) : entity;
+    await recordTodaySnapshot();
+    return ok(finalEntity);
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function updateCustomProduct(
+  existingSealed: SealedProductEntity,
+  input: Omit<CustomProductInput, 'purchasePricePln'>,
+): Promise<Result<SealedProductEntity>> {
+  try {
+    const cleanName = input.name.trim();
+    if (!cleanName) return fail('Podaj nazwę produktu.');
+    const cleanSetName = input.setName.trim() || 'Custom';
+    const cleanLang = normalizeCustomLang(input.language);
+    const imageUrl = input.imageFile
+      ? await saveCustomImageBlob(existingSealed.sealedId, input.imageFile)
+      : existingSealed.imageUrl;
+
+    const updated: SealedProductEntity = {
+      ...existingSealed,
+      name: cleanName,
+      setName: cleanSetName,
+      imageUrl,
+      language: cleanLang,
+      cardmarketProductId: input.cardmarketId != null && input.cardmarketId > 0 ? input.cardmarketId : null,
+      manualPricePln: input.manualPricePln != null && input.manualPricePln > 0 ? input.manualPricePln : null,
+    };
+    await dao.upsertSealedProduct(updated);
+    const finalEntity =
+      updated.cardmarketProductId != null && updated.cardmarketProductId !== existingSealed.cardmarketProductId
+        ? await refreshPriceForSealed(updated, true)
+        : updated;
+    await recordTodaySnapshot();
+    return ok(finalEntity);
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function updateCustomSet(oldName: string, newName: string, newLanguage: string): Promise<void> {
+  const cleanOld = oldName.trim();
+  const cleanNew = newName.trim();
+  if (!cleanOld || !cleanNew) return;
+  const cleanLang = normalizeCustomLang(newLanguage);
+  updateCustomSetPref(cleanOld, cleanNew, cleanLang);
+  await dao.updateCustomCardsSetMeta(cleanOld, cleanNew, cleanLang);
+  await dao.updateCustomSealedSetMeta(cleanOld, cleanNew, cleanLang);
+}
+
 // ───────────────────────── Snapshots ─────────────────────────
+
+export async function deleteSnapshot(dateKey: string): Promise<void> {
+  if (dateKey === localDateKey()) return;
+  await dao.deleteSnapshotByDateKey(dateKey);
+}
 
 export async function ensureTodaySnapshotIfHasCards(): Promise<void> {
   if ((await dao.getOwnedCardIds()).length > 0) await recordTodaySnapshot();
 }
 
-/** Upsert today's portfolio snapshot (uses TREND price type like Android). */
+/** Upsert today's portfolio snapshot using user's configured priceMetricMode. */
 export async function recordTodaySnapshot(overrideRate?: number | null): Promise<void> {
   const items = await queryCollectionRows();
   const sealedItems = await querySealedCollectionRows();
   if (items.length === 0 && sealedItems.length === 0 && (await dao.queryAllSnapshots()).length === 0) return;
-  const saved = prefsStore.get().eurPlnRate;
-  const eurPlnRate = overrideRate ?? (saved >= 2.5 && saved <= 8.0 ? saved : 4.3);
-  const summary = buildPortfolioSummary(items, sealedItems, eurPlnRate);
+  const prefs = prefsStore.get();
+  const eurPlnRate = overrideRate ?? (prefs.eurPlnRate >= 2.5 && prefs.eurPlnRate <= 8.0 ? prefs.eurPlnRate : 4.3);
+  const priceType = parseCardmarketPriceType(prefs.priceMetricMode);
+  const summary = buildPortfolioSummary(items, sealedItems, eurPlnRate, priceType);
   await dao.upsertSnapshot({
     dateKey: localDateKey(),
     totalValuePln: summary.totalValuePln,
@@ -761,16 +994,16 @@ export async function recordTodaySnapshot(overrideRate?: number | null): Promise
   });
 }
 
-// ───────────────────────── Backup ─────────────────────────
+// ───────────────────────── Backup (schemaVersion 4: no images, includes customSets & prefs) ─────────────────────────
 
-/** Build the backup payload (same content/ordering as Android exportBackupToUri). */
+/** Build the backup payload (compatible with Android v1.6.2 schemaVersion 4). */
 export async function buildBackupPayload(): Promise<BackupPayloadDto> {
   const prefs = prefsStore.get();
   const items = await queryCollectionRows();
   const sealedItems = await querySealedCollectionRows();
   const snapshots = await dao.queryAllSnapshots();
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     app: 'PokeVault',
     exportedAt: Date.now(),
     eurPlnRate: prefs.eurPlnRate,
@@ -784,7 +1017,7 @@ export async function buildBackupPayload(): Promise<BackupPayloadDto> {
       name: card.name,
       rarity: card.rarity,
       category: card.category,
-      imageUrl: card.imageUrl,
+      imageUrl: null,
       hasNormal: card.hasNormal,
       hasHolo: card.hasHolo,
       hasReverse: card.hasReverse,
@@ -810,7 +1043,7 @@ export async function buildBackupPayload(): Promise<BackupPayloadDto> {
       setName: sealed.setName,
       setCode: sealed.setCode,
       name: sealed.name,
-      imageUrl: sealed.imageUrl,
+      imageUrl: null,
       trendEur: sealed.trendEur,
       avg7Eur: sealed.avg7Eur,
       lowEur: sealed.lowEur,
@@ -823,6 +1056,20 @@ export async function buildBackupPayload(): Promise<BackupPayloadDto> {
       language: sealed.language,
     })),
     snapshots: snapshots.map((s) => ({ ...s })),
+    customSets: prefs.customSets.map((cs) => ({ name: cs.name, language: cs.language })),
+    preferences: {
+      enabledLanguages: [...prefs.enabledLanguages],
+      eurPlnRate: prefs.eurPlnRate,
+      dailyPriceSnapshotsEnabled: prefs.dailyPriceSnapshotsEnabled,
+      hiddenSetIds: [...prefs.hiddenSetIds],
+      customRarityOrder: [...prefs.customRarityOrder],
+      defaultCollectionSort: prefs.defaultCollectionSort,
+      defaultCollectionSealedSort: prefs.defaultCollectionSealedSort,
+      defaultSetCardsSort: prefs.defaultSetCardsSort,
+      defaultSetSealedSort: prefs.defaultSetSealedSort,
+      hideUnmappedSealed: prefs.hideUnmappedSealed,
+      priceMetricMode: prefs.priceMetricMode,
+    },
   };
 }
 
@@ -847,15 +1094,16 @@ export async function downloadBackup(): Promise<Result<number>> {
   }
 }
 
-const isResolvableImage = (p: string | null): boolean => !!p && (p.startsWith('modules/') || /^https?:/i.test(p));
+const isResolvableImage = (p: string | null | undefined): boolean =>
+  !!p && (p.startsWith('modules/') || p.startsWith('custom/') || /^https?:/i.test(p));
 
-/** Import backup JSON text. Resolves with number of imported collection rows. */
+/** Import backup JSON text. Prevents JP card duplicates, preserves images, restores customSets & prefs. */
 export async function importBackupJson(json: string, replaceExisting: boolean): Promise<Result<number>> {
   try {
     const parsed = deserializeBackup(json);
     if (!parsed) return fail('Nieprawidłowy format pliku JSON PokéVault.');
-    const validItems = parsed.items.filter((i) => notChinese(i.language));
-    const validSealed = parsed.sealedItems.filter((i) => notChinese(i.language));
+    const validItems = parsed.items.filter((i) => i.cardId.startsWith('custom_') || notChinese(i.language));
+    const validSealed = parsed.sealedItems.filter((i) => i.sealedId.startsWith('custom_sealed_') || notChinese(i.language));
     let imported = 0;
 
     await withTransaction(async () => {
@@ -864,44 +1112,184 @@ export async function importBackupJson(json: string, replaceExisting: boolean): 
         await dao.clearSealedCollection();
         await dao.clearSnapshots();
       }
-      const catalog = new Map<string, CardCatalogEntity>();
+
+      // Build existing lookup indexes to avoid duplicating JP/namespaced cards without images
+      const existingCardsById = new Map(
+        (await dao.getCardsByIdsOnce([...new Set(validItems.map((i) => i.cardId))])).map((c) => [c.cardId, c]),
+      );
+      const catalogWithPid = validItems.some((i) => !i.cardId.startsWith('custom_'))
+        ? await dao.getAllCardsWithProductIdOnce()
+        : [];
+      const byPid = new Map<number, CardCatalogEntity[]>();
+      const byLangApiName = new Map<string, CardCatalogEntity[]>();
+      const byLangSetNumName = new Map<string, CardCatalogEntity[]>();
+      const push = <K>(m: Map<K, CardCatalogEntity[]>, k: K, v: CardCatalogEntity) => {
+        const a = m.get(k);
+        if (a) a.push(v);
+        else m.set(k, [v]);
+      };
+      for (const c of catalogWithPid) {
+        if (c.cardmarketProductId != null) push(byPid, c.cardmarketProductId, c);
+        const lang = c.language.toLowerCase();
+        const nameKey = c.name.trim().toLowerCase();
+        push(byLangApiName, `${lang}|${effectiveApiCardId(c).toLowerCase()}|${nameKey}`, c);
+        push(
+          byLangSetNumName,
+          `${lang}|${c.setName.trim().toLowerCase()}|${c.localId.trim().replace(/^0+/, '').toLowerCase()}|${nameKey}`,
+          c,
+        );
+      }
+
+      const resolvedCardIds = new Map<string, string>();
+      const cardsToUpsert = new Map<string, CardCatalogEntity>();
+
       for (const d of validItems) {
-        const e = backupItemToCatalogEntity(d);
-        if (!catalog.has(e.cardId)) catalog.set(e.cardId, e);
-      }
-      const cards = [...catalog.values()];
-      if (cards.length > 0) {
-        // Android file paths in imageUrl are meaningless here: keep our own image when we already have the card.
-        const existing = new Map((await dao.getCardsByIdsOnce(cards.map((c) => c.cardId))).map((c) => [c.cardId, c]));
-        for (const c of cards) {
-          const old = existing.get(c.cardId);
-          if (old && !isResolvableImage(c.imageUrl)) c.imageUrl = old.imageUrl;
+        const isCustom = d.cardId.startsWith('custom_');
+        const exact = existingCardsById.get(d.cardId);
+        let matched: CardCatalogEntity | undefined;
+        if (isCustom) {
+          matched = exact;
+        } else if (exact && isResolvableImage(exact.imageUrl)) {
+          matched = exact;
+        } else {
+          const lang = (d.language || 'en').toLowerCase();
+          const apiKey = `${lang}|${(d.apiCardId || d.cardId).toLowerCase()}|${d.name.trim().toLowerCase()}`;
+          const numKey = `${lang}|${d.setName.trim().toLowerCase()}|${d.localId.trim().replace(/^0+/, '').toLowerCase()}|${d.name.trim().toLowerCase()}`;
+          const pidCandidates = d.cardmarketProductId != null && d.cardmarketProductId > 0 ? byPid.get(d.cardmarketProductId) : undefined;
+          matched =
+            pidCandidates?.find((c) => c.language.toLowerCase() === lang && isResolvableImage(c.imageUrl)) ??
+            pidCandidates?.find((c) => isResolvableImage(c.imageUrl)) ??
+            byLangApiName.get(apiKey)?.find((c) => isResolvableImage(c.imageUrl)) ??
+            byLangSetNumName.get(numKey)?.find((c) => isResolvableImage(c.imageUrl)) ??
+            exact;
         }
-        await dao.upsertCards(cards);
+
+        if (matched && !isCustom) {
+          resolvedCardIds.set(d.cardId, matched.cardId);
+          const backupManual = d.manualPricePln != null && d.manualPricePln > 0 ? d.manualPricePln : null;
+          if (backupManual != null && matched.manualPricePln !== backupManual) {
+            cardsToUpsert.set(matched.cardId, { ...matched, manualPricePln: backupManual });
+          }
+        } else {
+          const e = backupItemToCatalogEntity(d);
+          const keptImg = exact && isResolvableImage(exact.imageUrl) ? exact.imageUrl : isResolvableImage(e.imageUrl) ? e.imageUrl : null;
+          cardsToUpsert.set(e.cardId, { ...e, imageUrl: keptImg });
+          resolvedCardIds.set(d.cardId, e.cardId);
+        }
       }
-      const collectionItems = validItems.map(backupItemToCollectionEntity);
+      if (cardsToUpsert.size > 0) await dao.upsertCards([...cardsToUpsert.values()]);
+
+      const seenCardEntries = new Set<string>();
+      const collectionItems = [];
+      for (const d of validItems) {
+        const mapped = backupItemToCollectionEntity(d);
+        mapped.cardId = resolvedCardIds.get(d.cardId) ?? d.cardId;
+        const k = `${mapped.cardId}|${mapped.variant}|${mapped.addedAt}`;
+        if (seenCardEntries.has(k)) continue;
+        seenCardEntries.add(k);
+        collectionItems.push(mapped);
+      }
       if (collectionItems.length > 0) await dao.insertCollectionItems(collectionItems);
 
-      const sealedMap = new Map<string, SealedProductEntity>();
-      for (const d of validSealed) {
-        const e = backupSealedToProductEntity(d);
-        if (!sealedMap.has(e.sealedId)) sealedMap.set(e.sealedId, e);
-      }
-      if (sealedMap.size > 0) {
-        const sealedList = [...sealedMap.values()];
-        const existing = new Map((await dao.getSealedByIdsOnce(sealedList.map((s) => s.sealedId))).map((s) => [s.sealedId, s]));
-        for (const s of sealedList) {
-          const old = existing.get(s.sealedId);
-          if (old && !isResolvableImage(s.imageUrl)) s.imageUrl = old.imageUrl;
+      // Sealed / products dedupe
+      const existingSealedById = new Map(
+        (await dao.getSealedByIdsOnce([...new Set(validSealed.map((s) => s.sealedId))])).map((s) => [s.sealedId, s]),
+      );
+      const sealedWithPid = validSealed.some((s) => !s.sealedId.startsWith('custom_sealed_'))
+        ? await dao.getAllSealedWithProductIdOnce()
+        : [];
+      const sealedByPid = new Map<number, SealedProductEntity[]>();
+      const sealedByLangSetName = new Map<string, SealedProductEntity[]>();
+      for (const s of sealedWithPid) {
+        if (s.cardmarketProductId != null) {
+          const a = sealedByPid.get(s.cardmarketProductId);
+          if (a) a.push(s);
+          else sealedByPid.set(s.cardmarketProductId, [s]);
         }
-        await dao.upsertSealedProducts(sealedList);
+        const k = `${s.language.toLowerCase()}|${s.setName.trim().toLowerCase()}|${s.name.trim().toLowerCase()}`;
+        const a2 = sealedByLangSetName.get(k);
+        if (a2) a2.push(s);
+        else sealedByLangSetName.set(k, [s]);
       }
-      for (const d of validSealed) await dao.insertSealedCollectionItem(backupSealedToCollectionEntity(d));
+
+      const resolvedSealedIds = new Map<string, string>();
+      const sealedToUpsert = new Map<string, SealedProductEntity>();
+      for (const d of validSealed) {
+        const isCustom = d.sealedId.startsWith('custom_sealed_');
+        const exact = existingSealedById.get(d.sealedId);
+        let matched: SealedProductEntity | undefined;
+        if (isCustom) {
+          matched = exact;
+        } else if (exact && isResolvableImage(exact.imageUrl)) {
+          matched = exact;
+        } else {
+          const lang = (d.language || 'en').toLowerCase();
+          const pidCandidates = d.cardmarketProductId != null && d.cardmarketProductId > 0 ? sealedByPid.get(d.cardmarketProductId) : undefined;
+          matched =
+            pidCandidates?.find((s) => isResolvableImage(s.imageUrl)) ??
+            sealedByLangSetName
+              .get(`${lang}|${d.setName.trim().toLowerCase()}|${d.name.trim().toLowerCase()}`)
+              ?.find((s) => isResolvableImage(s.imageUrl)) ??
+            exact;
+        }
+
+        if (matched && !isCustom) {
+          resolvedSealedIds.set(d.sealedId, matched.sealedId);
+          const backupManual = d.manualPricePln != null && d.manualPricePln > 0 ? d.manualPricePln : null;
+          if (backupManual != null && matched.manualPricePln !== backupManual) {
+            sealedToUpsert.set(matched.sealedId, { ...matched, manualPricePln: backupManual });
+          }
+        } else {
+          const e = backupSealedToProductEntity(d);
+          const keptImg = exact && isResolvableImage(exact.imageUrl) ? exact.imageUrl : isResolvableImage(e.imageUrl) ? e.imageUrl : null;
+          sealedToUpsert.set(e.sealedId, { ...e, imageUrl: keptImg });
+          resolvedSealedIds.set(d.sealedId, e.sealedId);
+        }
+      }
+      if (sealedToUpsert.size > 0) await dao.upsertSealedProducts([...sealedToUpsert.values()]);
+
+      const seenSealedEntries = new Set<string>();
+      const sealedCollectionItems = [];
+      for (const d of validSealed) {
+        const mapped = backupSealedToCollectionEntity(d);
+        mapped.sealedId = resolvedSealedIds.get(d.sealedId) ?? d.sealedId;
+        const k = `${mapped.sealedId}|${mapped.condition}|${mapped.addedAt}`;
+        if (seenSealedEntries.has(k)) continue;
+        seenSealedEntries.add(k);
+        sealedCollectionItems.push(mapped);
+      }
+      for (const item of sealedCollectionItems) await dao.insertSealedCollectionItem(item);
 
       const snaps = parsed.snapshots.map(backupSnapshotToEntity);
       if (snaps.length > 0) await dao.upsertSnapshots(snaps);
-      imported = collectionItems.length + validSealed.length;
+      imported = collectionItems.length + sealedCollectionItems.length;
     });
+
+    // Restore preferences & custom sets
+    const bp = parsed.preferences;
+    const restoredLangs = bp?.enabledLanguages
+      ?.filter((x): x is CardLanguage => (CARD_LANGUAGES as string[]).includes(x));
+    const restoredCustomSets = (parsed.customSets ?? []).map((cs) => ({
+      name: cs.name.trim(),
+      language: normalizeCustomLang(cs.language),
+    }));
+    if (bp || restoredCustomSets.length > 0) {
+      restorePrefsFromBackup({
+        enabledLanguages: restoredLangs && restoredLangs.length > 0 ? restoredLangs : null,
+        eurPlnRate: bp?.eurPlnRate ?? parsed.eurPlnRate,
+        dailyPriceSnapshotsEnabled: bp?.dailyPriceSnapshotsEnabled ?? null,
+        hiddenSetIds: bp?.hiddenSetIds ?? null,
+        customRarityOrder: bp?.customRarityOrder ?? null,
+        defaultCollectionSort: bp?.defaultCollectionSort ?? null,
+        defaultCollectionSealedSort: bp?.defaultCollectionSealedSort ?? null,
+        defaultSetCardsSort: bp?.defaultSetCardsSort ?? null,
+        defaultSetSealedSort: bp?.defaultSetSealedSort ?? null,
+        hideUnmappedSealed: bp?.hideUnmappedSealed ?? null,
+        priceMetricMode: bp?.priceMetricMode ?? null,
+        customSets: restoredCustomSets,
+        replaceExisting,
+      });
+    }
 
     await healOwnedCardsMetadataFromCatalog();
     await recordTodaySnapshot();

@@ -282,6 +282,18 @@ export async function parseModuleArchive(
       parts = { localId: fallbackLocal, setCardCount: 0, displayNumber: fallbackLocal };
     }
     const pid = optLong(dto.cardmarketId);
+    const rawPrintings = Array.isArray(dto.printings)
+      ? dto.printings.map((p) => String(p).trim().toLowerCase()).filter(Boolean)
+      : [];
+    const hasNormal =
+      rawPrintings.length === 0 ||
+      rawPrintings.some((p) => p === 'normal' || p === 'non-holo' || p === 'nonholo');
+    const hasHolo =
+      rawPrintings.length === 0 ||
+      rawPrintings.some((p) => p.includes('holo') && !p.includes('reverse'));
+    const hasReverse =
+      rawPrintings.length === 0 ||
+      rawPrintings.some((p) => p.includes('reverse'));
     cards.push(
       makeCard({
         cardId,
@@ -294,10 +306,10 @@ export async function parseModuleArchive(
         rarity: (optStr(dto.rarity) ?? '').trim(),
         category: 'Pokemon',
         imageUrl: resolveImageFile(dto.imagePath),
-        hasNormal: true,
-        hasHolo: true,
-        hasReverse: true,
-        hasFirstEdition: false,
+        hasNormal,
+        hasHolo,
+        hasReverse,
+        hasFirstEdition: rawPrintings.some((p) => p.includes('1st') || p.includes('first')),
         language: setEntity.language,
         apiCardId: cardId,
         cardmarketProductId: pid != null && pid > 0 ? pid : null,
@@ -344,9 +356,71 @@ export async function parseModuleArchive(
 }
 
 /**
+ * Resolve primary-key collisions across modules (e.g. SV.zip SV10 vs SV_JP.zip SV10).
+ * Keeps display set code (apiSetId) & apiCardId intact while namespacing setId/cardId/sealedId.
+ */
+export function resolveModuleIdConflicts(
+  parsed: ParsedModuleCatalog,
+  otherModuleSetIds: ReadonlySet<string>,
+): ParsedModuleCatalog {
+  const moduleTag = sanitizeModuleDirName(parsed.moduleId).toUpperCase();
+  const setIdRemap = new Map<string, string>();
+  const occupied = new Set<string>(otherModuleSetIds);
+
+  const resolvedSets = parsed.sets.map((set) => {
+    const isNonEnglish = set.language.toLowerCase() !== 'en';
+    const needsNamespace =
+      (isNonEnglish && !set.setId.toUpperCase().startsWith(`${moduleTag}_`)) || occupied.has(set.setId);
+    if (needsNamespace) {
+      let candidate = `${moduleTag}_${set.setId}`;
+      let suffix = 2;
+      while (occupied.has(candidate)) {
+        candidate = `${moduleTag}_${set.setId}_${suffix}`;
+        suffix++;
+      }
+      setIdRemap.set(set.setId, candidate);
+      occupied.add(candidate);
+      return { ...set, setId: candidate };
+    }
+    occupied.add(set.setId);
+    return set;
+  });
+
+  if (setIdRemap.size === 0) return parsed;
+
+  const resolvedCards = parsed.cards.map((card) => {
+    const newSetId = setIdRemap.get(card.setId);
+    if (!newSetId) return card;
+    return {
+      ...card,
+      cardId: `${newSetId}__${card.cardId}`,
+      setId: newSetId,
+      apiCardId: card.apiCardId || card.cardId,
+    };
+  });
+
+  const resolvedSealed = parsed.sealedProducts.map((sealed) => {
+    const newSetId = setIdRemap.get(sealed.setId);
+    if (!newSetId) return sealed;
+    return {
+      ...sealed,
+      sealedId: `${newSetId}__${sealed.sealedId}`,
+      setId: newSetId,
+    };
+  });
+
+  return {
+    ...parsed,
+    sets: resolvedSets,
+    cards: resolvedCards,
+    sealedProducts: resolvedSealed,
+  };
+}
+
+/**
  * Import a module zip: stores images + sets/cards/sealed, preserves existing prices/manual overrides,
- * removes stale entries of the previous version of THIS module, records `installed_modules` row.
- * Never throws – returns Result.
+ * resolves cross-module ID conflicts, removes stale entries of the previous version of THIS module,
+ * records `installed_modules` row. Never throws – returns Result.
  */
 export async function importModuleZip(
   input: ZipInput,
@@ -355,7 +429,16 @@ export async function importModuleZip(
   try {
     onProgress?.({ phase: 'reading', done: 0, total: 1 });
     const zip = await toJSZip(input);
-    const parsed = await parseModuleArchive(zip);
+    const rawParsed = await parseModuleArchive(zip);
+
+    const allModules = await dao.queryInstalledModules();
+    const prev = allModules.find((m) => m.moduleId.toLowerCase() === rawParsed.moduleId.toLowerCase());
+    const otherModuleSetIds = new Set<string>();
+    for (const m of allModules) {
+      if (m.moduleId.toLowerCase() === rawParsed.moduleId.toLowerCase()) continue;
+      for (const sid of m.setIds) otherModuleSetIds.add(sid);
+    }
+    const parsed = resolveModuleIdConflicts(rawParsed, otherModuleSetIds);
 
     // 1) media (before DB so that DB never points to missing images)
     const relPaths = [...parsed.mediaPaths.keys()];
@@ -384,8 +467,6 @@ export async function importModuleZip(
     const importedCardIds = new Set(parsed.cards.map((c) => c.cardId));
     const importedSealedIds = new Set(parsed.sealedProducts.map((s) => s.sealedId));
 
-    const allModules = await dao.queryInstalledModules();
-    const prev = allModules.find((m) => m.moduleId.toLowerCase() === parsed.moduleId.toLowerCase());
     const prevSetIds = prev?.setIds ?? [];
 
     const stats: ModuleImportStats = {

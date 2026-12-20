@@ -9,6 +9,7 @@ export * from './images';
 export { db, PokeVaultDatabase, queryAllSets, queryPhysicalSets } from './db';
 export {
   parseModuleArchive,
+  resolveModuleIdConflicts,
   sanitizeModuleDirName,
   moduleMediaPrefix,
   normalizeReleaseDate,

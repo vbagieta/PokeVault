@@ -1,33 +1,83 @@
-import { useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
+  addCustomSetPref,
   clearCollection,
-  deleteLocalDatabase,
+  customSetBadge,
   deleteModule,
   downloadBackup,
   formatTimestamp,
   importBackupFromFile,
   importModuleZip,
-  importPriceGuideFromFile,
   orderedEnabledLanguages,
   parseCardmarketPriceType,
+  removeCustomSetPref,
+  setDefaultCollectionSealedSort,
+  setDefaultCollectionSort,
+  setDefaultSetCardsSort,
+  setDefaultSetSealedSort,
   setEnabledLanguages,
+  setHideUnmappedSealed,
   setPriceMetricMode,
   syncCollectionPricesAndRecordSnapshot,
+  updateCustomSet,
   useInstalledModules,
   usePriceSyncState,
   useSets,
   useVaultPrefs,
   type CardLanguage,
   type CardmarketPriceType,
+  type CustomSetEntry,
 } from '../../core';
-import { ArrowBackIcon } from '../components/Icons';
+import {
+  ArrowBackIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  ListIcon,
+  PlusIcon,
+  TrashIcon,
+} from '../components/Icons';
 
 interface SettingsScreenProps {
   onBack: () => void;
   onToast: (msg: string) => void;
 }
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.6.2';
+
+const COLLECTION_CARD_SORTS = [
+  { value: 'DEFAULT', label: 'Ostatnio dodane' },
+  { value: 'PRICE_DESC', label: 'Cena malejąco' },
+  { value: 'PRICE_ASC', label: 'Cena rosnąco' },
+  { value: 'RARITY_DESC', label: 'Rzadkość malejąco' },
+  { value: 'RARITY_ASC', label: 'Rzadkość rosnąco' },
+  { value: 'NUMBER', label: 'Numer karty' },
+];
+
+const COLLECTION_SEALED_SORTS = [
+  { value: 'DEFAULT', label: 'Ostatnio dodane' },
+  { value: 'PRICE_DESC', label: 'Cena malejąco' },
+  { value: 'PRICE_ASC', label: 'Cena rosnąco' },
+];
+
+const SET_CARD_SORTS = [
+  { value: 'NUMBER', label: 'Numer karty' },
+  { value: 'PRICE_DESC', label: 'Cena malejąco' },
+  { value: 'PRICE_ASC', label: 'Cena rosnąco' },
+  { value: 'RARITY_DESC', label: 'Rzadkość malejąco' },
+  { value: 'RARITY_ASC', label: 'Rzadkość rosnąco' },
+];
+
+const SET_SEALED_SORTS = [
+  { value: 'DEFAULT', label: 'Domyślnie' },
+  { value: 'PRICE_DESC', label: 'Cena malejąco' },
+  { value: 'PRICE_ASC', label: 'Cena rosnąco' },
+];
+
+const CUSTOM_LANG_OPTIONS: Array<{ label: string; code: 'en' | 'ja' | 'zh' }> = [
+  { label: 'EN', code: 'en' },
+  { label: 'JP', code: 'ja' },
+  { label: 'ZH', code: 'zh' },
+];
 
 export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
   const prefs = useVaultPrefs();
@@ -35,23 +85,77 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
   const modules = useInstalledModules();
   const priceSync = usePriceSyncState();
 
+  const [exiting, setExiting] = useState(false);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [backupFile, setBackupFile] = useState<File | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [confirmDeleteDb, setConfirmDeleteDb] = useState(false);
   const [moduleToDelete, setModuleToDelete] = useState<string | null>(null);
 
+  // Dropdowns
+  const [modulesExpanded, setModulesExpanded] = useState(false);
+  const [customSetsExpanded, setCustomSetsExpanded] = useState(false);
+  const [newCustomSetName, setNewCustomSetName] = useState('');
+  const [newCustomSetLang, setNewCustomSetLang] = useState<'en' | 'ja' | 'zh'>('en');
+  const [editingSet, setEditingSet] = useState<CustomSetEntry | null>(null);
+  const [editSetName, setEditSetName] = useState('');
+  const [editSetLang, setEditSetLang] = useState<'en' | 'ja' | 'zh'>('en');
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const daneCardRef = useRef<HTMLDivElement>(null);
   const moduleInputRef = useRef<HTMLInputElement>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
-  const priceGuideInputRef = useRef<HTMLInputElement>(null);
+
+  const handleClose = () => {
+    setStatusBanner(null);
+    setExiting(true);
+    window.setTimeout(onBack, 220);
+  };
+
+  // Clear status banner on unmount
+  useEffect(() => () => setStatusBanner(null), []);
+
+  // Frame-synced scroll for Załadowane moduły: align Dane card bottom with viewport bottom
+  useEffect(() => {
+    if (!modulesExpanded) return;
+    let rafId = 0;
+    const start = performance.now();
+    const tick = () => {
+      const scroller = scrollRef.current;
+      const card = daneCardRef.current;
+      if (scroller && card) {
+        const sRect = scroller.getBoundingClientRect();
+        const cRect = card.getBoundingClientRect();
+        const overflow = cRect.bottom + 16 - sRect.bottom;
+        if (overflow > 0) scroller.scrollTop += overflow;
+      }
+      if (performance.now() - start < 340) rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [modulesExpanded]);
+
+  // Frame-synced scroll for Custom sety: scroll to bottom of settings
+  useEffect(() => {
+    if (!customSetsExpanded) return;
+    let rafId = 0;
+    const start = performance.now();
+    const tick = () => {
+      const scroller = scrollRef.current;
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      if (performance.now() - start < 340) rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [customSetsExpanded, prefs.customSets.length]);
 
   const availableLanguages = useMemo(() => {
     const langs = new Set<CardLanguage>();
     sets?.forEach((s) => {
       const l = s.language.toLowerCase();
       if (l === 'ja' || l === 'jp') langs.add('JAPANESE');
-      else if (!l.startsWith('zh')) langs.add('ENGLISH');
+      else if (l.startsWith('zh')) langs.add('CHINESE');
+      else langs.add('ENGLISH');
     });
     return langs;
   }, [sets]);
@@ -72,25 +176,37 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
 
   const handleModuleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
+    let okCount = 0;
+    let errCount = 0;
+    let totalCards = 0;
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
-      setBusyMessage(`Importowanie ${file.name}...`);
+      setBusyMessage(`Importowanie ${i + 1}/${files.length}: ${file.name}…`);
       const res = await importModuleZip(file, {
-        syncPrices: true,
+        syncPrices: i === files.length - 1,
         onProgress: (p) => setBusyMessage(`${file.name}: ${p.phase} (${p.done}/${p.total})`),
       });
       if (res.ok) {
-        setStatusBanner(`Zaimportowano moduł ${res.value.moduleId} (${res.value.cardsCount} kart)`);
+        okCount++;
+        totalCards += res.value.cardsCount;
       } else {
+        errCount++;
         setStatusBanner(res.error);
       }
     }
     setBusyMessage(null);
+    if (okCount > 0) {
+      setStatusBanner(
+        errCount === 0
+          ? `Zaimportowano modułów: ${okCount} (${totalCards} kart)`
+          : `Zaimportowano ${okCount}/${files.length} modułów (błędów: ${errCount})`,
+      );
+    }
     if (moduleInputRef.current) moduleInputRef.current.value = '';
   };
 
   const handleSyncPrices = async () => {
-    setBusyMessage('Aktualizowanie cen...');
+    setBusyMessage('Aktualizowanie cen…');
     const res = await syncCollectionPricesAndRecordSnapshot(true);
     setBusyMessage(null);
     if (res.ok) {
@@ -100,33 +216,17 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
     }
   };
 
-  const handleManualPriceGuide = async (file: File | undefined) => {
-    if (!file) return;
-    setBusyMessage('Wczytywanie pliku cen...');
-    const res = await importPriceGuideFromFile(file);
-    setBusyMessage(null);
-    if (res.ok) {
-      setStatusBanner(`Zaktualizowano ceny z pliku (${res.value.pricedCount} / ${res.value.checkedCount})`);
-    } else {
-      setStatusBanner(res.error);
-    }
-    if (priceGuideInputRef.current) priceGuideInputRef.current.value = '';
-  };
-
   const handleExportBackup = async () => {
     const res = await downloadBackup();
-    if (res.ok) {
-      onToast(`Wyeksportowano ${res.value} pozycji`);
-    } else {
-      setStatusBanner(res.error);
-    }
+    if (res.ok) onToast(`Wyeksportowano ${res.value} pozycji`);
+    else setStatusBanner(res.error);
   };
 
   const handleImportBackup = async (replaceExisting: boolean) => {
     const f = backupFile;
     setBackupFile(null);
     if (!f) return;
-    setBusyMessage('Importowanie backupu...');
+    setBusyMessage('Importowanie backupu…');
     const res = await importBackupFromFile(f, replaceExisting);
     setBusyMessage(null);
     if (res.ok) {
@@ -136,263 +236,575 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
     }
   };
 
+  const selectStyle = {
+    background: 'rgba(7,8,11,0.45)',
+    border: '1px solid var(--border)',
+    borderRadius: '10px',
+    padding: '6px 10px',
+    fontSize: '13px',
+    color: 'var(--text-primary)',
+    maxWidth: '175px',
+  };
+
   return (
-    <div className="app-shell app-shell--settings">
-      <header className="screen-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <button type="button" className="icon-btn" onClick={onBack} aria-label="Wróć">
-            <ArrowBackIcon size={20} />
-          </button>
-          <h1 className="screen-title">Ustawienia</h1>
+    <>
+      <div className={`overlay-scrim${exiting ? ' exiting' : ''}`} />
+      <div className={`app-shell--fullscreen entering${exiting ? ' exiting' : ''}`}>
+        <div className="fullscreen-header-wrap">
+          <header className="screen-header screen-header--overlay">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <button type="button" className="icon-btn round" onClick={handleClose} aria-label="Wróć">
+                <ArrowBackIcon size={20} />
+              </button>
+              <h1 className="screen-title">Ustawienia</h1>
+            </div>
+          </header>
         </div>
-      </header>
 
-      <div className="container" style={{ flex: 1 }}>
-        {(busyMessage || statusBanner) && (
-          <div
-            className="vault-card"
-            style={{
-              marginBottom: '12px',
-              borderColor: 'rgba(34, 211, 238, 0.45)',
-              fontSize: '13px',
-            }}
-          >
-            {busyMessage ?? statusBanner}
+        <div ref={scrollRef} className="fullscreen-scroll">
+          {(busyMessage || statusBanner) && (
+            <div
+              className="vault-card"
+              style={{
+                marginTop: '4px',
+                marginBottom: '6px',
+                borderColor: 'rgba(34, 211, 238, 0.45)',
+                fontSize: '13px',
+              }}
+            >
+              {busyMessage ?? statusBanner}
+            </div>
+          )}
+
+          {/* 1. Katalog i sortowanie */}
+          <div className="settings-section-title">Katalog</div>
+          <div className="settings-card">
+            {availableLanguages.size > 1 && (
+              <>
+                <div className="settings-row">
+                  <div className="settings-row-left">
+                    <div>
+                      <div className="settings-row-title">Języki kart</div>
+                      <div className="settings-row-sub">Wybierz języki widoczne w katalogu.</div>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    {(['ENGLISH', 'JAPANESE', 'CHINESE'] as CardLanguage[])
+                      .filter((l) => availableLanguages.has(l))
+                      .map((l) => {
+                        const active = enabledLangs.has(l);
+                        return (
+                          <button
+                            key={l}
+                            type="button"
+                            className={`option-chip${active ? ' active' : ''}`}
+                            style={{ height: 32, padding: '0 10px', fontSize: 12 }}
+                            onClick={() => toggleLanguage(l)}
+                          >
+                            {l === 'ENGLISH' ? 'EN' : l === 'JAPANESE' ? 'JP' : 'ZH'}
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+                <div className="settings-divider" />
+              </>
+            )}
+
+            {/* Ukrywaj karty i produkty bez ceny — normal weight (NOT bold), default true, no trailing dot */}
+            <div className="settings-row">
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="settings-row-title regular">Ukrywaj karty i produkty bez ceny</div>
+                <div className="settings-row-sub">
+                  Ukrywa karty i produkty bez przypisanego identyfikatora Cardmarket.
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={prefs.hideUnmappedSealed}
+                className={`vault-switch${prefs.hideUnmappedSealed ? ' checked' : ''}`}
+                onClick={() => setHideUnmappedSealed(!prefs.hideUnmappedSealed)}
+              >
+                <span className="vault-switch-thumb" />
+              </button>
+            </div>
+
+            <div className="settings-divider" />
+
+            <div className="settings-row">
+              <div className="settings-row-left">
+                <ListIcon size={18} className="muted" />
+                <div>
+                  <div className="settings-row-title">Karty w kolekcji</div>
+                  <div className="settings-row-sub">Domyślne sortowanie kart.</div>
+                </div>
+              </div>
+              <select
+                style={selectStyle}
+                value={prefs.defaultCollectionSort}
+                onChange={(e) => setDefaultCollectionSort((e.target as HTMLSelectElement).value)}
+              >
+                {COLLECTION_CARD_SORTS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="settings-divider" />
+
+            <div className="settings-row">
+              <div className="settings-row-left">
+                <ListIcon size={18} className="muted" />
+                <div>
+                  <div className="settings-row-title">Produkty w kolekcji</div>
+                  <div className="settings-row-sub">Domyślne sortowanie produktów.</div>
+                </div>
+              </div>
+              <select
+                style={selectStyle}
+                value={prefs.defaultCollectionSealedSort}
+                onChange={(e) => setDefaultCollectionSealedSort((e.target as HTMLSelectElement).value)}
+              >
+                {COLLECTION_SEALED_SORTS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="settings-divider" />
+
+            <div className="settings-row">
+              <div className="settings-row-left">
+                <ListIcon size={18} className="muted" />
+                <div>
+                  <div className="settings-row-title">Karty w setach</div>
+                  <div className="settings-row-sub">Domyślne sortowanie wewnątrz seta.</div>
+                </div>
+              </div>
+              <select
+                style={selectStyle}
+                value={prefs.defaultSetCardsSort}
+                onChange={(e) => setDefaultSetCardsSort((e.target as HTMLSelectElement).value)}
+              >
+                {SET_CARD_SORTS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="settings-divider" />
+
+            <div className="settings-row">
+              <div className="settings-row-left">
+                <ListIcon size={18} className="muted" />
+                <div>
+                  <div className="settings-row-title">Produkty w setach</div>
+                  <div className="settings-row-sub">Domyślne sortowanie produktów w secie.</div>
+                </div>
+              </div>
+              <select
+                style={selectStyle}
+                value={prefs.defaultSetSealedSort}
+                onChange={(e) => setDefaultSetSealedSort((e.target as HTMLSelectElement).value)}
+              >
+                {SET_SEALED_SORTS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            </div>
           </div>
-        )}
 
-        {/* Dynamic Language Section (>1 catalog language) */}
-        {availableLanguages.size > 1 && (
-          <>
-            <div className="settings-section-title">Katalog</div>
-            <div className="settings-card">
-              <div className="settings-row">
-                <span style={{ fontSize: '14px', fontWeight: 600 }}>Języki kart</span>
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  {(['ENGLISH', 'JAPANESE'] as CardLanguage[]).map((l) => {
-                    const active = enabledLangs.has(l);
-                    return (
+          {/* 2. Wycena */}
+          <div className="settings-section-title">Wycena</div>
+          <div className="settings-card">
+            <div className="settings-row">
+              <div>
+                <div className="settings-row-title">Rodzaj ceny</div>
+                <div className="settings-row-sub">Wartość z Cardmarket (przeliczana po kursie NBP).</div>
+              </div>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                {(['TREND', 'AVG', 'LOW'] as CardmarketPriceType[]).map((t) => {
+                  const active = priceType === t;
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      className={`option-chip${active ? ' active' : ''}`}
+                      style={{ height: 32, padding: '0 10px', fontSize: 12 }}
+                      onClick={() => setPriceMetricMode(t)}
+                    >
+                      {t === 'TREND' ? 'Trend' : t === 'AVG' ? 'Avg' : 'Low'}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="settings-divider" />
+
+            <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <button
+                type="button"
+                className="pill-btn outline"
+                style={{ width: '100%', height: 42 }}
+                disabled={Boolean(busyMessage) || priceSync.running}
+                onClick={handleSyncPrices}
+              >
+                Aktualizuj ceny całej kolekcji
+              </button>
+
+              {prefs.lastPriceSyncAtMillis > 0 && (
+                <div className="tabular" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Ostatnia synchronizacja: {formatTimestamp(prefs.lastPriceSyncAtMillis)}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 3. Dane (moduły w rozwijanym menu z wyrównaniem do dołu ekranu) */}
+          <div className="settings-section-title">Dane</div>
+          <div ref={daneCardRef} className="settings-card">
+            {modules && modules.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="settings-row"
+                  onClick={() => setModulesExpanded((v) => !v)}
+                >
+                  <div className="settings-row-left">
+                    <ListIcon size={18} className="muted" />
+                    <div>
+                      <div className="settings-row-title">Załadowane moduły</div>
+                      <div className="settings-row-sub">Zainstalowane moduły: {modules.length}</div>
+                    </div>
+                  </div>
+                  {modulesExpanded ? <ChevronUpIcon size={20} /> : <ChevronDownIcon size={20} />}
+                </button>
+
+                <div className={`collapse-grid${modulesExpanded ? ' open' : ''}`}>
+                  <div className="collapse-inner">
+                    {modules.map((m) => (
+                      <div key={m.moduleId}>
+                        <div className="settings-divider" />
+                        <div className="settings-row">
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: '14px', fontWeight: 600 }}>{m.eraLabel || m.moduleId}</div>
+                            <div className="tabular" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                              {m.setsCount} setów · {m.cardsCount} kart
+                              {m.sealedCount > 0 ? ` · ${m.sealedCount} produktów` : ''}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="pill-btn danger"
+                            style={{ height: 32, padding: '0 10px', fontSize: 12 }}
+                            onClick={() => setModuleToDelete(m.moduleId)}
+                          >
+                            Usuń
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="settings-divider" />
+              </>
+            )}
+
+            <div style={{ padding: '14px 16px' }}>
+              <button
+                type="button"
+                className="pill-btn outline"
+                style={{ width: '100%', height: 42 }}
+                disabled={Boolean(busyMessage)}
+                onClick={() => moduleInputRef.current?.click()}
+              >
+                Importuj moduły
+              </button>
+            </div>
+          </div>
+
+          {/* 4. Backup (oddzielna sekcja) */}
+          <div className="settings-section-title">Backup</div>
+          <div className="settings-card">
+            <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                Zapisuje kolekcję, snapshoty, custom sety i preferencje (bez zdjęć).
+              </div>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button
+                  type="button"
+                  className="pill-btn outline"
+                  style={{ flex: 1, height: 40 }}
+                  onClick={handleExportBackup}
+                >
+                  Eksportuj
+                </button>
+                <button
+                  type="button"
+                  className="pill-btn outline"
+                  style={{ flex: 1, height: 40 }}
+                  onClick={() => backupInputRef.current?.click()}
+                >
+                  Importuj
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* 5. Zarządzanie danymi (bez "Usuń bazę danych") */}
+          <div className="settings-section-title">Zarządzanie danymi</div>
+          <div className="settings-card settings-card--danger">
+            <button
+              type="button"
+              className="settings-row"
+              onClick={() => setConfirmClear(true)}
+            >
+              <div className="settings-row-left">
+                <TrashIcon size={19} className="danger-icon" />
+                <div>
+                  <div className="settings-row-title" style={{ color: 'var(--red)' }}>
+                    Wyczyść lokalną kolekcję
+                  </div>
+                  <div className="settings-row-sub">
+                    Usuwa wszystkie dodane karty i produkty z Twojej kolekcji.
+                  </div>
+                </div>
+              </div>
+            </button>
+          </div>
+
+          {/* 6. Custom sety (rozwijane menu na samym końcu) */}
+          <div className="settings-section-title">Custom sety</div>
+          <div className="settings-card">
+            <button
+              type="button"
+              className="settings-row"
+              onClick={() => setCustomSetsExpanded((v) => !v)}
+            >
+              <div className="settings-row-left">
+                <ListIcon size={18} className="muted" />
+                <div>
+                  <div className="settings-row-title">Twoje custom sety</div>
+                  <div className="settings-row-sub">
+                    {prefs.customSets.length === 0
+                      ? 'Rozwiń, aby dodać sety do własnych kart.'
+                      : `Zapisane sety: ${prefs.customSets.length}`}
+                  </div>
+                </div>
+              </div>
+              {customSetsExpanded ? <ChevronUpIcon size={20} /> : <ChevronDownIcon size={20} />}
+            </button>
+
+            <div className={`collapse-grid${customSetsExpanded ? ' open' : ''}`}>
+              <div className="collapse-inner">
+                <div style={{ padding: '0 16px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <input
+                      type="text"
+                      className="vault-input"
+                      style={{ flex: 1 }}
+                      value={newCustomSetName}
+                      onInput={(e) => setNewCustomSetName((e.target as HTMLInputElement).value)}
+                      placeholder="Nazwa setu"
+                    />
+                    <button
+                      type="button"
+                      className="pill-btn solid-white"
+                      style={{ height: '48px', borderRadius: '12px', padding: '0 14px' }}
+                      onClick={() => {
+                        const clean = newCustomSetName.trim();
+                        if (!clean) return;
+                        addCustomSetPref(clean, newCustomSetLang);
+                        setNewCustomSetName('');
+                      }}
+                    >
+                      <PlusIcon size={16} />
+                      <span>Dodaj</span>
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    {CUSTOM_LANG_OPTIONS.map((opt) => (
                       <button
-                        key={l}
+                        key={opt.code}
                         type="button"
-                        className={`pill-btn${active ? ' active' : ''}`}
-                        style={{
-                          height: 34,
-                          background: active ? '#ffffff' : 'transparent',
-                          borderColor: active ? '#ffffff' : 'var(--border-strong)',
-                        }}
-                        onClick={() => toggleLanguage(l)}
+                        className={`option-chip${newCustomSetLang === opt.code ? ' active' : ''}`}
+                        style={{ flex: 1 }}
+                        onClick={() => setNewCustomSetLang(opt.code)}
                       >
-                        {l === 'ENGLISH' ? 'EN' : 'JP'}
+                        {opt.label}
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
+
+                  {prefs.customSets.length > 0 && (
+                    <div style={{ borderTop: '1px solid var(--border)', paddingTop: '6px' }}>
+                      {prefs.customSets.map((entry, idx) => (
+                        <div key={entry.name}>
+                          {idx > 0 && <div className="settings-divider" style={{ margin: 0 }} />}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minHeight: '42px', padding: '4px 0' }}>
+                            <span style={{ flex: 1, fontSize: '14px', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {entry.name}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: '11px',
+                                fontWeight: 600,
+                                color: 'var(--text-secondary)',
+                                border: '1px solid var(--border-strong)',
+                                borderRadius: '6px',
+                                padding: '2px 6px',
+                              }}
+                            >
+                              {customSetBadge(entry)}
+                            </span>
+                            <button
+                              type="button"
+                              style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)', padding: '6px 8px' }}
+                              onClick={() => {
+                                setEditingSet(entry);
+                                setEditSetName(entry.name);
+                                setEditSetLang(entry.language);
+                              }}
+                            >
+                              Edytuj
+                            </button>
+                            <button
+                              type="button"
+                              style={{ fontSize: '12px', fontWeight: 600, color: 'var(--red)', padding: '6px 8px' }}
+                              onClick={() => removeCustomSetPref(entry.name)}
+                            >
+                              Usuń
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
-          </>
-        )}
-
-        {/* Wycena */}
-        <div className="settings-section-title">Wycena</div>
-        <div className="settings-card">
-          <div className="settings-row">
-            <span style={{ fontSize: '14px', fontWeight: 600 }}>Rodzaj ceny</span>
-            <div style={{ display: 'flex', gap: '6px' }}>
-              {(['TREND', 'AVG', 'LOW'] as CardmarketPriceType[]).map((t) => {
-                const active = priceType === t;
-                return (
-                  <button
-                    key={t}
-                    type="button"
-                    className={`pill-btn${active ? ' active' : ''}`}
-                    style={{
-                      height: 32,
-                      padding: '0 10px',
-                      fontSize: 12,
-                      background: active ? '#ffffff' : 'transparent',
-                      borderColor: active ? '#ffffff' : 'var(--border-strong)',
-                    }}
-                    onClick={() => setPriceMetricMode(t)}
-                  >
-                    {t === 'TREND' ? 'Trend' : t === 'AVG' ? 'Avg' : 'Low'}
-                  </button>
-                );
-              })}
-            </div>
           </div>
 
-          <div className="settings-divider" />
-
-          <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <button
-              type="button"
-              className="pill-btn tonal"
-              style={{ width: '100%', height: 42 }}
-              disabled={Boolean(busyMessage) || priceSync.running}
-              onClick={handleSyncPrices}
-            >
-              Aktualizuj ceny całej kolekcji
-            </button>
-
-            {priceSync.manualFileSuggested && (
-              <button
-                type="button"
-                className="pill-btn"
-                style={{ width: '100%', height: 40, background: 'transparent', borderColor: 'var(--border-strong)' }}
-                onClick={() => priceGuideInputRef.current?.click()}
-              >
-                Wczytaj plik cen (price_guide_6.json)
-              </button>
-            )}
-
-            <div className="tabular" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-              Ostatnia synchronizacja: {formatTimestamp(prefs.lastPriceSyncAtMillis)}
-            </div>
+          {/* Centered version at bottom of scrollable settings */}
+          <div
+            className="tabular"
+            style={{
+              textAlign: 'center',
+              fontSize: '12px',
+              color: 'var(--text-muted)',
+              padding: '24px 0 12px',
+            }}
+          >
+            PokéVault {APP_VERSION}
           </div>
+
+          {/* Hidden file inputs */}
+          <input
+            ref={moduleInputRef}
+            type="file"
+            accept=".zip,application/zip"
+            multiple
+            style={{ display: 'none' }}
+            onChange={(e) => handleModuleFiles((e.target as HTMLInputElement).files)}
+          />
+          <input
+            ref={backupInputRef}
+            type="file"
+            accept=".json,application/json,text/plain"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const f = (e.target as HTMLInputElement).files?.[0] ?? null;
+              if (f) setBackupFile(f);
+              (e.target as HTMLInputElement).value = '';
+            }}
+          />
         </div>
+      </div>
 
-        {/* Moduły i backup */}
-        <div className="settings-section-title">Dane i backup</div>
-        <div className="settings-card">
-          <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <button
-              type="button"
-              className="pill-btn tonal"
-              style={{ width: '100%', height: 42 }}
-              disabled={Boolean(busyMessage)}
-              onClick={() => moduleInputRef.current?.click()}
-            >
-              Importuj moduł
-            </button>
-
-            <div style={{ display: 'flex', gap: '8px' }}>
-              <button
-                type="button"
-                className="pill-btn"
-                style={{ flex: 1, height: 40, background: 'transparent', borderColor: 'var(--border-strong)' }}
-                onClick={handleExportBackup}
-              >
-                Eksport
-              </button>
-              <button
-                type="button"
-                className="pill-btn"
-                style={{ flex: 1, height: 40, background: 'transparent', borderColor: 'var(--border-strong)' }}
-                onClick={() => backupInputRef.current?.click()}
-              >
-                Import
-              </button>
-            </div>
-          </div>
-
-          {modules && modules.length > 0 && (
-            <>
-              <div className="settings-divider" />
-              {modules.map((m, idx) => (
-                <div key={m.moduleId}>
-                  {idx > 0 && <div className="settings-divider" />}
-                  <div className="settings-row">
-                    <div>
-                      <div style={{ fontSize: '14px', fontWeight: 600 }}>{m.eraLabel || m.moduleId}</div>
-                      <div className="tabular" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                        {m.setsCount} setów · {m.cardsCount} kart · {m.sealedCount} sealed
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="pill-btn danger"
-                      style={{ height: 32, padding: '0 10px', fontSize: 12 }}
-                      onClick={() => setModuleToDelete(m.moduleId)}
-                    >
-                      Usuń
-                    </button>
-                  </div>
-                </div>
+      {/* Edit Custom Set Dialog */}
+      {editingSet && (
+        <div className="dialog-backdrop" onClick={() => setEditingSet(null)}>
+          <div className="dialog-box" onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: '0 0 12px', fontSize: '18px' }}>Edytuj custom set</h3>
+            <input
+              type="text"
+              className="vault-input"
+              value={editSetName}
+              onInput={(e) => setEditSetName((e.target as HTMLInputElement).value)}
+              placeholder="Nazwa setu"
+              style={{ marginBottom: '10px' }}
+            />
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '18px' }}>
+              {CUSTOM_LANG_OPTIONS.map((opt) => (
+                <button
+                  key={opt.code}
+                  type="button"
+                  className={`option-chip${editSetLang === opt.code ? ' active' : ''}`}
+                  style={{ flex: 1 }}
+                  onClick={() => setEditSetLang(opt.code)}
+                >
+                  {opt.label}
+                </button>
               ))}
-            </>
-          )}
+            </div>
+            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="pill-btn outline"
+                style={{ borderColor: 'transparent', color: 'var(--text-secondary)' }}
+                onClick={() => setEditingSet(null)}
+              >
+                Anuluj
+              </button>
+              <button
+                type="button"
+                className="pill-btn solid-white"
+                disabled={!editSetName.trim()}
+                onClick={async () => {
+                  const target = editingSet;
+                  setEditingSet(null);
+                  await updateCustomSet(target.name, editSetName.trim(), editSetLang);
+                }}
+              >
+                Zapisz
+              </button>
+            </div>
+          </div>
         </div>
+      )}
 
-        {/* Zarządzanie danymi */}
-        <div className="settings-section-title">Zarządzanie danymi</div>
-        <div className="settings-card settings-card--danger">
-          <button
-            type="button"
-            className="settings-row"
-            style={{ color: 'var(--red)', fontSize: '14px', fontWeight: 600 }}
-            onClick={() => setConfirmClear(true)}
-          >
-            Wyczyść lokalną kolekcję
-          </button>
-          <div className="settings-divider settings-divider--danger" />
-          <button
-            type="button"
-            className="settings-row"
-            style={{ color: 'var(--red)', fontSize: '14px', fontWeight: 600 }}
-            onClick={() => setConfirmDeleteDb(true)}
-          >
-            Usuń bazę danych
-          </button>
-        </div>
-
-        {/* Hidden file inputs */}
-        <input
-          ref={moduleInputRef}
-          type="file"
-          accept=".zip,application/zip"
-          multiple
-          style={{ display: 'none' }}
-          onChange={(e) => handleModuleFiles((e.target as HTMLInputElement).files)}
-        />
-        <input
-          ref={backupInputRef}
-          type="file"
-          accept=".json,application/json"
-          style={{ display: 'none' }}
-          onChange={(e) => {
-            const f = (e.target as HTMLInputElement).files?.[0] ?? null;
-            if (f) setBackupFile(f);
-            if (backupInputRef.current) backupInputRef.current.value = '';
-          }}
-        />
-        <input
-          ref={priceGuideInputRef}
-          type="file"
-          accept=".json,application/json"
-          style={{ display: 'none' }}
-          onChange={(e) => handleManualPriceGuide((e.target as HTMLInputElement).files?.[0])}
-        />
-      </div>
-
-      {/* Version in bottom-left corner */}
-      <div
-        className="tabular"
-        style={{
-          padding: '16px 20px 6px',
-          fontSize: '12px',
-          color: 'var(--text-muted)',
-        }}
-      >
-        v{APP_VERSION}
-      </div>
-
-      {/* Black Dialogs */}
+      {/* Backup Import Choice Dialog */}
       {backupFile && (
         <div className="dialog-backdrop" onClick={() => setBackupFile(null)}>
           <div className="dialog-box" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: '0 0 8px', fontSize: '17px' }}>Import backupu</h3>
-            <p style={{ margin: '0 0 16px', fontSize: '13px', color: 'var(--text-secondary)' }}>
-              Czy połączyć z obecną kolekcją, czy zastąpić ją zawartością pliku?
+            <h3 style={{ margin: '0 0 8px', fontSize: '18px' }}>Import backupu</h3>
+            <p style={{ margin: '0 0 18px', fontSize: '13px', color: 'var(--text-secondary)' }}>
+              Wybierz sposób zaimportowania kolekcji:
             </p>
-            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-              <button type="button" className="pill-btn" onClick={() => setBackupFile(null)}>
+            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="pill-btn outline"
+                style={{ borderColor: 'transparent', color: 'var(--text-muted)' }}
+                onClick={() => setBackupFile(null)}
+              >
                 Anuluj
               </button>
-              <button type="button" className="pill-btn danger" onClick={() => handleImportBackup(true)}>
+              <button
+                type="button"
+                className="pill-btn danger"
+                onClick={() => handleImportBackup(true)}
+              >
                 Zastąp
               </button>
-              <button type="button" className="pill-btn tonal" onClick={() => handleImportBackup(false)}>
+              <button
+                type="button"
+                className="pill-btn cyan"
+                onClick={() => handleImportBackup(false)}
+              >
                 Połącz
               </button>
             </div>
@@ -400,43 +812,21 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
         </div>
       )}
 
-      {moduleToDelete && (
-        <div className="dialog-backdrop" onClick={() => setModuleToDelete(null)}>
-          <div className="dialog-box" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: '0 0 8px', fontSize: '17px' }}>Usunąć moduł {moduleToDelete}?</h3>
-            <p style={{ margin: '0 0 16px', fontSize: '13px', color: 'var(--text-secondary)' }}>
-              Usunie sety, karty, produkty Sealed oraz zdjęcia z tego modułu. Zapisane karty w kolekcji pozostaną.
-            </p>
-            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-              <button type="button" className="pill-btn" onClick={() => setModuleToDelete(null)}>
-                Anuluj
-              </button>
-              <button
-                type="button"
-                className="pill-btn danger"
-                onClick={async () => {
-                  const id = moduleToDelete;
-                  setModuleToDelete(null);
-                  await deleteModule(id);
-                  onToast(`Usunięto moduł ${id}`);
-                }}
-              >
-                Usuń
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
+      {/* Confirm Clear Collection Dialog */}
       {confirmClear && (
         <div className="dialog-backdrop" onClick={() => setConfirmClear(false)}>
           <div className="dialog-box" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: '0 0 8px', fontSize: '17px' }}>Wyczyścić kolekcję?</h3>
-            <p style={{ margin: '0 0 16px', fontSize: '13px', color: 'var(--text-secondary)' }}>
-              Wszystkie zapisane karty, produkty Sealed oraz historia wykresu zostaną usunięte.
+            <h3 style={{ margin: '0 0 8px', fontSize: '18px' }}>Wyczyścić kolekcję?</h3>
+            <p style={{ margin: '0 0 18px', fontSize: '13px', color: 'var(--text-secondary)' }}>
+              Usunie wszystkie zapisane karty, produkty oraz historię wykresu. Baza kart pozostanie na urządzeniu.
             </p>
             <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-              <button type="button" className="pill-btn" onClick={() => setConfirmClear(false)}>
+              <button
+                type="button"
+                className="pill-btn outline"
+                style={{ borderColor: 'transparent', color: 'var(--text-secondary)' }}
+                onClick={() => setConfirmClear(false)}
+              >
                 Anuluj
               </button>
               <button
@@ -445,7 +835,7 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
                 onClick={async () => {
                   setConfirmClear(false);
                   await clearCollection();
-                  onToast('Wyczyszczono kolekcję');
+                  setStatusBanner('Lokalna kolekcja została wyczyszczona.');
                 }}
               >
                 Wyczyść
@@ -455,24 +845,31 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
         </div>
       )}
 
-      {confirmDeleteDb && (
-        <div className="dialog-backdrop" onClick={() => setConfirmDeleteDb(false)}>
+      {/* Confirm Delete Module Dialog */}
+      {moduleToDelete && (
+        <div className="dialog-backdrop" onClick={() => setModuleToDelete(null)}>
           <div className="dialog-box" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: '0 0 8px', fontSize: '17px' }}>Usunąć bazę danych?</h3>
-            <p style={{ margin: '0 0 16px', fontSize: '13px', color: 'var(--text-secondary)' }}>
-              Usunie wszystkie zaimportowane moduły, zdjęcia oraz kolekcję.
+            <h3 style={{ margin: '0 0 8px', fontSize: '18px' }}>Usunąć moduł {moduleToDelete}?</h3>
+            <p style={{ margin: '0 0 18px', fontSize: '13px', color: 'var(--text-secondary)' }}>
+              Usunie sety, karty, produkty oraz zdjęcia z modułu. Karty zapisane w Twojej kolekcji zostaną zachowane.
             </p>
             <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-              <button type="button" className="pill-btn" onClick={() => setConfirmDeleteDb(false)}>
+              <button
+                type="button"
+                className="pill-btn outline"
+                style={{ borderColor: 'transparent', color: 'var(--text-secondary)' }}
+                onClick={() => setModuleToDelete(null)}
+              >
                 Anuluj
               </button>
               <button
                 type="button"
                 className="pill-btn danger"
                 onClick={async () => {
-                  setConfirmDeleteDb(false);
-                  await deleteLocalDatabase();
-                  onToast('Usunięto bazę danych');
+                  const id = moduleToDelete;
+                  setModuleToDelete(null);
+                  await deleteModule(id);
+                  setStatusBanner(`Usunięto moduł ${id}.`);
                 }}
               >
                 Usuń
@@ -481,6 +878,6 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

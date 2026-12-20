@@ -162,15 +162,16 @@ describe('price sync schedule & colour', () => {
     expect(isPriceSyncDue(0, noon)).toBe(true);
     expect(isPriceSyncDue(noon - 3_600_000, noon)).toBe(false); // <6h
     expect(isPriceSyncDue(noon - 13 * 3_600_000, noon)).toBe(true); // >12h
-    // 7h ago = 05:00, slot 08:00 passed → due
+    // 7h ago = 05:00, slot 06:00 passed → due
     expect(isPriceSyncDue(noon - 7 * 3_600_000, noon)).toBe(true);
     // 22:00 now, last sync 20:30 → <6h
     const late = new Date(2026, 5, 10, 22, 0).getTime();
     expect(isPriceSyncDue(new Date(2026, 5, 10, 20, 30).getTime(), late)).toBe(false);
-    // 9:00 → last sync 08:30 (same slot) is <6h anyway; 15:00 vs sync at 08:30: 6.5h, no new slot passed
+    // 15:00 vs sync at 06:30: 8.5h, no new slot passed (next slot is 18:00)
     const three = new Date(2026, 5, 10, 15, 0).getTime();
-    expect(isPriceSyncDue(new Date(2026, 5, 10, 8, 30).getTime(), three)).toBe(false);
-    expect(lastSlotBoundary(noon)).toBe(new Date(2026, 5, 10, 8, 0).getTime());
+    expect(isPriceSyncDue(new Date(2026, 5, 10, 6, 30).getTime(), three)).toBe(false);
+    expect(lastSlotBoundary(noon)).toBe(new Date(2026, 5, 10, 6, 0).getTime());
+    expect(lastSlotBoundary(late)).toBe(new Date(2026, 5, 10, 18, 0).getTime());
   });
   it('dominant accent colour', () => {
     const red = new Uint8ClampedArray(24 * 24 * 4);

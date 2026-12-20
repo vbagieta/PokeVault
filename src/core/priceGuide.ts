@@ -1,13 +1,11 @@
 /**
- * Cardmarket price guide client (port of CardmarketPriceGuideClient.kt) + NBP EUR/PLN rate.
- *
- * Browser caveat: downloads.s3.cardmarket.com may not send CORS headers. In that case
- * `fetchPriceGuide` resolves `{ok:false, error:{kind:'network'}}` and the UI should offer
- * `importPriceGuideFromFile(file)` (repository.ts) so the user can load price_guide_6.json manually.
+ * Cardmarket prices client powered by https://vbagieta.github.io/cradmarket-prices/prices.json
+ * (EUR Cardmarket prices + NBP EUR/PLN mid rate in a single CORS-enabled JSON payload).
+ * Also keeps fallback support for legacy price_guide_6.json ({ priceGuides: [...] }) manual imports.
  */
 
 export const CARDMARKET_PRICE_GUIDE_URL =
-  'https://downloads.s3.cardmarket.com/productCatalog/priceGuide/price_guide_6.json';
+  'https://vbagieta.github.io/cradmarket-prices/prices.json';
 export const NBP_EUR_RATE_URL = 'https://api.nbp.pl/api/exchangerates/rates/a/eur/?format=json';
 
 export interface CardmarketPriceEntry {
@@ -25,14 +23,13 @@ export const entryHasAnyPrice = (e: CardmarketPriceEntry): boolean =>
 export interface CardmarketPriceGuideResult {
   createdAt: string | null;
   remoteVersionTag: string | null;
+  eurPlnRate: number | null;
+  eurPlnDate: string | null;
   notModified: boolean;
   pricesByProductId: Map<number, CardmarketPriceEntry>;
 }
 
-export type PriceGuideErrorKind =
-  | 'network' // fetch failed (offline / CORS blocked / timeout)
-  | 'http' // non-200 status
-  | 'parse'; // body is not a valid price guide
+export type PriceGuideErrorKind = 'network' | 'http' | 'parse';
 
 export interface PriceGuideError {
   kind: PriceGuideErrorKind;
@@ -50,9 +47,16 @@ const num = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 const posOrNull = (v: number | null): number | null => (v != null && v > 0 ? v : null);
+const validRate = (v: unknown): number | null => {
+  const n = num(v);
+  return n != null && n >= 2.5 && n <= 8.0 ? n : null;
+};
 
-/** Port of readSinglePriceEntry (null when not in `targetProductIds`). */
-export function parsePriceEntry(raw: Record<string, unknown>, targetProductIds: ReadonlySet<number>): CardmarketPriceEntry | null {
+/** Parse a single legacy priceGuides object entry. */
+export function parsePriceEntry(
+  raw: Record<string, unknown>,
+  targetProductIds: ReadonlySet<number>,
+): CardmarketPriceEntry | null {
   const idProduct = num(raw.idProduct) ?? -1;
   if (idProduct <= 0 || !targetProductIds.has(idProduct)) return null;
   const avg = num(raw.avg);
@@ -73,12 +77,82 @@ export function parsePriceEntry(raw: Record<string, unknown>, targetProductIds: 
   };
 }
 
-/** Port of parsePriceGuideStream operating on the parsed JSON ({createdAt, priceGuides:[...]}). */
-export function parsePriceGuide(json: unknown, targetProductIds: ReadonlySet<number>): CardmarketPriceGuideResult {
+/**
+ * Parse either:
+ * 1) New compact format: { updated_at, source_date, eur_pln, eur_pln_date, fields: [...], prices: { id: [...] } }
+ * 2) Legacy Cardmarket format: { createdAt, priceGuides: [...] }
+ */
+export function parsePriceGuide(
+  json: unknown,
+  targetProductIds: ReadonlySet<number>,
+): CardmarketPriceGuideResult {
   if (!json || typeof json !== 'object') throw new Error('Nieprawidłowy plik cen Cardmarket.');
   const obj = json as Record<string, unknown>;
+
+  // New compact format from vbagieta.github.io/cradmarket-prices/prices.json
+  if (obj.prices && typeof obj.prices === 'object' && !Array.isArray(obj.prices)) {
+    const fields = Array.isArray(obj.fields)
+      ? obj.fields.map((f) => String(f).toLowerCase())
+      : ['avg', 'low', 'trend', 'avg1', 'avg7', 'avg30'];
+    const iAvg = fields.indexOf('avg');
+    const iLow = fields.indexOf('low');
+    const iTrend = fields.indexOf('trend');
+    const iAvg7 = fields.indexOf('avg7');
+    const iAvg30 = fields.indexOf('avg30');
+    const iAvgHolo = fields.indexOf('avg-holo');
+    const iLowHolo = fields.indexOf('low-holo');
+    const iTrendHolo = fields.indexOf('trend-holo');
+
+    const pricesMap = obj.prices as Record<string, unknown>;
+    const matched = new Map<number, CardmarketPriceEntry>();
+
+    for (const id of targetProductIds) {
+      const row = pricesMap[String(id)];
+      if (!Array.isArray(row)) continue;
+      const at = (idx: number): number | null => (idx >= 0 && idx < row.length ? num(row[idx]) : null);
+      const avg = at(iAvg);
+      const low = at(iLow);
+      const trend = at(iTrend);
+      const avg7 = at(iAvg7);
+      const avg30 = at(iAvg30);
+      const avgHolo = at(iAvgHolo);
+      const lowHolo = at(iLowHolo);
+      const trendHolo = at(iTrendHolo);
+      const entry: CardmarketPriceEntry = {
+        idProduct: id,
+        trendEur: posOrNull(trend) ?? posOrNull(avg) ?? posOrNull(avg7) ?? posOrNull(avg30),
+        trendHoloEur: posOrNull(trendHolo) ?? posOrNull(avgHolo),
+        avg7Eur: posOrNull(avg7) ?? posOrNull(avg) ?? posOrNull(avg30),
+        lowEur: posOrNull(low),
+        lowHoloEur: posOrNull(lowHolo),
+      };
+      if (entryHasAnyPrice(entry)) matched.set(id, entry);
+    }
+
+    const updatedAt =
+      typeof obj.updated_at === 'string'
+        ? obj.updated_at
+        : typeof obj.source_date === 'string'
+          ? obj.source_date
+          : null;
+    const eurPlnRate = validRate(obj.eur_pln);
+    const eurPlnDate = typeof obj.eur_pln_date === 'string' ? obj.eur_pln_date : null;
+
+    return {
+      createdAt: updatedAt,
+      remoteVersionTag: updatedAt,
+      eurPlnRate,
+      eurPlnDate,
+      notModified: false,
+      pricesByProductId: matched,
+    };
+  }
+
+  // Legacy Cardmarket price_guide_6.json format
   const guides = obj.priceGuides;
-  if (!Array.isArray(guides)) throw new Error('Plik cen Cardmarket nie zawiera pola priceGuides.');
+  if (!Array.isArray(guides)) {
+    throw new Error('Plik cen nie zawiera pola prices ani priceGuides.');
+  }
   const createdAt = typeof obj.createdAt === 'string' ? obj.createdAt : null;
   const matched = new Map<number, CardmarketPriceEntry>();
   for (const g of guides) {
@@ -86,7 +160,14 @@ export function parsePriceGuide(json: unknown, targetProductIds: ReadonlySet<num
     const entry = parsePriceEntry(g as Record<string, unknown>, targetProductIds);
     if (entry && entryHasAnyPrice(entry)) matched.set(entry.idProduct, entry);
   }
-  return { createdAt, remoteVersionTag: createdAt, notModified: false, pricesByProductId: matched };
+  return {
+    createdAt,
+    remoteVersionTag: createdAt,
+    eurPlnRate: null,
+    eurPlnDate: null,
+    notModified: false,
+    pricesByProductId: matched,
+  };
 }
 
 async function timedFetch(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
@@ -106,7 +187,7 @@ function versionTagFromHeaders(res: Response): string | null {
   return tag.length > 0 ? tag : null;
 }
 
-/** HEAD check; null when unknown (CORS hides headers) or request failed. */
+/** HEAD check on prices.json; null when unavailable. */
 export async function checkRemoteVersionTag(): Promise<string | null> {
   try {
     const res = await timedFetch(CARDMARKET_PRICE_GUIDE_URL, { method: 'HEAD' }, 8000);
@@ -118,44 +199,51 @@ export async function checkRemoteVersionTag(): Promise<string | null> {
 }
 
 /**
- * Download the price guide and return prices only for `targetProductIds`.
- * If `lastKnownTag` equals the server's tag (and !forceDownload) → `notModified`.
+ * Download prices.json from GitHub Pages (CORS-enabled) and extract entries for `targetProductIds`.
+ * Also returns the embedded NBP EUR/PLN rate.
  */
 export async function fetchPriceGuide(
   targetProductIds: ReadonlySet<number>,
   opts: { lastKnownTag?: string | null; forceDownload?: boolean } = {},
 ): Promise<PriceGuideFetchResult> {
   const { lastKnownTag = null, forceDownload = false } = opts;
-  if (targetProductIds.size === 0) {
-    return {
-      ok: true,
-      value: { createdAt: null, remoteVersionTag: lastKnownTag, notModified: true, pricesByProductId: new Map() },
-    };
-  }
   if (!forceDownload && lastKnownTag) {
     const current = await checkRemoteVersionTag();
     if (current != null && current === lastKnownTag) {
       return {
         ok: true,
-        value: { createdAt: null, remoteVersionTag: current, notModified: true, pricesByProductId: new Map() },
+        value: {
+          createdAt: null,
+          remoteVersionTag: current,
+          eurPlnRate: null,
+          eurPlnDate: null,
+          notModified: true,
+          pricesByProductId: new Map(),
+        },
       };
     }
   }
   let res: Response;
   try {
-    res = await timedFetch(CARDMARKET_PRICE_GUIDE_URL, { method: 'GET', headers: { Accept: 'application/json' } }, 120000);
-  } catch (e) {
+    res = await timedFetch(
+      CARDMARKET_PRICE_GUIDE_URL,
+      { method: 'GET', headers: { Accept: 'application/json' }, cache: forceDownload ? 'no-cache' : 'default' },
+      60000,
+    );
+  } catch {
     return {
       ok: false,
       error: {
         kind: 'network',
-        message:
-          'Nie udało się pobrać pliku cen Cardmarket (brak sieci lub blokada CORS). Wczytaj plik price_guide_6.json ręcznie.',
+        message: 'Nie udało się pobrać aktualnych cen. Sprawdź połączenie z internetem.',
       },
     };
   }
   if (!res.ok) {
-    return { ok: false, error: { kind: 'http', status: res.status, message: `Cardmarket zwrócił błąd HTTP ${res.status}.` } };
+    return {
+      ok: false,
+      error: { kind: 'http', status: res.status, message: `Serwer cen zwrócił błąd HTTP ${res.status}.` },
+    };
   }
   try {
     const versionTag = versionTagFromHeaders(res);
@@ -166,27 +254,25 @@ export async function fetchPriceGuide(
   }
 }
 
-/** NBP EUR/PLN mid rate (accepted range 2.5..8.0) or null. */
+/** Fallback NBP EUR/PLN mid rate fetch (2.5..8.0) or null. */
 export async function fetchEurPlnRate(): Promise<number | null> {
   try {
     const res = await timedFetch(NBP_EUR_RATE_URL, { headers: { Accept: 'application/json' } }, 8000);
     if (!res.ok) return null;
     const json = (await res.json()) as { rates?: { mid?: number }[] };
-    const mid = json.rates?.[0]?.mid;
-    return typeof mid === 'number' && mid >= 2.5 && mid <= 8.0 ? mid : null;
+    return validRate(json.rates?.[0]?.mid);
   } catch {
     return null;
   }
 }
 
-// ───────────────────────── Sync schedule (replaces Android JobScheduler) ─────────────────────────
+// ───────────────────────── Sync schedule (morning & evening) ─────────────────────────
 
-export const PRICE_SYNC_MIN_INTERVAL_MS = 6 * 60 * 60 * 1000; // checkAndSyncCardmarketPricesIfDue
-export const PRICE_SYNC_INTERVAL_MS = 12 * 60 * 60 * 1000; // periodic job interval (twice a day)
-/** Local-time sync slots ("morning & evening"). */
-export const PRICE_SYNC_SLOT_HOURS = [8, 20];
+export const PRICE_SYNC_MIN_INTERVAL_MS = 6 * 60 * 60 * 1000;
+export const PRICE_SYNC_INTERVAL_MS = 12 * 60 * 60 * 1000;
+/** Local-time sync slots: 06:00 and 18:00 (matching Android CardmarketPriceSyncJobService). */
+export const PRICE_SYNC_SLOT_HOURS = [6, 18];
 
-/** Most recent slot boundary (local time) at or before `now`. */
 export function lastSlotBoundary(now: number): number {
   const d = new Date(now);
   const candidates: number[] = [];
@@ -199,10 +285,6 @@ export function lastSlotBoundary(now: number): number {
   return Math.max(...candidates);
 }
 
-/**
- * Is an automatic price check due? Never synced → yes. Otherwise at least 6h since last sync AND
- * (≥12h elapsed OR a morning/evening slot boundary passed since last sync).
- */
 export function isPriceSyncDue(lastSyncAtMillis: number, now: number = Date.now()): boolean {
   if (lastSyncAtMillis <= 0) return true;
   const elapsed = now - lastSyncAtMillis;
