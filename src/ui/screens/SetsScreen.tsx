@@ -419,7 +419,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
         {/* Hide "Filtry / Sortuj" once user scrolls past sets during search */}
         <div className={`collapse-grid${!(hasSearchQuery && scrolledPastSets && filteredSets.length > 0 && sortedSearchedCards.length > 0) ? ' open' : ''}`}>
           <div className="collapse-inner">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingBottom: '2px' }}>
+            <div className="filter-group" style={{ paddingBottom: '2px' }}>
               <div className="filter-bar">
                 <button
                   type="button"
@@ -725,6 +725,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
                 )}
 
                 {/* Single full-width expandable "Filtry" button up to "Sortuj" */}
+                <div className="filter-group">
                 <div className="filter-bar">
                   <button
                     type="button"
@@ -811,6 +812,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
                       ))}
                     </div>
                   </div>
+                </div>
                 </div>
 
                 {insideTab === 'CARDS' ? (

@@ -381,6 +381,15 @@ input {
   position: relative;
 }
 
+.filter-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.filter-group .dropdown-panel {
+  margin-top: 10px;
+}
+
 .filter-toggle-btn {
   flex: 1;
   min-width: 0;
@@ -1302,6 +1311,7 @@ input {
   .app-shell--fullscreen {
     left: 240px;
     right: 0;
+    padding: 12px 28px 0;
   }
 
   .fullscreen-header-wrap,
@@ -1311,7 +1321,7 @@ input {
   }
 
   .fullscreen-scroll {
-    padding: 4px 28px 36px;
+    padding: 4px 16px 36px;
   }
 
   /* Desktop multi-column grids */

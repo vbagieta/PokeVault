@@ -349,7 +349,8 @@ export function CollectionScreen({
               </div>
             )}
 
-            {/* Filter + Sort row (matches Android v1.6.2 height & white/gray border rule) */}
+            {/* Filter + Sort group (zero double gap when dropdown is collapsed) */}
+            <div className="filter-group">
             <div className="filter-bar">
               <button
                 type="button"
@@ -487,6 +488,7 @@ export function CollectionScreen({
                   )}
                 </div>
               </div>
+            </div>
             </div>
 
             {/* Karty / Produkty switcher (unified CustomOptionChip style) */}
