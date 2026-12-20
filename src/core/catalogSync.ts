@@ -386,10 +386,9 @@ export async function installCatalogEra(
           const overall = totalMissingBytes > 0
             ? Math.min(1, (downloadedBefore + received) / totalMissingBytes)
             : (idx + (partTotal > 0 ? received / partTotal : 0)) / totalParts;
-          const pct = Math.round(overall * 100);
           catalogDownloadStore.set({
             activeEraId: era.id,
-            stepLabel: `Pobieranie${partTag}… ${pct}%`,
+            stepLabel: `Pobieranie${partTag}…`,
             progress: overall * 0.65,
             errorEraId: null,
             errorMessage: null,
@@ -422,7 +421,7 @@ export async function installCatalogEra(
           const partSpan = (1 / totalParts) * 0.28;
           catalogDownloadStore.set({
             activeEraId: era.id,
-            stepLabel: `Rozpakowywanie i import${partTag}… ${Math.round(ratio * 100)}%`,
+            stepLabel: `Rozpakowywanie i import${partTag}…`,
             progress: partBase + ratio * partSpan,
             errorEraId: null,
             errorMessage: null,

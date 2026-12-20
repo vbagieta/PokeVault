@@ -237,7 +237,6 @@ export function CatalogBrowserScreen({ onBack, onToast }: CatalogBrowserScreenPr
                       <div className="catalog-era-specs tabular">
                         <span>{formatBytesMb(era.totalSizeBytes)}</span>
                         {totalParts > 1 && <span>· {totalParts} części</span>}
-                        {isFull && <span className="catalog-status catalog-status--ok">Zainstalowano</span>}
                         {isPartial && (
                           <span className="catalog-status catalog-status--partial">
                             Częściowo ({installedCount}/{totalParts})
