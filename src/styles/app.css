@@ -918,6 +918,7 @@ input {
 }
 
 .sheet-panel {
+  position: relative;
   width: 100%;
   max-width: 720px;
   max-height: 92dvh;
@@ -1115,9 +1116,19 @@ input {
   width: 92px;
 }
 
+.card-detail-close {
+  position: absolute;
+  top: 28px;
+  right: 16px;
+  width: 36px;
+  height: 36px;
+  z-index: 5;
+}
+
 .card-detail-header {
   grid-area: header;
   min-width: 0;
+  padding-right: 44px;
 }
 
 .card-detail-body {
@@ -1371,25 +1382,36 @@ input {
     display: none;
   }
 
+  .card-detail-close {
+    top: 16px;
+    right: 16px;
+  }
+
   .card-detail-grid {
-    grid-template-columns: minmax(250px, 340px) minmax(0, 1fr);
+    grid-template-columns: minmax(250px, 320px) minmax(0, 1fr);
     grid-template-rows: auto 1fr;
     grid-template-areas:
-      "media header"
-      "media body";
-    column-gap: 24px;
-    row-gap: 12px;
+      "media body"
+      "header body";
+    column-gap: 28px;
+    row-gap: 14px;
     align-items: start;
   }
 
   .card-detail-media {
     width: 100%;
-    position: sticky;
-    top: 0;
+  }
+
+  .card-detail-header {
+    padding-right: 0;
+  }
+
+  .card-detail-body {
+    padding-top: 40px;
   }
 
   .card-detail-title {
-    font-size: 22px;
+    font-size: 20px;
   }
 
   /* Desktop hover polish */

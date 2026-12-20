@@ -221,6 +221,14 @@ export function CardDetailSheet({
     >
       <div className={`sheet-panel${closing ? ' sheet-panel--closing' : ''}`}>
         <div className="sheet-handle" />
+        <button
+          type="button"
+          className="icon-btn round card-detail-close"
+          onClick={handleClose}
+          aria-label="Zamknij"
+        >
+          <CloseIcon size={17} />
+        </button>
 
         <div className="card-detail-grid">
           <div
@@ -245,14 +253,9 @@ export function CardDetailSheet({
           </div>
 
           <div className="card-detail-header">
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px' }}>
-              <h2 className="card-detail-title">
-                {isCard ? card?.name : sealed?.name}
-              </h2>
-              <button type="button" className="icon-btn round" style={{ width: 36, height: 36 }} onClick={handleClose} aria-label="Zamknij">
-                <CloseIcon size={17} />
-              </button>
-            </div>
+            <h2 className="card-detail-title">
+              {isCard ? card?.name : sealed?.name}
+            </h2>
 
             <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px' }}>
               {isCard ? card?.setName : sealed?.setName}
