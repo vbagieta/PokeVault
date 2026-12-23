@@ -10,7 +10,6 @@
  */
 import { createStore, useStore } from './store';
 import * as dao from './db';
-import { db } from './db';
 import {
   baseEraIdFromModuleId,
   buildParsedCatalogFromRaw,
@@ -19,10 +18,36 @@ import {
   moduleMediaPrefix,
   type ParsedModuleCatalog,
 } from './importer';
+import { putMediaBatch } from './mediaStorage';
 import { applyInstalledModulesToPrefs } from './prefs';
 import type { InstalledModuleMeta, MediaRecord, Result } from './types';
 import { fail, ok } from './types';
 import type { WorkerMessage, WorkerRequest } from './catalogZipWorker';
+
+/** Retry transient WebKit/iOS IndexedDB cursor or lock errors with short backoff. */
+async function withIdbRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      lastErr = e;
+      const msg = e instanceof Error ? e.message : String(e);
+      const isTransient = /cursor|UnknownError|Database|transaction|AbortError/i.test(msg);
+      if (!isTransient || attempt === retries) throw e;
+      await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+    }
+  }
+  throw lastErr;
+}
+
+function formatInstallError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (/unable to open cursor/i.test(raw)) {
+    return 'Przeglądarka (iOS Safari) miała chwilowy problem z zapisem danych lokalnych. Spróbuj ponownie — jeśli błąd się powtarza, zamknij i otwórz aplikację.';
+  }
+  return raw;
+}
 
 export const CATALOG_MANIFEST_URL = 'https://vbagieta.github.io/pokevault-assets/manifest.json';
 const MANIFEST_CACHE_KEY = 'catalog_manifest';
@@ -272,7 +297,7 @@ async function extractAndSavePartViaWorker(
           const progressRatio = msg.total > 0 ? msg.done / msg.total : 1;
           writeChain = writeChain
             .then(async () => {
-              await db.media.bulkPut(recs);
+              await putMediaBatch(recs);
               onProgress(progressRatio * 0.85);
             })
             .catch(failOnce);
@@ -298,7 +323,9 @@ async function extractAndSavePartViaWorker(
             .then(async () => {
               if (!parsedCatalog) return;
               onProgress(0.92);
-              await commitParsedModuleToDb(parsedCatalog, { eraId, extractedImagesCount, sha256 });
+              await withIdbRetry(() =>
+                commitParsedModuleToDb(parsedCatalog!, { eraId, extractedImagesCount, sha256 }),
+              );
               onProgress(1);
               if (!settled) {
                 settled = true;
@@ -362,7 +389,7 @@ export async function installCatalogEra(
     // Request persistent storage before first install
     await ensureStoragePersistence();
 
-    const installed = await dao.queryInstalledModules();
+    const installed = await withIdbRetry(() => dao.queryInstalledModules());
     const installedById = new Map(installed.map((m) => [m.moduleId.toLowerCase(), m]));
     const missingParts = era.parts.filter((p) => {
       const inst = installedById.get(p.id.toLowerCase());
@@ -442,7 +469,7 @@ export async function installCatalogEra(
         });
 
         completedParts++;
-        applyInstalledModulesToPrefs(await dao.queryInstalledModules(), Date.now());
+        applyInstalledModulesToPrefs(await withIdbRetry(() => dao.queryInstalledModules()), Date.now());
       } catch (e) {
         buffer = null;
         throw e;
@@ -457,7 +484,7 @@ export async function installCatalogEra(
     if (completedParts > 0 && callbacks.onAfterChange) {
       await callbacks.onAfterChange().catch(() => undefined);
     }
-    const msg = e instanceof Error ? e.message : String(e);
+    const msg = formatInstallError(e);
     catalogDownloadStore.set({
       activeEraId: null,
       stepLabel: '',

@@ -405,11 +405,12 @@ export async function applyPriceGuideResult(
     const sealedToUpdate: SealedProductEntity[] = [];
 
     if (cardProductIds.size > 0) {
-      await db.cards_catalog.each((card) => {
+      const cards = await db.cards_catalog.toArray();
+      for (const card of cards) {
         const pid = card.cardmarketProductId;
-        if (pid == null) return;
+        if (pid == null) continue;
         const entry = guide.pricesByProductId.get(pid);
-        if (!entry) return;
+        if (!entry) continue;
         matchedIds.add(pid);
         const unchanged =
           card.trendEur === entry.trendEur &&
@@ -418,7 +419,7 @@ export async function applyPriceGuideResult(
           card.lowEur === entry.lowEur &&
           card.lowHoloEur === entry.lowHoloEur &&
           card.cardmarketUpdated === guide.createdAt;
-        if (unchanged) return;
+        if (unchanged) continue;
         cardsToUpdate.push({
           ...card,
           trendEur: entry.trendEur,
@@ -429,20 +430,21 @@ export async function applyPriceGuideResult(
           cardmarketUpdated: guide.createdAt,
           priceUpdatedAt: now,
         });
-      });
+      }
     }
     if (sealedProductIds.size > 0) {
-      await db.sealed_products.each((sealed) => {
+      const sealedRows = await db.sealed_products.toArray();
+      for (const sealed of sealedRows) {
         const pid = sealed.cardmarketProductId;
-        if (pid == null) return;
+        if (pid == null) continue;
         const entry = guide.pricesByProductId.get(pid);
-        if (!entry) return;
+        if (!entry) continue;
         matchedIds.add(pid);
         const unchanged =
           sealed.trendEur === entry.trendEur &&
           sealed.avg7Eur === entry.avg7Eur &&
           sealed.lowEur === entry.lowEur;
-        if (unchanged) return;
+        if (unchanged) continue;
         sealedToUpdate.push({
           ...sealed,
           trendEur: entry.trendEur,
@@ -450,7 +452,7 @@ export async function applyPriceGuideResult(
           lowEur: entry.lowEur,
           priceUpdatedAt: now,
         });
-      });
+      }
     }
 
     for (const ch of chunked(cardsToUpdate, 500)) {

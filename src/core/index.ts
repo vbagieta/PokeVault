@@ -5,6 +5,7 @@ export * from './store';
 export * from './prefs';
 export * from './priceGuide';
 export * from './backup';
+export * from './mediaStorage';
 export * from './images';
 export { db, PokeVaultDatabase, queryAllSets, queryPhysicalSets } from './db';
 export {

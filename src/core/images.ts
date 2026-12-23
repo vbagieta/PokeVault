@@ -6,7 +6,7 @@
  * UI: `const url = useImageUrl(card.imageUrl)` → string | null (null while loading / missing).
  */
 import { useEffect, useState } from 'preact/hooks';
-import { db } from './db';
+import { readMediaBlob, readMediaBlobsBatch } from './mediaStorage';
 import type { SetEntity } from './types';
 import { setIconUrl } from './models';
 
@@ -62,13 +62,13 @@ async function flushPendingBatch(): Promise<void> {
   const paths = entries.map(([p]) => p);
 
   try {
-    const records = await db.media.bulkGet(paths);
+    const blobs = await readMediaBlobsBatch(paths);
     for (let i = 0; i < entries.length; i++) {
       const [path, callbacks] = entries[i];
-      const rec = records[i];
+      const blob = blobs[i];
       let url: string | null = null;
-      if (rec) {
-        url = createObjectUrl(rec.blob);
+      if (blob) {
+        url = createObjectUrl(blob);
         if (url) {
           urlCache.set(path, { url, refs: 0 });
           missingCache.delete(path);
@@ -128,13 +128,13 @@ export async function prefetchImageUrls(paths: Array<string | null | undefined>)
   for (let i = 0; i < unique.length; i += BATCH) {
     const slice = unique.slice(i, i + BATCH);
     try {
-      const recs = await db.media.bulkGet(slice);
+      const blobs = await readMediaBlobsBatch(slice);
       for (let j = 0; j < slice.length; j++) {
         const path = slice[j];
         if (urlCache.has(path)) continue;
-        const rec = recs[j];
-        if (rec) {
-          const url = createObjectUrl(rec.blob);
+        const blob = blobs[j];
+        if (blob) {
+          const url = createObjectUrl(blob);
           if (url) urlCache.set(path, { url, refs: 0 });
         } else {
           missingCache.add(path);
@@ -150,8 +150,7 @@ export async function prefetchImageUrls(paths: Array<string | null | undefined>)
 /** Raw Blob of a stored image (e.g. for canvas processing). */
 export async function getMediaBlob(path: string | null | undefined): Promise<Blob | null> {
   if (!path) return null;
-  const rec = await db.media.get(path);
-  return rec?.blob ?? null;
+  return readMediaBlob(path);
 }
 
 /** Hook: object URL for a stored image path (undefined while loading, null when missing). */

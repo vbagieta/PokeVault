@@ -7,10 +7,16 @@
  *   "modules/<sanitizedModuleId>/<path in zip>"  and entities reference that key.
  */
 import JSZip from 'jszip';
-import { BATCH_SIZE, chunked, db, withTransaction } from './db';
+import { BATCH_SIZE, chunked, db } from './db';
 import * as dao from './db';
 import { makeCard, makeSealed, makeSet, trimChars } from './models';
 import { clearImageCache } from './images';
+import {
+  clearAllMediaStorage,
+  deleteMediaForModuleSafe,
+  pruneStaleMediaForModule,
+  putMediaBatch,
+} from './mediaStorage';
 import type {
   CardCatalogEntity,
   MediaRecord,
@@ -371,7 +377,10 @@ export async function commitParsedModuleToDb(
     importedAtMillis: now,
   };
 
-  await withTransaction(async () => {
+  await db.transaction(
+    'rw',
+    [db.sets_cache, db.cards_catalog, db.sealed_products, db.collection_items, db.sealed_collection_items, db.installed_modules],
+    async () => {
     const existingCards = new Map<string, CardCatalogEntity>();
     for (const ch of chunked(parsed.cards.map((c) => c.cardId))) {
       for (const c of await dao.getCardsByIdsOnce(ch)) existingCards.set(c.cardId, c);
@@ -443,13 +452,14 @@ export async function commitParsedModuleToDb(
       importedAtMillis: stats.importedAtMillis,
       sha256: opts.sha256 ?? '',
     });
-  });
+    },
+  );
 
-  // Remove media of older version of this module that is no longer referenced
-  const keep = new Set(parsed.mediaPaths.values());
-  const existingKeys = (await db.media.where('moduleId').equals(parsed.moduleId).primaryKeys()) as string[];
-  const stale = existingKeys.filter((k) => !keep.has(k));
-  if (stale.length > 0) await db.media.bulkDelete(stale);
+  // Remove media of older version of this module that is no longer referenced (skip on fresh installs)
+  if (prev != null) {
+    const keep = new Set(parsed.mediaPaths.values());
+    await pruneStaleMediaForModule(parsed.moduleId, moduleMediaPrefix(parsed.moduleId), keep);
+  }
   clearImageCache();
 
   return stats;
@@ -607,7 +617,7 @@ export async function importModuleZip(
           blob: new Blob([raw], { type: mediaMime(rel) }),
         });
       }
-      await db.media.bulkPut(recs);
+      await putMediaBatch(recs);
       done += batch.length;
       onProgress?.({ phase: 'images', done, total: relPaths.length });
     }
@@ -635,7 +645,10 @@ export async function importModuleZip(
       importedAtMillis: now,
     };
 
-    await withTransaction(async () => {
+    await db.transaction(
+      'rw',
+      [db.sets_cache, db.cards_catalog, db.sealed_products, db.collection_items, db.sealed_collection_items, db.installed_modules],
+      async () => {
       const existingCards = new Map<string, CardCatalogEntity>();
       for (const ch of chunked(parsed.cards.map((c) => c.cardId))) {
         for (const c of await dao.getCardsByIdsOnce(ch)) existingCards.set(c.cardId, c);
@@ -706,13 +719,14 @@ export async function importModuleZip(
         setIds: stats.setIds,
         importedAtMillis: stats.importedAtMillis,
       });
-    });
+      },
+    );
 
-    // 3) remove media of older version of this module that is no longer referenced
-    const keep = new Set(parsed.mediaPaths.values());
-    const existingKeys = (await db.media.where('moduleId').equals(parsed.moduleId).primaryKeys()) as string[];
-    const stale = existingKeys.filter((k) => !keep.has(k));
-    if (stale.length > 0) await db.media.bulkDelete(stale);
+    // 3) remove media of older version of this module that is no longer referenced (skip on fresh installs)
+    if (prev != null) {
+      const keep = new Set(parsed.mediaPaths.values());
+      await pruneStaleMediaForModule(parsed.moduleId, moduleMediaPrefix(parsed.moduleId), keep);
+    }
     clearImageCache();
 
     onProgress?.({ phase: 'done', done: 1, total: 1 });
@@ -722,18 +736,9 @@ export async function importModuleZip(
   }
 }
 
-/** Fast chunked deletion of a module's media blobs from IndexedDB (never locks other tables). */
-async function deleteMediaForModule(moduleId: string): Promise<void> {
-  const keys = (await db.media.where('moduleId').equals(moduleId).primaryKeys()) as string[];
-  for (const ch of chunked(keys, 300)) {
-    await db.media.bulkDelete(ch);
-  }
-}
-
 /**
  * Removes a module's sets, unowned cards/sealed, meta row and media blobs.
- * Computes owned IDs once and keeps media deletion outside the metadata transaction
- * so uninstalling large eras feels instant on both iOS Safari and Android Chrome.
+ * Avoids IndexedDB cursors (getAll instead of uniqueKeys/anyOf/primaryKeys) for iOS Safari reliability.
  */
 export async function deleteModuleData(
   moduleId: string,
@@ -745,14 +750,14 @@ export async function deleteModuleData(
     [db.sets_cache, db.cards_catalog, db.sealed_products, db.collection_items, db.sealed_collection_items, db.installed_modules],
     async () => {
       if (moduleSetIds.length > 0) {
-        const ownedCards = new Set((await db.collection_items.orderBy('cardId').uniqueKeys()) as string[]);
-        const ownedSealed = new Set((await db.sealed_collection_items.orderBy('sealedId').uniqueKeys()) as string[]);
+        const ownedCards = new Set((await db.collection_items.toArray()).map((i) => i.cardId));
+        const ownedSealed = new Set((await db.sealed_collection_items.toArray()).map((i) => i.sealedId));
 
-        const cardIds = (await db.cards_catalog.where('setId').anyOf(moduleSetIds).primaryKeys()) as string[];
+        const cardIds = await dao.getCardIdsBySetIdsOnce(moduleSetIds);
         const unownedCards = cardIds.filter((id) => !ownedCards.has(id));
         for (const ch of chunked(unownedCards, 500)) await db.cards_catalog.bulkDelete(ch);
 
-        const sealedIds = (await db.sealed_products.where('setId').anyOf(moduleSetIds).primaryKeys()) as string[];
+        const sealedIds = await dao.getSealedIdsBySetIdsOnce(moduleSetIds);
         const unownedSealed = sealedIds.filter((id) => !ownedSealed.has(id));
         for (const ch of chunked(unownedSealed, 500)) await db.sealed_products.bulkDelete(ch);
 
@@ -764,22 +769,26 @@ export async function deleteModuleData(
   clearImageCache();
 
   if (opts.deferMedia) {
-    void deleteMediaForModule(moduleId).catch(() => undefined);
+    void deleteMediaForModuleSafe(moduleId, moduleMediaPrefix(moduleId)).catch(() => undefined);
   } else {
-    await deleteMediaForModule(moduleId);
+    await deleteMediaForModuleSafe(moduleId, moduleMediaPrefix(moduleId));
   }
 }
 
 /** Remove all imported catalog data (sets, unowned cards/sealed, media, module list). Owned items are kept. */
 export async function clearImportedCatalog(): Promise<void> {
-  await withTransaction(async () => {
-    await dao.clearSets();
-    const cardIds = await dao.getAllCardIdsOnce();
-    for (const ch of chunked(cardIds)) await dao.deleteUnownedCardsByIds(ch);
-    const sealedIds = await dao.getAllSealedIdsOnce();
-    for (const ch of chunked(sealedIds)) await dao.deleteSealedByIds(ch);
-    await db.media.clear();
-    await db.installed_modules.clear();
-  });
+  await db.transaction(
+    'rw',
+    [db.sets_cache, db.cards_catalog, db.sealed_products, db.collection_items, db.sealed_collection_items, db.installed_modules],
+    async () => {
+      await dao.clearSets();
+      const cardIds = await dao.getAllCardIdsOnce();
+      for (const ch of chunked(cardIds)) await dao.deleteUnownedCardsByIds(ch);
+      const sealedIds = await dao.getAllSealedIdsOnce();
+      for (const ch of chunked(sealedIds)) await dao.deleteSealedByIds(ch);
+      await db.installed_modules.clear();
+    },
+  );
+  await clearAllMediaStorage();
   clearImageCache();
 }

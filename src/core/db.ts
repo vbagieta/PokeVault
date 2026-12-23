@@ -103,7 +103,8 @@ export async function queryPhysicalSets(): Promise<SetEntity[]> {
 }
 export const querySetCount = (): Promise<number> => db.sets_cache.count();
 export const getAllSetsOnce = (): Promise<SetEntity[]> => db.sets_cache.toArray();
-export const getAllSetIdsOnce = async (): Promise<string[]> => (await db.sets_cache.toCollection().primaryKeys()) as string[];
+export const getAllSetIdsOnce = async (): Promise<string[]> =>
+  (await db.sets_cache.toArray()).map((s) => s.setId);
 export const getSetsByApiLanguageOnce = (language: string): Promise<SetEntity[]> =>
   db.sets_cache.where('language').equals(language).toArray();
 export const upsertSets = (sets: SetEntity[]): Promise<unknown> => db.sets_cache.bulkPut(sets);
@@ -178,14 +179,19 @@ export function searchCardsRaw(rawQuery: string, setId: string | null, languages
 }
 
 export const getAllCardIdsOnce = async (): Promise<string[]> =>
-  (await db.cards_catalog.toCollection().primaryKeys()) as string[];
+  (await db.cards_catalog.toArray()).map((c) => c.cardId);
 export const getCardsByIdsOnce = async (ids: string[]): Promise<CardCatalogEntity[]> =>
   (await db.cards_catalog.bulkGet(ids)).filter((c): c is CardCatalogEntity => !!c);
 export const getCardById = (id: string): Promise<CardCatalogEntity | undefined> => db.cards_catalog.get(id);
 export const getCardsBySetIdOnce = (setId: string): Promise<CardCatalogEntity[]> =>
   db.cards_catalog.where('setId').equals(setId).toArray();
 export async function getCardIdsBySetIdsOnce(setIds: string[]): Promise<string[]> {
-  return (await db.cards_catalog.where('setId').anyOf(setIds).primaryKeys()) as string[];
+  const out: string[] = [];
+  for (const sid of setIds) {
+    const rows = await db.cards_catalog.where('setId').equals(sid).toArray();
+    for (const r of rows) out.push(r.cardId);
+  }
+  return out;
 }
 /** CardCatalogDao.observeCardsBySetId ordering: LENGTH(localId), localId */
 export async function queryCardsBySetId(setId: string): Promise<CardCatalogEntity[]> {
@@ -217,10 +223,10 @@ export async function updateCustomCardsSetMeta(
 }
 
 async function ownedCardIdSet(): Promise<Set<string>> {
-  return new Set((await db.collection_items.orderBy('cardId').uniqueKeys()) as string[]);
+  return new Set((await db.collection_items.toArray()).map((i) => i.cardId));
 }
 async function ownedSealedIdSet(): Promise<Set<string>> {
-  return new Set((await db.sealed_collection_items.orderBy('sealedId').uniqueKeys()) as string[]);
+  return new Set((await db.sealed_collection_items.toArray()).map((i) => i.sealedId));
 }
 /** DELETE ... WHERE cardId IN (...) AND cardId NOT IN (owned) */
 export async function deleteUnownedCardsByIds(ids: string[]): Promise<void> {
@@ -230,16 +236,18 @@ export async function deleteUnownedCardsByIds(ids: string[]): Promise<void> {
 export const clearCatalog = (): Promise<void> => db.cards_catalog.clear();
 export async function queryDistinctRarities(): Promise<string[]> {
   const set = new Set<string>();
-  await db.cards_catalog.each((c) => {
+  const rows = await db.cards_catalog.toArray();
+  for (const c of rows) {
     if (c.rarity !== '') set.add(c.rarity);
-  });
+  }
   return [...set];
 }
 export async function getAllCardmarketProductIdsOnce(): Promise<number[]> {
   const set = new Set<number>();
-  await db.cards_catalog.each((c) => {
+  const rows = await db.cards_catalog.toArray();
+  for (const c of rows) {
     if (c.cardmarketProductId != null) set.add(c.cardmarketProductId);
-  });
+  }
   return [...set];
 }
 export const getAllCardsWithProductIdOnce = (): Promise<CardCatalogEntity[]> =>
@@ -295,12 +303,13 @@ const isMappedOrManualCard = (c: CardCatalogEntity): boolean =>
 /** Distinct catalog card counts per set (aligned with Set detail & hideUnmapped toggle). */
 export async function querySetCatalogCounts(hideUnmapped = false): Promise<Array<{ setId: string; totalCount: number }>> {
   const map = new Map<string, Set<string>>();
-  await db.cards_catalog.each((c) => {
-    if (hideUnmapped && !isMappedOrManualCard(c)) return;
+  const rows = await db.cards_catalog.toArray();
+  for (const c of rows) {
+    if (hideUnmapped && !isMappedOrManualCard(c)) continue;
     let keys = map.get(c.setId);
     if (!keys) map.set(c.setId, (keys = new Set()));
     keys.add(uniqueKeyOf(c));
-  });
+  }
   return [...map.entries()].map(([setId, keys]) => ({ setId, totalCount: keys.size }));
 }
 
@@ -375,7 +384,7 @@ export async function searchSealedProducts(p: {
 }
 
 export const getAllSealedIdsOnce = async (): Promise<string[]> =>
-  (await db.sealed_products.toCollection().primaryKeys()) as string[];
+  (await db.sealed_products.toArray()).map((s) => s.sealedId);
 export const upsertSealedProducts = (items: SealedProductEntity[]): Promise<unknown> =>
   db.sealed_products.bulkPut(items);
 export const upsertSealedProduct = (item: SealedProductEntity): Promise<unknown> => db.sealed_products.put(item);
@@ -397,16 +406,22 @@ export async function deleteSealedByIds(ids: string[]): Promise<void> {
   await db.sealed_products.bulkDelete(ids.filter((id) => !owned.has(id)));
 }
 export async function getSealedIdsBySetIdsOnce(setIds: string[]): Promise<string[]> {
-  return (await db.sealed_products.where('setId').anyOf(setIds).primaryKeys()) as string[];
+  const out: string[] = [];
+  for (const sid of setIds) {
+    const rows = await db.sealed_products.where('setId').equals(sid).toArray();
+    for (const r of rows) out.push(r.sealedId);
+  }
+  return out;
 }
 export const getSealedByIdsOnce = async (ids: string[]): Promise<SealedProductEntity[]> =>
   (await db.sealed_products.bulkGet(ids)).filter((s): s is SealedProductEntity => !!s);
 export const clearSealedProducts = (): Promise<void> => db.sealed_products.clear();
 export async function getAllSealedProductIdsOnce(): Promise<number[]> {
   const set = new Set<number>();
-  await db.sealed_products.each((s) => {
+  const rows = await db.sealed_products.toArray();
+  for (const s of rows) {
     if (s.cardmarketProductId != null) set.add(s.cardmarketProductId);
-  });
+  }
   return [...set];
 }
 export const getAllSealedWithProductIdOnce = (): Promise<SealedProductEntity[]> =>
