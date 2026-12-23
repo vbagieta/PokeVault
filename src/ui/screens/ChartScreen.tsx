@@ -103,35 +103,16 @@ function SnapshotRow({
         <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)' }}>
           {point.displayDate}
         </span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span
-            className="tabular"
-            style={{
-              fontSize: '13px',
-              fontWeight: 600,
-              color: point.totalValuePln > 0 ? 'var(--green)' : 'var(--text-muted)',
-            }}
-          >
-            {point.totalValuePln > 0 ? formatPln(point.totalValuePln) : '—'}
-          </span>
-          {!isToday && (
-            <button
-              type="button"
-              aria-label="Usuń snapshot"
-              style={{
-                width: '30px',
-                height: '30px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: 'var(--red)',
-              }}
-              onClick={() => onRequestDelete(point)}
-            >
-              <TrashIcon size={18} />
-            </button>
-          )}
-        </div>
+        <span
+          className="tabular"
+          style={{
+            fontSize: '13px',
+            fontWeight: 600,
+            color: point.totalValuePln > 0 ? 'var(--green)' : 'var(--text-muted)',
+          }}
+        >
+          {point.totalValuePln > 0 ? formatPln(point.totalValuePln) : '—'}
+        </span>
       </div>
     </div>
   );

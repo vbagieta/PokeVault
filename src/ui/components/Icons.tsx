@@ -38,27 +38,25 @@ export const SettingsIcon = (p: IconProps) => (
   </Svg>
 );
 
-export const CollectionIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <rect x="3" y="4" width="7" height="7" rx="1.5" />
-    <rect x="14" y="4" width="7" height="7" rx="1.5" />
-    <rect x="3" y="14" width="7" height="7" rx="1.5" />
-    <rect x="14" y="14" width="7" height="7" rx="1.5" />
-  </Svg>
+/** Android VaultIcons.Collections (Material filled) */
+export const CollectionIcon = ({ size = 22, className }: IconProps) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+    <path d="M20 2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 10l-2.5-1.5L15 12V4h5v8zM4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6z" />
+  </svg>
 );
 
-export const SetsIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-  </Svg>
+/** Android VaultIcons.GridView (Material filled) */
+export const SetsIcon = ({ size = 22, className }: IconProps) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+    <path d="M3 3v8h8V3H3zm6 6H5V5h4v4zm-6 4v8h8v-8H3zm6 6H5v-4h4v4zm4-16v8h8V3h-8zm6 6h-4V5h4v4zm-6 4v8h8v-8h-8zm6 6h-4v-4h4v4z" />
+  </svg>
 );
 
-export const ChartIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M3 3v18h18" />
-    <path d="M7 14l4-4 4 3 5-6" />
-  </Svg>
+/** Android VaultIcons.ShowChart (Material filled) */
+export const ChartIcon = ({ size = 22, className }: IconProps) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+    <path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z" />
+  </svg>
 );
 
 export const SearchIcon = (p: IconProps) => (

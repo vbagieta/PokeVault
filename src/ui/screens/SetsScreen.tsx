@@ -760,6 +760,13 @@ export function SetsScreen({
                   <button type="button" className="icon-btn round" onClick={closeSet} aria-label="Wróć">
                     <ArrowBackIcon size={20} />
                   </button>
+                  <MediaImage
+                    path={setIconUrl(selectedSet) ?? selectedSet.logoUrl}
+                    alt=""
+                    fallbackSrc="/PokeVault/fallback-logo.png"
+                    className="set-header-icon"
+                    eager
+                  />
                   <div style={{ minWidth: 0 }}>
                     <h1 className="screen-title" style={{ fontSize: '18px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {selectedSet.name}
@@ -889,7 +896,6 @@ export function SetsScreen({
                           style={{ flex: 1 }}
                           onClick={() => {
                             setInsideFilter(f);
-                            setInsideFiltersOpen(false);
                           }}
                         >
                           {OWNED_LABELS[f]}

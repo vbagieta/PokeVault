@@ -228,7 +228,7 @@ export function App() {
 
       {showSplash && (
         <div className={`splash-screen${splashHiding ? ' splash-screen--hiding' : ''}`}>
-          <div className="splash-title">PokéVault</div>
+          <img src="/PokeVault/pokevault-logo.png" alt="PokéVault" className="splash-logo" />
           <div className="splash-spinner" />
         </div>
       )}

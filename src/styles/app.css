@@ -82,6 +82,12 @@ input {
   pointer-events: none;
 }
 
+.splash-logo {
+  width: 120px;
+  height: auto;
+  display: block;
+}
+
 .splash-title {
   font-size: 28px;
   font-weight: 800;
@@ -872,7 +878,7 @@ input {
   margin-bottom: 6px;
 }
 
-/* Floating Bottom Navigation — Liquid Glass (Android v1.11.3) + press-and-slide scrubbing + collapse-on-scroll */
+/* Floating Bottom Navigation — full-width icon-only Liquid Glass (matches Android FloatingVaultNavBar v1.11.3) */
 .floating-nav-wrap {
   position: fixed;
   left: 0;
@@ -890,12 +896,15 @@ input {
 }
 
 .floating-nav {
+  position: relative;
   pointer-events: auto;
+  width: 100%;
+  max-width: 520px;
+  height: 56px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px;
-  border-radius: 999px;
+  padding: 4px;
+  border-radius: 32px;
   background:
     linear-gradient(
       180deg,
@@ -911,32 +920,60 @@ input {
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
-  transition: padding 0.22s cubic-bezier(0.22, 1, 0.36, 1), gap 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), padding 0.22s ease;
 }
 
 .floating-nav--collapsed {
-  padding: 4px;
-  gap: 0;
+  width: 56px;
+  padding: 0;
+  justify-content: center;
   touch-action: manipulation;
 }
 
+.nav-indicator-track {
+  position: absolute;
+  inset: 4px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.nav-indicator {
+  height: 100%;
+  padding: 1px;
+  box-sizing: border-box;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.nav-indicator::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 26px;
+  background: #ffffff;
+}
+
+.nav-indicator--dragging {
+  transition: none;
+}
+
 .nav-item {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  height: 100%;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 42px;
-  padding: 0 16px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
+  justify-content: center;
+  border-radius: 26px;
   color: var(--text-secondary);
   pointer-events: none;
-  transition: background 0.14s ease, color 0.14s ease;
+  transition: color 0.16s ease;
 }
 
 .nav-item.active {
-  background: #ffffff;
-  color: #000000;
+  color: var(--obsidian);
 }
 
 .floating-nav--collapsed .nav-item:not(.active) {
@@ -944,16 +981,17 @@ input {
 }
 
 .floating-nav--collapsed .nav-item.active {
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  justify-content: center;
-  background: rgba(255, 255, 255, 0.12);
+  flex: none;
+  width: 56px;
+  height: 56px;
   color: var(--text-primary);
 }
 
-.floating-nav--collapsed .nav-item.active span {
-  display: none;
+.set-header-icon {
+  width: 38px;
+  height: 28px;
+  object-fit: contain;
+  flex-shrink: 0;
 }
 
 /* Chart P&L % badge + swipe-left-to-delete snapshot row (Android v1.11.3) */

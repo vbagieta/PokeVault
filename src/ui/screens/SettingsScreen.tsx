@@ -43,6 +43,7 @@ import {
   TrashIcon,
 } from '../components/Icons';
 import { CatalogBrowserScreen } from './CatalogBrowserScreen';
+import { SortMenuPopover } from '../components/SortMenuPopover';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { useSwipeBack } from '../hooks/useSwipeBack';
 
@@ -89,6 +90,60 @@ const CUSTOM_LANG_OPTIONS: Array<{ label: string; code: 'en' | 'ja' | 'zh' }> = 
   { label: 'JP', code: 'ja' },
   { label: 'ZH', code: 'zh' },
 ];
+
+type SortMenuKey = 'COLLECTION_CARDS' | 'SET_CARDS' | 'COLLECTION_SEALED' | 'SET_SEALED';
+
+function SettingsSortButton({
+  open,
+  value,
+  options,
+  onToggle,
+  onSelect,
+  onClose,
+}: {
+  open: boolean;
+  value: string;
+  options: Array<{ value: string; label: string }>;
+  onToggle: () => void;
+  onSelect: (next: string) => void;
+  onClose: () => void;
+}) {
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const currentLabel = options.find((o) => o.value === value)?.label ?? options[0]?.label ?? '';
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        className={`pill-btn sort-btn${open ? ' has-active' : ''}`}
+        style={{
+          width: '156px',
+          flexShrink: 0,
+          justifyContent: 'space-between',
+          padding: '0 11px',
+        }}
+        onClick={onToggle}
+      >
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {currentLabel}
+        </span>
+        <ChevronDownIcon size={16} />
+      </button>
+      <SortMenuPopover
+        open={open}
+        anchorRef={btnRef}
+        items={options}
+        selected={value}
+        onSelect={(val) => {
+          onSelect(val);
+          onClose();
+        }}
+        onClose={onClose}
+      />
+    </>
+  );
+}
 
 export function SettingsScreen({
   onBack,
@@ -142,6 +197,7 @@ export function SettingsScreen({
 
   // Collapsible accordions (Android v1.11.3)
   const [defaultSortExpanded, setDefaultSortExpanded] = useState(false);
+  const [openSortMenu, setOpenSortMenu] = useState<SortMenuKey | null>(null);
   const [modulesExpanded, setModulesExpanded] = useState(false);
   const [backupExpanded, setBackupExpanded] = useState(false);
   const [customSetsExpanded, setCustomSetsExpanded] = useState(false);
@@ -438,18 +494,14 @@ export function SettingsScreen({
                       <div className="settings-row-sub">Domyślne sortowanie kart.</div>
                     </div>
                   </div>
-                  <div className="vault-select-wrap">
-                    <select
-                      className="vault-select"
-                      value={prefs.defaultCollectionSort}
-                      onChange={(e) => setDefaultCollectionSort((e.target as HTMLSelectElement).value)}
-                    >
-                      {COLLECTION_CARD_SORTS.map((o) => (
-                        <option key={o.value} value={o.value}>{o.label}</option>
-                      ))}
-                    </select>
-                    <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
-                  </div>
+                  <SettingsSortButton
+                    open={openSortMenu === 'COLLECTION_CARDS'}
+                    value={prefs.defaultCollectionSort}
+                    options={COLLECTION_CARD_SORTS}
+                    onToggle={() => setOpenSortMenu((k) => (k === 'COLLECTION_CARDS' ? null : 'COLLECTION_CARDS'))}
+                    onSelect={setDefaultCollectionSort}
+                    onClose={() => setOpenSortMenu(null)}
+                  />
                 </div>
 
                 <div className="settings-divider" />
@@ -461,18 +513,14 @@ export function SettingsScreen({
                       <div className="settings-row-sub">Domyślne sortowanie wewnątrz seta.</div>
                     </div>
                   </div>
-                  <div className="vault-select-wrap">
-                    <select
-                      className="vault-select"
-                      value={prefs.defaultSetCardsSort}
-                      onChange={(e) => setDefaultSetCardsSort((e.target as HTMLSelectElement).value)}
-                    >
-                      {SET_CARD_SORTS.map((o) => (
-                        <option key={o.value} value={o.value}>{o.label}</option>
-                      ))}
-                    </select>
-                    <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
-                  </div>
+                  <SettingsSortButton
+                    open={openSortMenu === 'SET_CARDS'}
+                    value={prefs.defaultSetCardsSort}
+                    options={SET_CARD_SORTS}
+                    onToggle={() => setOpenSortMenu((k) => (k === 'SET_CARDS' ? null : 'SET_CARDS'))}
+                    onSelect={setDefaultSetCardsSort}
+                    onClose={() => setOpenSortMenu(null)}
+                  />
                 </div>
 
                 <div className="settings-divider" />
@@ -484,18 +532,14 @@ export function SettingsScreen({
                       <div className="settings-row-sub">Domyślne sortowanie produktów.</div>
                     </div>
                   </div>
-                  <div className="vault-select-wrap">
-                    <select
-                      className="vault-select"
-                      value={prefs.defaultCollectionSealedSort}
-                      onChange={(e) => setDefaultCollectionSealedSort((e.target as HTMLSelectElement).value)}
-                    >
-                      {COLLECTION_SEALED_SORTS.map((o) => (
-                        <option key={o.value} value={o.value}>{o.label}</option>
-                      ))}
-                    </select>
-                    <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
-                  </div>
+                  <SettingsSortButton
+                    open={openSortMenu === 'COLLECTION_SEALED'}
+                    value={prefs.defaultCollectionSealedSort}
+                    options={COLLECTION_SEALED_SORTS}
+                    onToggle={() => setOpenSortMenu((k) => (k === 'COLLECTION_SEALED' ? null : 'COLLECTION_SEALED'))}
+                    onSelect={setDefaultCollectionSealedSort}
+                    onClose={() => setOpenSortMenu(null)}
+                  />
                 </div>
 
                 <div className="settings-divider" />
@@ -507,18 +551,14 @@ export function SettingsScreen({
                       <div className="settings-row-sub">Domyślne sortowanie produktów w secie.</div>
                     </div>
                   </div>
-                  <div className="vault-select-wrap">
-                    <select
-                      className="vault-select"
-                      value={prefs.defaultSetSealedSort}
-                      onChange={(e) => setDefaultSetSealedSort((e.target as HTMLSelectElement).value)}
-                    >
-                      {SET_SEALED_SORTS.map((o) => (
-                        <option key={o.value} value={o.value}>{o.label}</option>
-                      ))}
-                    </select>
-                    <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
-                  </div>
+                  <SettingsSortButton
+                    open={openSortMenu === 'SET_SEALED'}
+                    value={prefs.defaultSetSealedSort}
+                    options={SET_SEALED_SORTS}
+                    onToggle={() => setOpenSortMenu((k) => (k === 'SET_SEALED' ? null : 'SET_SEALED'))}
+                    onSelect={setDefaultSetSealedSort}
+                    onClose={() => setOpenSortMenu(null)}
+                  />
                 </div>
               </div>
             </div>
@@ -717,29 +757,7 @@ export function SettingsScreen({
             </div>
           </div>
 
-          {/* 5. Zarządzanie danymi (bez "Usuń bazę danych") */}
-          <div className="settings-section-title">Zarządzanie danymi</div>
-          <div className="settings-card settings-card--danger">
-            <button
-              type="button"
-              className="settings-row"
-              onClick={() => setConfirmClear(true)}
-            >
-              <div className="settings-row-left">
-                <TrashIcon size={19} className="danger-icon" />
-                <div>
-                  <div className="settings-row-title" style={{ color: 'var(--red)' }}>
-                    Wyczyść lokalną kolekcję
-                  </div>
-                  <div className="settings-row-sub">
-                    Usuwa wszystkie dodane karty i produkty z Twojej kolekcji.
-                  </div>
-                </div>
-              </div>
-            </button>
-          </div>
-
-          {/* 6. Custom sety (rozwijane menu na samym końcu) */}
+          {/* 5. Custom sety */}
           <div className="settings-section-title">Custom sety</div>
           <div className="settings-card">
             <button
@@ -850,6 +868,28 @@ export function SettingsScreen({
                 </div>
               </div>
             </div>
+          </div>
+
+          {/* 6. Zarządzanie danymi (na samym końcu ustawień) */}
+          <div className="settings-section-title">Zarządzanie danymi</div>
+          <div className="settings-card settings-card--danger">
+            <button
+              type="button"
+              className="settings-row"
+              onClick={() => setConfirmClear(true)}
+            >
+              <div className="settings-row-left">
+                <TrashIcon size={19} className="danger-icon" />
+                <div>
+                  <div className="settings-row-title" style={{ color: 'var(--red)' }}>
+                    Wyczyść lokalną kolekcję
+                  </div>
+                  <div className="settings-row-sub">
+                    Usuwa wszystkie dodane karty i produkty z Twojej kolekcji.
+                  </div>
+                </div>
+              </div>
+            </button>
           </div>
 
             </div>
