@@ -256,7 +256,7 @@ export async function importModuleZip(
     await resetSpotlight();
     await healOwnedCardsMetadataFromCatalog();
     await ensureTodaySnapshotIfHasCards();
-    if (opts.syncPrices !== false) void syncCollectionPricesAndRecordSnapshot(true);
+    if (opts.syncPrices !== false) void syncCollectionPricesAndRecordSnapshot(true, { preferCache: true });
   } catch (e) {
     console.warn('[importModuleZip] post-import step failed', e);
   }
@@ -281,7 +281,7 @@ export async function finalizeCatalogInstall(): Promise<void> {
   await resetSpotlight();
   await healOwnedCardsMetadataFromCatalog();
   await ensureTodaySnapshotIfHasCards();
-  void syncCollectionPricesAndRecordSnapshot(true);
+  void syncCollectionPricesAndRecordSnapshot(true, { preferCache: true });
 }
 
 /**
@@ -473,59 +473,105 @@ async function allProductIds(): Promise<{ cards: Set<number>; sealed: Set<number
 }
 
 let syncInFlight: Promise<PriceSyncResult> | null = null;
+let pendingFollowUpSync = false;
+let pendingPreferCache = true;
+
+async function hasUnpricedMappedItems(): Promise<boolean> {
+  const cards = await db.cards_catalog.toArray();
+  for (const c of cards) {
+    if (c.cardmarketProductId != null && c.cardmarketProductId > 0 && (c.priceUpdatedAt ?? 0) === 0) {
+      return true;
+    }
+  }
+  const sealed = await db.sealed_products.toArray();
+  for (const s of sealed) {
+    if (s.cardmarketProductId != null && s.cardmarketProductId > 0 && (s.priceUpdatedAt ?? 0) === 0) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Download the Cardmarket price guide + NBP rate, update all catalog prices and record today's snapshot.
- * On fetch/CORS failure resolves `{ok:false, guideError}` and sets `priceSyncStore.manualFileSuggested`.
+ * If called with `forceAll = true` while another sync is in flight (e.g. consecutive module downloads),
+ * queues a fast follow-up pass using Cache API so newly installed modules are ALWAYS priced.
  */
-export function syncCollectionPricesAndRecordSnapshot(forceAll = false): Promise<PriceSyncResult> {
-  if (syncInFlight) return syncInFlight;
+export function syncCollectionPricesAndRecordSnapshot(
+  forceAll = false,
+  opts: { preferCache?: boolean } = {},
+): Promise<PriceSyncResult> {
+  if (syncInFlight) {
+    if (forceAll) {
+      pendingFollowUpSync = true;
+      pendingPreferCache = Boolean(pendingPreferCache && (opts.preferCache ?? false));
+    }
+    return syncInFlight;
+  }
   priceSyncStore.set((s) => ({ ...s, running: true }));
+  const runOnce = async (force: boolean, preferCache: boolean): Promise<PriceSyncResult> => {
+    const prefs = prefsStore.get();
+    const savedRate = prefs.eurPlnRate >= 2.5 && prefs.eurPlnRate <= 8.0 ? prefs.eurPlnRate : 4.3;
+    const ids = await allProductIds();
+    const now = Date.now();
+    const todayKey = localDateKey();
+    if (ids.all.size === 0) {
+      const liveRate = (await fetchEurPlnRate()) ?? savedRate;
+      updatePriceSyncMeta({ eurPlnRate: liveRate, syncedAtMillis: now, snapshotDateKey: todayKey });
+      await recordTodaySnapshot(liveRate);
+      return { ok: true, value: { checkedCount: 0, pricedCount: 0, eurPlnRate: liveRate } };
+    }
+    const res = await fetchPriceGuide(ids.all, {
+      lastKnownTag: prefs.lastPriceGuideTag,
+      forceDownload: force,
+      preferCache,
+    });
+    if (!res.ok) {
+      const message =
+        res.error.kind === 'network'
+          ? 'Nie udało się pobrać aktualnych cen. Sprawdź połączenie z internetem.'
+          : res.error.message;
+      priceSyncStore.set({
+        running: false,
+        lastError: { message, guideError: res.error },
+        manualFileSuggested: res.error.kind !== 'parse',
+      });
+      if (res.error.kind === 'network') void scheduleOneShotBackgroundSync();
+      return { ok: false, error: message, guideError: res.error };
+    }
+    const liveRate = res.value.eurPlnRate ?? (await fetchEurPlnRate()) ?? savedRate;
+    const pricedCount = await applyPriceGuideResult(res.value, ids.cards, ids.sealed, now);
+    updatePriceSyncMeta({
+      eurPlnRate: liveRate,
+      syncedAtMillis: now,
+      snapshotDateKey: todayKey,
+      priceGuideTag: res.value.remoteVersionTag,
+    });
+    await writeSyncMetaToCache();
+    await recordTodaySnapshot(liveRate);
+    return { ok: true, value: { checkedCount: ids.all.size, pricedCount, eurPlnRate: liveRate } };
+  };
+
   syncInFlight = (async (): Promise<PriceSyncResult> => {
     try {
-      const prefs = prefsStore.get();
-      const savedRate = prefs.eurPlnRate >= 2.5 && prefs.eurPlnRate <= 8.0 ? prefs.eurPlnRate : 4.3;
-      const ids = await allProductIds();
-      const now = Date.now();
-      const todayKey = localDateKey();
-      if (ids.all.size === 0) {
-        const liveRate = (await fetchEurPlnRate()) ?? savedRate;
-        updatePriceSyncMeta({ eurPlnRate: liveRate, syncedAtMillis: now, snapshotDateKey: todayKey });
-        await recordTodaySnapshot(liveRate);
+      let result = await runOnce(forceAll, Boolean(opts.preferCache));
+      while (pendingFollowUpSync) {
+        const useCache = pendingPreferCache;
+        pendingFollowUpSync = false;
+        pendingPreferCache = true;
+        result = await runOnce(true, useCache);
+      }
+      if (result.ok) {
         priceSyncStore.set({ running: false, lastError: null, manualFileSuggested: false });
-        return { ok: true, value: { checkedCount: 0, pricedCount: 0, eurPlnRate: liveRate } };
       }
-      const res = await fetchPriceGuide(ids.all, { lastKnownTag: prefs.lastPriceGuideTag, forceDownload: forceAll });
-      if (!res.ok) {
-        const message =
-          res.error.kind === 'network'
-            ? 'Nie udało się pobrać aktualnych cen. Sprawdź połączenie z internetem.'
-            : res.error.message;
-        priceSyncStore.set({
-          running: false,
-          lastError: { message, guideError: res.error },
-          manualFileSuggested: res.error.kind !== 'parse',
-        });
-        if (res.error.kind === 'network') void scheduleOneShotBackgroundSync();
-        return { ok: false, error: message, guideError: res.error };
-      }
-      const liveRate = res.value.eurPlnRate ?? (await fetchEurPlnRate()) ?? savedRate;
-      const pricedCount = await applyPriceGuideResult(res.value, ids.cards, ids.sealed, now);
-      updatePriceSyncMeta({
-        eurPlnRate: liveRate,
-        syncedAtMillis: now,
-        snapshotDateKey: todayKey,
-        priceGuideTag: res.value.remoteVersionTag,
-      });
-      await writeSyncMetaToCache();
-      await recordTodaySnapshot(liveRate);
-      priceSyncStore.set({ running: false, lastError: null, manualFileSuggested: false });
-      return { ok: true, value: { checkedCount: ids.all.size, pricedCount, eurPlnRate: liveRate } };
+      return result;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       priceSyncStore.set({ running: false, lastError: { message }, manualFileSuggested: false });
       return { ok: false, error: message };
     } finally {
+      pendingFollowUpSync = false;
+      pendingPreferCache = true;
       syncInFlight = null;
     }
   })();
@@ -577,13 +623,18 @@ export async function importPriceGuideFromFile(file: Blob): Promise<PriceSyncRes
   }
 }
 
-/** checkAndSyncCardmarketPricesIfDue – no-op unless a database is imported and a sync is due. */
+/** checkAndSyncCardmarketPricesIfDue – syncs on schedule OR immediately if any mapped items are still unpriced. */
 export async function checkAndSyncCardmarketPricesIfDue(now: number = Date.now()): Promise<PriceSyncResult | null> {
   try {
     const prefs = prefsStore.get();
     if (!prefs.databaseImported) return null;
     await healOwnedCardsMetadataFromCatalog();
-    if (!isPriceSyncDue(prefs.lastPriceSyncAtMillis, now)) return null;
+    if (!isPriceSyncDue(prefs.lastPriceSyncAtMillis, now)) {
+      if (await hasUnpricedMappedItems()) {
+        return await syncCollectionPricesAndRecordSnapshot(true, { preferCache: true });
+      }
+      return null;
+    }
     return await syncCollectionPricesAndRecordSnapshot(false);
   } catch (e) {
     console.warn('[checkAndSync]', e);

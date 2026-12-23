@@ -198,15 +198,81 @@ export async function checkRemoteVersionTag(): Promise<string | null> {
   }
 }
 
+const PRICES_CACHE_NAME = 'pokevault-prices-v1';
+const PRICES_CACHE_KEY = 'https://vbagieta.github.io/cradmarket-prices/prices.json';
+const PRICES_CACHE_MAX_AGE_MS = 10 * 60 * 1000;
+
+async function readCachedPriceJson(): Promise<{ json: unknown; tag: string | null; ageMs: number } | null> {
+  if (typeof caches === 'undefined') return null;
+  try {
+    const cache = await caches.open(PRICES_CACHE_NAME);
+    const res = await cache.match(PRICES_CACHE_KEY);
+    if (!res) return null;
+    const savedAt = Number(res.headers.get('X-PV-Saved-At') || 0);
+    const tag = res.headers.get('X-PV-Tag') || versionTagFromHeaders(res);
+    const json = await res.json();
+    return { json, tag: tag || null, ageMs: savedAt > 0 ? Date.now() - savedAt : Infinity };
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedPriceText(rawText: string, tag: string | null): Promise<void> {
+  if (typeof caches === 'undefined') return;
+  try {
+    const cache = await caches.open(PRICES_CACHE_NAME);
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-PV-Saved-At': String(Date.now()),
+    };
+    if (tag) headers['X-PV-Tag'] = tag;
+    await cache.put(PRICES_CACHE_KEY, new Response(rawText, { headers }));
+  } catch {
+    /* ignore cache write failures */
+  }
+}
+
 /**
- * Download prices.json from GitHub Pages (CORS-enabled) and extract entries for `targetProductIds`.
- * Also returns the embedded NBP EUR/PLN rate.
+ * Download prices.json from GitHub Pages (CORS-enabled), cache raw JSON in Cache API so
+ * consecutive module installs & unpriced-item passes run instantly without re-downloading 4+ MB.
  */
 export async function fetchPriceGuide(
   targetProductIds: ReadonlySet<number>,
-  opts: { lastKnownTag?: string | null; forceDownload?: boolean } = {},
+  opts: { lastKnownTag?: string | null; forceDownload?: boolean; preferCache?: boolean } = {},
 ): Promise<PriceGuideFetchResult> {
-  const { lastKnownTag = null, forceDownload = false } = opts;
+  const { lastKnownTag = null, forceDownload = false, preferCache = false } = opts;
+
+  // Fast path: when applying prices to newly installed modules, reuse cached prices.json if available
+  if (preferCache) {
+    const cached = await readCachedPriceJson();
+    if (cached && cached.ageMs < 6 * 60 * 60 * 1000) {
+      try {
+        const parsed = parsePriceGuide(cached.json, targetProductIds);
+        return { ok: true, value: { ...parsed, remoteVersionTag: cached.tag ?? parsed.createdAt } };
+      } catch {
+        /* fall through to network */
+      }
+    }
+  }
+
+  // Skip re-downloading if cached copy is fresh (< 10 min) and not explicitly forced
+  if (!forceDownload) {
+    const cached = await readCachedPriceJson();
+    if (cached && cached.ageMs < PRICES_CACHE_MAX_AGE_MS && cached.tag && cached.tag === lastKnownTag) {
+      return {
+        ok: true,
+        value: {
+          createdAt: null,
+          remoteVersionTag: cached.tag,
+          eurPlnRate: null,
+          eurPlnDate: null,
+          notModified: true,
+          pricesByProductId: new Map(),
+        },
+      };
+    }
+  }
+
   if (!forceDownload && lastKnownTag) {
     const current = await checkRemoteVersionTag();
     if (current != null && current === lastKnownTag) {
@@ -223,6 +289,23 @@ export async function fetchPriceGuide(
       };
     }
   }
+
+  // For forced syncs, check ETag against cached prices.json to avoid re-downloading 4.2 MB unnecessarily
+  if (forceDownload && !preferCache) {
+    const cached = await readCachedPriceJson();
+    if (cached?.tag) {
+      const current = await checkRemoteVersionTag();
+      if (current != null && current === cached.tag) {
+        try {
+          const parsed = parsePriceGuide(cached.json, targetProductIds);
+          return { ok: true, value: { ...parsed, remoteVersionTag: cached.tag ?? parsed.createdAt } };
+        } catch {
+          /* fall through to network */
+        }
+      }
+    }
+  }
+
   let res: Response;
   try {
     res = await timedFetch(
@@ -231,6 +314,16 @@ export async function fetchPriceGuide(
       60000,
     );
   } catch {
+    // Offline fallback: reuse cached prices.json if present (e.g. user installs/updates while offline)
+    const cached = await readCachedPriceJson();
+    if (cached) {
+      try {
+        const parsed = parsePriceGuide(cached.json, targetProductIds);
+        return { ok: true, value: { ...parsed, remoteVersionTag: cached.tag ?? parsed.createdAt } };
+      } catch {
+        /* ignore */
+      }
+    }
     return {
       ok: false,
       error: {
@@ -247,8 +340,12 @@ export async function fetchPriceGuide(
   }
   try {
     const versionTag = versionTagFromHeaders(res);
-    const parsed = parsePriceGuide(await res.json(), targetProductIds);
-    return { ok: true, value: { ...parsed, remoteVersionTag: versionTag ?? parsed.createdAt } };
+    const rawText = await res.text();
+    const json = JSON.parse(rawText) as unknown;
+    const parsed = parsePriceGuide(json, targetProductIds);
+    const finalTag = versionTag ?? parsed.createdAt;
+    void writeCachedPriceText(rawText, finalTag);
+    return { ok: true, value: { ...parsed, remoteVersionTag: finalTag } };
   } catch (e) {
     return { ok: false, error: { kind: 'parse', message: e instanceof Error ? e.message : String(e) } };
   }
