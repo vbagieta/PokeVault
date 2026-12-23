@@ -62,15 +62,14 @@ export function cardLanguageFromApi(lang: string | null | undefined): CardLangua
   return 'ENGLISH';
 }
 
-export type CardmarketPriceType = 'TREND' | 'AVG' | 'LOW';
-export const CARDMARKET_PRICE_TYPES: CardmarketPriceType[] = ['TREND', 'AVG', 'LOW'];
+export type CardmarketPriceType = 'AVG' | 'LOW';
+export const CARDMARKET_PRICE_TYPES: CardmarketPriceType[] = ['AVG', 'LOW'];
 export const CARDMARKET_PRICE_TYPE_LABEL: Record<CardmarketPriceType, string> = {
-  TREND: 'Trend',
   AVG: 'Avg',
   LOW: 'Low',
 };
 export function parseCardmarketPriceType(name: string | null | undefined): CardmarketPriceType {
-  return CARDMARKET_PRICE_TYPES.includes(name as CardmarketPriceType) ? (name as CardmarketPriceType) : 'TREND';
+  return name === 'LOW' ? 'LOW' : 'AVG';
 }
 
 export const DEFAULT_EUR_PLN_RATE = 4.3;
@@ -420,7 +419,7 @@ export function buildPortfolioSummary(
   items: CollectionItemWithCard[],
   sealedItems: SealedCollectionItemWithProduct[] = [],
   eurPlnRate: number = DEFAULT_EUR_PLN_RATE,
-  priceType: CardmarketPriceType = 'TREND',
+  priceType: CardmarketPriceType = 'AVG',
 ): PortfolioSummary {
   let totalCopies = 0;
   let totalValuePln = 0;
@@ -491,15 +490,11 @@ const firstPos = (...vals: (number | null | undefined)[]): number | null => {
 export function effectiveMarketPriceEur(
   card: CardCatalogEntity,
   variant: CardVariant = 'NORMAL',
-  priceType: CardmarketPriceType = 'TREND',
+  priceType: CardmarketPriceType = 'AVG',
 ): number | null {
   const isHolo = variant === 'HOLO' || variant === 'FIRST_EDITION' || variant === 'REVERSE_HOLO';
   const { trendEur, trendHoloEur, avg7Eur, lowEur, lowHoloEur } = card;
   switch (priceType) {
-    case 'TREND':
-      return isHolo
-        ? firstPos(trendHoloEur, trendEur, avg7Eur, lowHoloEur, lowEur)
-        : firstPos(trendEur, avg7Eur, lowEur, trendHoloEur);
     case 'AVG':
       return isHolo
         ? firstPos(avg7Eur, trendHoloEur, trendEur, lowHoloEur, lowEur)
@@ -515,7 +510,7 @@ export function effectiveUnitPricePln(
   card: CardCatalogEntity,
   variant: CardVariant = 'NORMAL',
   eurPlnRate: number = DEFAULT_EUR_PLN_RATE,
-  priceType: CardmarketPriceType = 'TREND',
+  priceType: CardmarketPriceType = 'AVG',
 ): number | null {
   const manual = pos(card.manualPricePln);
   if (manual != null) return manual;
@@ -535,7 +530,7 @@ export function effectiveUnitPricePlnWithFallback(
   variant: CardVariant = 'NORMAL',
   eurPlnRate: number = DEFAULT_EUR_PLN_RATE,
   siblingVariants: CardCatalogEntity[] = [],
-  priceType: CardmarketPriceType = 'TREND',
+  priceType: CardmarketPriceType = 'AVG',
 ): PriceWithFallback {
   const own = effectiveUnitPricePln(card, variant, eurPlnRate, priceType);
   if (own != null) return { price: own, isFallback: false };
@@ -554,11 +549,9 @@ export const hasManualPriceOverride = (item: { manualPricePln: number | null }):
 
 export function sealedEffectiveMarketPriceEur(
   s: SealedProductEntity,
-  priceType: CardmarketPriceType = 'TREND',
+  priceType: CardmarketPriceType = 'AVG',
 ): number | null {
   switch (priceType) {
-    case 'TREND':
-      return firstPos(s.trendEur, s.avg7Eur, s.lowEur);
     case 'AVG':
       return firstPos(s.avg7Eur, s.trendEur, s.lowEur);
     case 'LOW':
@@ -569,7 +562,7 @@ export function sealedEffectiveMarketPriceEur(
 export function sealedEffectiveUnitPricePln(
   s: SealedProductEntity,
   eurPlnRate: number = DEFAULT_EUR_PLN_RATE,
-  priceType: CardmarketPriceType = 'TREND',
+  priceType: CardmarketPriceType = 'AVG',
 ): number | null {
   const manual = pos(s.manualPricePln);
   if (manual != null) return manual;

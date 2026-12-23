@@ -20,6 +20,7 @@ import {
   useGroupedSealedCollection,
   useSealedInSet,
   useSealedSearch,
+  useSetCatalogCountMap,
   useSetOwnedCountMap,
   useSets,
   useVaultPrefs,
@@ -39,11 +40,16 @@ import {
 } from '../components/Icons';
 import { MediaImage } from '../components/MediaImage';
 import { SortMenuPopover } from '../components/SortMenuPopover';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useSwipeBack } from '../hooks/useSwipeBack';
 
 interface SetsScreenProps {
   resetTrigger: number;
+  closeSetSignal?: number;
+  onSetOpenChanged?: (open: boolean) => void;
   onOpenSettings: () => void;
   onSelectTarget: (target: DetailTarget) => void;
+  onScrollCollapsedChanged?: (collapsed: boolean) => void;
 }
 
 type SetLangFilter = 'ALL' | 'ENGLISH' | 'JAPANESE';
@@ -122,10 +128,18 @@ function SetGridTile({
   );
 }
 
-export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: SetsScreenProps) {
+export function SetsScreen({
+  resetTrigger,
+  closeSetSignal = 0,
+  onSetOpenChanged,
+  onOpenSettings,
+  onSelectTarget,
+  onScrollCollapsedChanged,
+}: SetsScreenProps) {
   const sets = useSets();
-  const ownedMap = useSetOwnedCountMap();
   const prefs = useVaultPrefs();
+  const ownedMap = useSetOwnedCountMap(prefs.hideUnmappedSealed);
+  const catalogCountMap = useSetCatalogCountMap(prefs.hideUnmappedSealed);
   const priceType = parseCardmarketPriceType(prefs.priceMetricMode);
 
   const defaultSetCardsSort = (
@@ -140,6 +154,17 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
 
   const [selectedSet, setSelectedSet] = useState<SetEntity | null>(null);
   const [setExiting, setSetExiting] = useState(false);
+  const setOverlayRef = useRef<HTMLDivElement>(null);
+  const setScrollRef = useRef<HTMLDivElement>(null);
+
+  useBodyScrollLock(Boolean(selectedSet));
+
+  useEffect(() => {
+    onSetOpenChanged?.(Boolean(selectedSet));
+    return () => {
+      onSetOpenChanged?.(false);
+    };
+  }, [Boolean(selectedSet), onSetOpenChanged]);
 
   // Outer sets list controls
   const [query, setQuery] = useState('');
@@ -182,8 +207,10 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
 
   const hasSearchQuery = query.trim().length > 0;
   const searchLang: CardLanguage | null = langFilter === 'ALL' ? null : langFilter;
-  const searchedCards = useCardSearch(selectedSet ? '' : query, null, searchLang);
-  const searchedSealed = useSealedSearch(selectedSet ? '' : query, null, searchLang);
+  // Critical perf fix: skip scanning 20k+ catalog rows when query is empty or inside a set
+  const searchEnabled = !selectedSet && hasSearchQuery;
+  const searchedCards = useCardSearch(query, null, searchLang, searchEnabled);
+  const searchedSealed = useSealedSearch(query, null, searchLang, searchEnabled);
 
   // Navbar Sety tap resets query, filters, sort, closes open set and scrolls to top
   useEffect(() => {
@@ -248,12 +275,59 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
   };
 
   const closeSet = () => {
+    if (!selectedSet) return;
     setSetExiting(true);
     window.setTimeout(() => {
       setSelectedSet(null);
       setSetExiting(false);
     }, 220);
   };
+
+  // Triggered by hardware/browser back button via App history stack
+  const prevCloseSignalRef = useRef(closeSetSignal);
+  useEffect(() => {
+    if (closeSetSignal !== prevCloseSignalRef.current) {
+      prevCloseSignalRef.current = closeSetSignal;
+      if (selectedSet && !setExiting) closeSet();
+    }
+  }, [closeSetSignal, selectedSet, setExiting]);
+
+  const swipeBack = useSwipeBack(setOverlayRef, Boolean(selectedSet) && !setExiting, closeSet);
+
+  // Collapse FloatingNavBar on scroll down, expand on scroll up (both outer sets list & inside-set view)
+  useEffect(() => {
+    if (!onScrollCollapsedChanged) return;
+    const scroller = selectedSet ? setScrollRef.current : null;
+    let lastY = scroller ? scroller.scrollTop : window.scrollY;
+    let collapsed = false;
+    onScrollCollapsedChanged(false);
+    const onScroll = () => {
+      const y = scroller ? scroller.scrollTop : window.scrollY;
+      const dy = y - lastY;
+      if (y < 24) {
+        if (collapsed) {
+          collapsed = false;
+          onScrollCollapsedChanged(false);
+        }
+      } else if (dy > 14 && !collapsed) {
+        collapsed = true;
+        onScrollCollapsedChanged(true);
+      } else if (dy < -14 && collapsed) {
+        collapsed = false;
+        onScrollCollapsedChanged(false);
+      }
+      lastY = y;
+    };
+    const target: EventTarget = scroller ?? window;
+    target.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      target.removeEventListener('scroll', onScroll);
+      onScrollCollapsedChanged(false);
+    };
+  }, [onScrollCollapsedChanged, selectedSet?.setId]);
+
+  const setTotalCards = (s: SetEntity): number =>
+    catalogCountMap?.get(s.setId) ?? (s.totalCount || s.officialCount);
 
   // Dynamic catalog languages
   const availableLanguages = useMemo(() => {
@@ -283,7 +357,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
       if (prefs.hiddenSetIds.includes(s.setId)) continue;
       if (langFilter !== 'ALL' && cardLanguage(s) !== langFilter) continue;
       const owned = ownedMap?.get(s.setId)?.uniqueOwnedCount ?? 0;
-      const total = s.totalCount || s.officialCount;
+      const total = setTotalCards(s);
       if (owned > 0) started++;
       if (total > 0 && owned >= total) completed++;
     }
@@ -297,7 +371,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
       }
       if (statusFilter !== 'ALL') {
         const owned = ownedMap?.get(s.setId)?.uniqueOwnedCount ?? 0;
-        const total = s.totalCount || s.officialCount;
+        const total = setTotalCards(s);
         if (statusFilter === 'STARTED' && owned === 0) return false;
         if (statusFilter === 'COMPLETED' && !(total > 0 && owned >= total)) return false;
       }
@@ -311,7 +385,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
       sorted.sort((a, b) => (b.releaseDate || '').localeCompare(a.releaseDate || ''));
     }
     return { filteredSets: sorted, startedCount: started, completedCount: completed };
-  }, [sets, prefs.hiddenSetIds, query, langFilter, statusFilter, setSort, ownedMap]);
+  }, [sets, prefs.hiddenSetIds, query, langFilter, statusFilter, setSort, ownedMap, catalogCountMap]);
 
   const sortedSearchedCards = useMemo(() => {
     const base = (searchedCards ?? []).filter(hasPriceOrCmIdCard);
@@ -529,7 +603,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
                   key={s.setId}
                   set={s}
                   owned={ownedMap?.get(s.setId)?.uniqueOwnedCount ?? 0}
-                  total={s.totalCount || s.officialCount}
+                  total={setTotalCards(s)}
                   onClick={() => openSet(s)}
                 />
               ))}
@@ -664,11 +738,22 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
         )}
       </div>
 
-      {/* Full-screen Set Detail Overlay (slides right over live Sets list) */}
+      {/* Full-screen Set Detail Overlay (slides right over live Sets list, supports edge swipe-back) */}
       {selectedSet && (
         <>
-          <div className={`overlay-scrim${setExiting ? ' exiting' : ''}`} />
-          <div className={`app-shell--fullscreen entering${setExiting ? ' exiting' : ''}`}>
+          <div
+            className={`overlay-scrim${setExiting ? ' exiting' : ''}${swipeBack.dragging ? ' overlay-dragging' : ''}`}
+            style={swipeBack.dragging ? { opacity: 0.35 * (1 - swipeBack.progress) } : undefined}
+          />
+          <div
+            ref={setOverlayRef}
+            className={`app-shell--fullscreen entering${setExiting ? ' exiting' : ''}${swipeBack.dragging ? ' overlay-dragging' : ''}`}
+            style={
+              swipeBack.dragging
+                ? { transform: `translateX(${swipeBack.dragOffsetPx}px)`, borderRadius: '24px 0 0 24px' }
+                : undefined
+            }
+          >
             <div className="fullscreen-header-wrap">
               <header className="screen-header screen-header--overlay">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
@@ -683,7 +768,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
                       {displaySetCode(selectedSet) || selectedSet.language.toUpperCase()} ·{' '}
                       {insideTab === 'SEALED'
                         ? `Produkty (${insideTotalSealed})`
-                        : `${ownedMap?.get(selectedSet.setId)?.uniqueOwnedCount ?? 0} / ${selectedSet.totalCount || selectedSet.officialCount} kart`}
+                        : `${ownedMap?.get(selectedSet.setId)?.uniqueOwnedCount ?? 0} / ${setTotalCards(selectedSet)} kart`}
                     </div>
                   </div>
                 </div>
@@ -693,7 +778,7 @@ export function SetsScreen({ resetTrigger, onOpenSettings, onSelectTarget }: Set
               </header>
             </div>
 
-            <div className="fullscreen-scroll" style={{ paddingBottom: 'calc(96px + var(--safe-bottom))' }}>
+            <div ref={setScrollRef} className="fullscreen-scroll" style={{ paddingBottom: 'calc(96px + var(--safe-bottom))' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingTop: '4px' }}>
                 {insideTotalSealed > 0 && (
                   <div style={{ display: 'flex', gap: '8px' }}>

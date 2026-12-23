@@ -43,13 +43,17 @@ import {
   TrashIcon,
 } from '../components/Icons';
 import { CatalogBrowserScreen } from './CatalogBrowserScreen';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useSwipeBack } from '../hooks/useSwipeBack';
 
 interface SettingsScreenProps {
   onBack: () => void;
   onToast: (msg: string) => void;
+  closeCatalogSignal?: number;
+  onCatalogOpenChange?: (open: boolean) => void;
 }
 
-const APP_VERSION = '1.6.2';
+const APP_VERSION = '1.11.3';
 
 const COLLECTION_CARD_SORTS = [
   { value: 'DEFAULT', label: 'Ostatnio dodane' },
@@ -86,7 +90,12 @@ const CUSTOM_LANG_OPTIONS: Array<{ label: string; code: 'en' | 'ja' | 'zh' }> = 
   { label: 'ZH', code: 'zh' },
 ];
 
-export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
+export function SettingsScreen({
+  onBack,
+  onToast,
+  closeCatalogSignal = 0,
+  onCatalogOpenChange,
+}: SettingsScreenProps) {
   const prefs = useVaultPrefs();
   const sets = useSets();
   const modules = useInstalledModules();
@@ -96,6 +105,24 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
 
   const [exiting, setExiting] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const overlayRef = useRef<HTMLDivElement>(null);
+
+  useBodyScrollLock(true);
+
+  useEffect(() => {
+    onCatalogOpenChange?.(catalogOpen);
+    return () => {
+      onCatalogOpenChange?.(false);
+    };
+  }, [catalogOpen, onCatalogOpenChange]);
+
+  const prevCloseCatalogRef = useRef(closeCatalogSignal);
+  useEffect(() => {
+    if (closeCatalogSignal !== prevCloseCatalogRef.current) {
+      prevCloseCatalogRef.current = closeCatalogSignal;
+      if (catalogOpen) setCatalogOpen(false);
+    }
+  }, [closeCatalogSignal, catalogOpen]);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [backupFile, setBackupFile] = useState<File | null>(null);
@@ -113,8 +140,10 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
     };
   }, []);
 
-  // Dropdowns
+  // Collapsible accordions (Android v1.11.3)
+  const [defaultSortExpanded, setDefaultSortExpanded] = useState(false);
   const [modulesExpanded, setModulesExpanded] = useState(false);
+  const [backupExpanded, setBackupExpanded] = useState(false);
   const [customSetsExpanded, setCustomSetsExpanded] = useState(false);
   const [newCustomSetName, setNewCustomSetName] = useState('');
   const [newCustomSetLang, setNewCustomSetLang] = useState<'en' | 'ja' | 'zh'>('en');
@@ -124,6 +153,7 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const daneCardRef = useRef<HTMLDivElement>(null);
+  const backupCardRef = useRef<HTMLDivElement>(null);
   const moduleInputRef = useRef<HTMLInputElement>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
 
@@ -132,6 +162,8 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
     setExiting(true);
     window.setTimeout(onBack, 220);
   };
+
+  const swipeBack = useSwipeBack(overlayRef, !exiting && !catalogOpen, handleClose);
 
   // Clear status banner on unmount
   useEffect(() => () => setStatusBanner(null), []);
@@ -155,6 +187,26 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
   }, [modulesExpanded]);
+
+  // Frame-synced scroll for Backup accordion
+  useEffect(() => {
+    if (!backupExpanded) return;
+    let rafId = 0;
+    const start = performance.now();
+    const tick = () => {
+      const scroller = scrollRef.current;
+      const card = backupCardRef.current;
+      if (scroller && card) {
+        const sRect = scroller.getBoundingClientRect();
+        const cRect = card.getBoundingClientRect();
+        const overflow = cRect.bottom + 16 - sRect.bottom;
+        if (overflow > 0) scroller.scrollTop += overflow;
+      }
+      if (performance.now() - start < 340) rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [backupExpanded]);
 
   // Frame-synced scroll for Custom sety: scroll to bottom of settings
   useEffect(() => {
@@ -263,8 +315,19 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
 
   return (
     <>
-      <div className={`overlay-scrim${exiting ? ' exiting' : ''}`} />
-      <div className={`app-shell--fullscreen entering${exiting ? ' exiting' : ''}`}>
+      <div
+        className={`overlay-scrim${exiting ? ' exiting' : ''}${swipeBack.dragging ? ' overlay-dragging' : ''}`}
+        style={swipeBack.dragging ? { opacity: 0.35 * (1 - swipeBack.progress) } : undefined}
+      />
+      <div
+        ref={overlayRef}
+        className={`app-shell--fullscreen entering${exiting ? ' exiting' : ''}${swipeBack.dragging ? ' overlay-dragging' : ''}`}
+        style={
+          swipeBack.dragging
+            ? { transform: `translateX(${swipeBack.dragOffsetPx}px)`, borderRadius: '24px 0 0 24px' }
+            : undefined
+        }
+      >
         <div className="fullscreen-header-wrap">
           <header className="screen-header screen-header--overlay">
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -350,97 +413,113 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
 
             <div className="settings-divider" />
 
-            <div className="settings-row">
+            <button
+              type="button"
+              className="settings-row"
+              onClick={() => setDefaultSortExpanded((v) => !v)}
+            >
               <div className="settings-row-left">
                 <ListIcon size={18} className="muted" />
                 <div>
-                  <div className="settings-row-title">Karty w kolekcji</div>
-                  <div className="settings-row-sub">Domyślne sortowanie kart.</div>
+                  <div className="settings-row-title">Domyślne sortowanie</div>
+                  <div className="settings-row-sub">Kolejność kart i produktów w kolekcji oraz setach.</div>
                 </div>
               </div>
-              <div className="vault-select-wrap">
-                <select
-                  className="vault-select"
-                  value={prefs.defaultCollectionSort}
-                  onChange={(e) => setDefaultCollectionSort((e.target as HTMLSelectElement).value)}
-                >
-                  {COLLECTION_CARD_SORTS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-                <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
-              </div>
-            </div>
+              {defaultSortExpanded ? <ChevronUpIcon size={20} /> : <ChevronDownIcon size={20} />}
+            </button>
 
-            <div className="settings-divider" />
-
-            <div className="settings-row">
-              <div className="settings-row-left">
-                <ListIcon size={18} className="muted" />
-                <div>
-                  <div className="settings-row-title">Produkty w kolekcji</div>
-                  <div className="settings-row-sub">Domyślne sortowanie produktów.</div>
+            <div className={`collapse-grid${defaultSortExpanded ? ' open' : ''}`}>
+              <div className="collapse-inner">
+                <div className="settings-divider" />
+                <div className="settings-row">
+                  <div className="settings-row-left">
+                    <div>
+                      <div className="settings-row-title">Karty w kolekcji</div>
+                      <div className="settings-row-sub">Domyślne sortowanie kart.</div>
+                    </div>
+                  </div>
+                  <div className="vault-select-wrap">
+                    <select
+                      className="vault-select"
+                      value={prefs.defaultCollectionSort}
+                      onChange={(e) => setDefaultCollectionSort((e.target as HTMLSelectElement).value)}
+                    >
+                      {COLLECTION_CARD_SORTS.map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                    <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
+                  </div>
                 </div>
-              </div>
-              <div className="vault-select-wrap">
-                <select
-                  className="vault-select"
-                  value={prefs.defaultCollectionSealedSort}
-                  onChange={(e) => setDefaultCollectionSealedSort((e.target as HTMLSelectElement).value)}
-                >
-                  {COLLECTION_SEALED_SORTS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-                <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
-              </div>
-            </div>
 
-            <div className="settings-divider" />
+                <div className="settings-divider" />
 
-            <div className="settings-row">
-              <div className="settings-row-left">
-                <ListIcon size={18} className="muted" />
-                <div>
-                  <div className="settings-row-title">Karty w setach</div>
-                  <div className="settings-row-sub">Domyślne sortowanie wewnątrz seta.</div>
+                <div className="settings-row">
+                  <div className="settings-row-left">
+                    <div>
+                      <div className="settings-row-title">Karty w setach</div>
+                      <div className="settings-row-sub">Domyślne sortowanie wewnątrz seta.</div>
+                    </div>
+                  </div>
+                  <div className="vault-select-wrap">
+                    <select
+                      className="vault-select"
+                      value={prefs.defaultSetCardsSort}
+                      onChange={(e) => setDefaultSetCardsSort((e.target as HTMLSelectElement).value)}
+                    >
+                      {SET_CARD_SORTS.map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                    <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
+                  </div>
                 </div>
-              </div>
-              <div className="vault-select-wrap">
-                <select
-                  className="vault-select"
-                  value={prefs.defaultSetCardsSort}
-                  onChange={(e) => setDefaultSetCardsSort((e.target as HTMLSelectElement).value)}
-                >
-                  {SET_CARD_SORTS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-                <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
-              </div>
-            </div>
 
-            <div className="settings-divider" />
+                <div className="settings-divider" />
 
-            <div className="settings-row">
-              <div className="settings-row-left">
-                <ListIcon size={18} className="muted" />
-                <div>
-                  <div className="settings-row-title">Produkty w setach</div>
-                  <div className="settings-row-sub">Domyślne sortowanie produktów w secie.</div>
+                <div className="settings-row">
+                  <div className="settings-row-left">
+                    <div>
+                      <div className="settings-row-title">Produkty w kolekcji</div>
+                      <div className="settings-row-sub">Domyślne sortowanie produktów.</div>
+                    </div>
+                  </div>
+                  <div className="vault-select-wrap">
+                    <select
+                      className="vault-select"
+                      value={prefs.defaultCollectionSealedSort}
+                      onChange={(e) => setDefaultCollectionSealedSort((e.target as HTMLSelectElement).value)}
+                    >
+                      {COLLECTION_SEALED_SORTS.map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                    <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
+                  </div>
                 </div>
-              </div>
-              <div className="vault-select-wrap">
-                <select
-                  className="vault-select"
-                  value={prefs.defaultSetSealedSort}
-                  onChange={(e) => setDefaultSetSealedSort((e.target as HTMLSelectElement).value)}
-                >
-                  {SET_SEALED_SORTS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-                <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
+
+                <div className="settings-divider" />
+
+                <div className="settings-row">
+                  <div className="settings-row-left">
+                    <div>
+                      <div className="settings-row-title">Produkty w setach</div>
+                      <div className="settings-row-sub">Domyślne sortowanie produktów w secie.</div>
+                    </div>
+                  </div>
+                  <div className="vault-select-wrap">
+                    <select
+                      className="vault-select"
+                      value={prefs.defaultSetSealedSort}
+                      onChange={(e) => setDefaultSetSealedSort((e.target as HTMLSelectElement).value)}
+                    >
+                      {SET_SEALED_SORTS.map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                    <span className="vault-select-chevron"><ChevronDownIcon size={16} /></span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -454,17 +533,17 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
                 <div className="settings-row-sub">Wartość z Cardmarket (przeliczana po kursie NBP).</div>
               </div>
               <div style={{ display: 'flex', gap: '6px' }}>
-                {(['TREND', 'AVG', 'LOW'] as CardmarketPriceType[]).map((t) => {
+                {(['AVG', 'LOW'] as CardmarketPriceType[]).map((t) => {
                   const active = priceType === t;
                   return (
                     <button
                       key={t}
                       type="button"
                       className={`option-chip${active ? ' active' : ''}`}
-                      style={{ height: 32, padding: '0 10px', fontSize: 12 }}
+                      style={{ height: 32, padding: '0 12px', fontSize: 12 }}
                       onClick={() => setPriceMetricMode(t)}
                     >
-                      {t === 'TREND' ? 'Trend' : t === 'AVG' ? 'Avg' : 'Low'}
+                      {t === 'AVG' ? 'Avg' : 'Low'}
                     </button>
                   );
                 })}
@@ -506,7 +585,7 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
           </div>
 
           <div className="settings-col">
-            {/* 3. Dane (moduły w rozwijanym menu z wyrównaniem do dołu ekranu) */}
+            {/* 3. Dane (Zainstalowane ery + Katalogi i import — Android v1.11.3) */}
             <div className="settings-section-title">Dane</div>
           <div ref={daneCardRef} className="settings-card">
             {groupedModules.length > 0 && (
@@ -519,7 +598,7 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
                   <div className="settings-row-left">
                     <ListIcon size={18} className="muted" />
                     <div>
-                      <div className="settings-row-title">Załadowane moduły</div>
+                      <div className="settings-row-title">Zainstalowane ery</div>
                       <div className="settings-row-sub">Zainstalowane ery: {groupedModules.length}</div>
                     </div>
                   </div>
@@ -558,6 +637,9 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
             )}
 
             <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '2px' }}>
+                Katalogi i import
+              </div>
               <button
                 type="button"
                 className="pill-btn solid-white"
@@ -585,30 +667,52 @@ export function SettingsScreen({ onBack, onToast }: SettingsScreenProps) {
             </div>
           </div>
 
-          {/* 4. Backup (oddzielna sekcja) */}
+          {/* 4. Backup (rozwijana sekcja — Android v1.11.3) */}
           <div className="settings-section-title">Backup</div>
-          <div className="settings-card">
-            <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                Zapisuje kolekcję, snapshoty, custom sety i preferencje (bez zdjęć).
+          <div ref={backupCardRef} className="settings-card">
+            <button
+              type="button"
+              className="settings-row"
+              onClick={() => setBackupExpanded((v) => !v)}
+            >
+              <div className="settings-row-left">
+                <DownloadIcon size={18} className="muted" />
+                <div>
+                  <div className="settings-row-title">Kopia zapasowa</div>
+                  <div className="settings-row-sub">
+                    Eksport i import kolekcji, snapshotów oraz ustawień.
+                  </div>
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button
-                  type="button"
-                  className="pill-btn outline"
-                  style={{ flex: 1, height: 40 }}
-                  onClick={handleExportBackup}
-                >
-                  Eksportuj
-                </button>
-                <button
-                  type="button"
-                  className="pill-btn outline"
-                  style={{ flex: 1, height: 40 }}
-                  onClick={() => backupInputRef.current?.click()}
-                >
-                  Importuj
-                </button>
+              {backupExpanded ? <ChevronUpIcon size={20} /> : <ChevronDownIcon size={20} />}
+            </button>
+
+            <div className={`collapse-grid${backupExpanded ? ' open' : ''}`}>
+              <div className="collapse-inner">
+                <div className="settings-divider" />
+                <div style={{ padding: '12px 16px 14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                    Zapisuje kolekcję, snapshoty, custom sety i preferencje (bez zdjęć).
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <button
+                      type="button"
+                      className="pill-btn outline"
+                      style={{ flex: 1, height: 40 }}
+                      onClick={handleExportBackup}
+                    >
+                      Eksportuj
+                    </button>
+                    <button
+                      type="button"
+                      className="pill-btn outline"
+                      style={{ flex: 1, height: 40 }}
+                      onClick={() => backupInputRef.current?.click()}
+                    >
+                      Importuj
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

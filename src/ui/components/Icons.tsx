@@ -13,9 +13,9 @@ function Svg({ size = 20, className, children }: IconProps & { children: JSX.Ele
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.9}
-      strokeLinecap="round"
-      strokeLinejoin="round"
+      stroke-width={1.9}
+      stroke-linecap="round"
+      stroke-linejoin="round"
       className={className}
       aria-hidden="true"
     >

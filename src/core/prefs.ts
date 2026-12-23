@@ -44,7 +44,7 @@ export interface VaultPrefs {
   defaultSetSealedSort: string;
   hideUnmappedSealed: boolean;
   customSets: CustomSetEntry[];
-  /** CardmarketPriceType name: "TREND" | "AVG" | "LOW" */
+  /** CardmarketPriceType name: "AVG" | "LOW" */
   priceMetricMode: string;
 }
 
@@ -68,7 +68,7 @@ export const DEFAULT_PREFS: VaultPrefs = {
   defaultSetSealedSort: 'DEFAULT',
   hideUnmappedSealed: true,
   customSets: [],
-  priceMetricMode: 'TREND',
+  priceMetricMode: 'AVG',
 };
 
 const STORAGE_KEY = 'pokevault_prefs';
@@ -153,7 +153,7 @@ function sanitize(raw: Partial<VaultPrefs> | null | undefined): VaultPrefs {
     defaultSetSealedSort: str(r.defaultSetSealedSort, 'DEFAULT') || 'DEFAULT',
     hideUnmappedSealed: bool(r.hideUnmappedSealed, true),
     customSets: sanitizeCustomSets(r.customSets),
-    priceMetricMode: str(r.priceMetricMode, 'TREND') || 'TREND',
+    priceMetricMode: str(r.priceMetricMode, 'AVG').toUpperCase() === 'LOW' ? 'LOW' : 'AVG',
   };
 }
 
@@ -259,8 +259,10 @@ export const setDefaultSetSealedSort = (sortName: string): void =>
 export const setHideUnmappedSealed = (hide: boolean): void =>
   update(() => ({ hideUnmappedSealed: hide }));
 
-export const setPriceMetricMode = (modeName: string): void =>
-  update(() => ({ priceMetricMode: modeName.trim() || 'TREND' }));
+export const setPriceMetricMode = (modeName: string): void => {
+  const clean = modeName.trim().toUpperCase();
+  update(() => ({ priceMetricMode: clean === 'LOW' ? 'LOW' : 'AVG' }));
+};
 
 export function addCustomSetPref(name: string, language: string): void {
   const cleanName = name.trim();
@@ -339,7 +341,7 @@ export function restorePrefsFromBackup(opts: {
       patch.hideUnmappedSealed = opts.hideUnmappedSealed;
     }
     if (opts.priceMetricMode && opts.priceMetricMode.trim()) {
-      patch.priceMetricMode = opts.priceMetricMode.trim();
+      patch.priceMetricMode = opts.priceMetricMode.trim().toUpperCase() === 'LOW' ? 'LOW' : 'AVG';
     }
     if (opts.customSets.length > 0 || opts.replaceExisting) {
       const merged = opts.replaceExisting

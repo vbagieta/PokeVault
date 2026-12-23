@@ -8,6 +8,7 @@ import {
   makeCard,
   makeSealed,
   normalizedRarityBucket,
+  parseCardmarketPriceType,
   printVariantLabel,
   rarityDisplayPriority,
   sealedEffectiveUnitPricePln,
@@ -24,12 +25,15 @@ import { pickDominantAccentColor } from './images';
 const card = (p: Parameters<typeof makeCard>[0]) => makeCard({ setName: 'Set', ...p });
 
 describe('effective price', () => {
-  it('trend chain for normal / holo variants', () => {
+  it('avg / low chain for normal / holo variants (TREND migrates to AVG)', () => {
     const c = card({ cardId: 'a', setId: 's', name: 'A', trendEur: 0, avg7Eur: 2, lowEur: 1, trendHoloEur: 5 });
-    expect(effectiveMarketPriceEur(c, 'NORMAL', 'TREND')).toBe(2); // trend 0 skipped -> avg7
-    expect(effectiveMarketPriceEur(c, 'HOLO', 'TREND')).toBe(5);
-    expect(effectiveMarketPriceEur(c, 'REVERSE_HOLO', 'LOW')).toBe(1); // lowHolo null -> low
+    expect(parseCardmarketPriceType('TREND')).toBe('AVG');
+    expect(parseCardmarketPriceType('LOW')).toBe('LOW');
+    expect(parseCardmarketPriceType(undefined)).toBe('AVG');
     expect(effectiveMarketPriceEur(c, 'NORMAL', 'AVG')).toBe(2);
+    expect(effectiveMarketPriceEur(c, 'HOLO', 'AVG')).toBe(2); // avg7 wins in AVG mode
+    expect(effectiveMarketPriceEur(card({ cardId: 'bh', setId: 's', name: 'BH', trendHoloEur: 5 }), 'HOLO', 'AVG')).toBe(5); // fallback to trendHoloEur
+    expect(effectiveMarketPriceEur(c, 'REVERSE_HOLO', 'LOW')).toBe(1); // lowHolo null -> low
     const onlyHolo = card({ cardId: 'b', setId: 's', name: 'B', trendHoloEur: 7 });
     expect(effectiveMarketPriceEur(onlyHolo, 'NORMAL')).toBe(7);
     expect(effectiveMarketPriceEur(card({ cardId: 'c', setId: 's', name: 'C' }))).toBeNull();
@@ -55,7 +59,7 @@ describe('effective price', () => {
 
   it('sealed price', () => {
     const s = makeSealed({ sealedId: 's1', setId: 's', name: 'ETB', avg7Eur: 50 });
-    expect(sealedEffectiveUnitPricePln(s, 4, 'TREND')).toBe(200);
+    expect(sealedEffectiveUnitPricePln(s, 4, 'AVG')).toBe(200);
     expect(sealedEffectiveUnitPricePln({ ...s, manualPricePln: 99 }, 4)).toBe(99);
   });
 });

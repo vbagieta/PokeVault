@@ -38,6 +38,7 @@ interface CollectionScreenProps {
   onOpenSets: () => void;
   onOpenCustomAdd: (mode: 'CARD' | 'PRODUCT') => void;
   onSelectTarget: (target: DetailTarget) => void;
+  onScrollCollapsedChanged?: (collapsed: boolean) => void;
 }
 
 type CategoryTab = 'CARDS' | 'SEALED';
@@ -73,6 +74,7 @@ export function CollectionScreen({
   onOpenSets,
   onOpenCustomAdd,
   onSelectTarget,
+  onScrollCollapsedChanged,
 }: CollectionScreenProps) {
   const isDbReady = useIsDatabaseReady();
   const prefs = useVaultPrefs();
@@ -116,6 +118,36 @@ export function CollectionScreen({
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, [resetTrigger]);
+
+  // Collapse FloatingNavBar on scroll down, expand on scroll up (Android v1.11.3)
+  useEffect(() => {
+    if (!onScrollCollapsedChanged) return;
+    let lastY = window.scrollY;
+    let collapsed = false;
+    onScrollCollapsedChanged(false);
+    const onScroll = () => {
+      const y = window.scrollY;
+      const dy = y - lastY;
+      if (y < 24) {
+        if (collapsed) {
+          collapsed = false;
+          onScrollCollapsedChanged(false);
+        }
+      } else if (dy > 14 && !collapsed) {
+        collapsed = true;
+        onScrollCollapsedChanged(true);
+      } else if (dy < -14 && collapsed) {
+        collapsed = false;
+        onScrollCollapsedChanged(false);
+      }
+      lastY = y;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      onScrollCollapsedChanged(false);
+    };
+  }, [onScrollCollapsedChanged]);
 
   useEffect(() => {
     if (isDbReady && groupedCards?.length === 0 && groupedSealed?.length === 0) {
@@ -354,17 +386,19 @@ export function CollectionScreen({
             <div className="filter-bar">
               <button
                 type="button"
-                className={`filter-toggle-btn${hasActiveFilter || filtersOpen ? ' has-active' : ''}`}
+                disabled={isSealedTab}
+                className={`filter-toggle-btn${!isSealedTab && (hasActiveFilter || filtersOpen) ? ' has-active' : ''}`}
                 onClick={() => {
+                  if (isSealedTab) return;
                   setFiltersOpen((v) => !v);
                   setSortOpen(false);
                 }}
               >
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {hasActiveFilter
+                  {!isSealedTab && hasActiveFilter
                     ? `Filtry · ${[
                         effectiveLangFilter !== 'ALL' ? LANG_SHORT[effectiveLangFilter] : null,
-                        !isSealedTab && rarityFilter !== 'ALL'
+                        rarityFilter !== 'ALL'
                           ? rarityFilter === 'DUPLICATES'
                             ? 'Duplikaty'
                             : rarityFilter
@@ -374,7 +408,7 @@ export function CollectionScreen({
                         .join(', ')}`
                     : 'Filtry'}
                 </span>
-                {filtersOpen ? <ChevronUpIcon size={18} /> : <ChevronDownIcon size={18} />}
+                {!isSealedTab && filtersOpen ? <ChevronUpIcon size={18} /> : <ChevronDownIcon size={18} />}
               </button>
 
               <button

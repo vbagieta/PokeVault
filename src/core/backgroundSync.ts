@@ -68,7 +68,7 @@ export async function readSyncMetaFromCache(): Promise<SyncMetaRecord | null> {
     return {
       databaseImported: Boolean(data.databaseImported),
       eurPlnRate: typeof data.eurPlnRate === 'number' ? data.eurPlnRate : 4.3,
-      priceMetricMode: typeof data.priceMetricMode === 'string' ? data.priceMetricMode : 'TREND',
+      priceMetricMode: typeof data.priceMetricMode === 'string' && data.priceMetricMode === 'LOW' ? 'LOW' : 'AVG',
       lastPriceSyncAtMillis: data.lastPriceSyncAtMillis,
       lastPriceGuideTag: typeof data.lastPriceGuideTag === 'string' ? data.lastPriceGuideTag : '',
     };

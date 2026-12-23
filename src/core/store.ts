@@ -1,5 +1,6 @@
 /**
  * Tiny observable store + Preact hooks (`useStore`, `useLiveQuery`).
+ * `useLiveQuery` automatically retries after transient IndexedDB errors so screens never stay blank.
  */
 import { liveQuery } from 'dexie';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -55,16 +56,39 @@ export function useStore<T, S>(store: Store<T>, selector?: (v: T) => S): T | S {
 /**
  * Re-runs `querier` whenever the IndexedDB data it read changes (Dexie liveQuery).
  * Returns `undefined` until the first result arrives (or `initial` if given).
- * `deps` work like useEffect deps – include every variable the querier closes over.
+ * Automatically resubscribes on transient IndexedDB errors so UI never permanently freezes empty.
  */
 export function useLiveQuery<T>(querier: () => Promise<T> | T, deps: readonly unknown[] = [], initial?: T): T | undefined {
   const [state, setState] = useState<{ value: T | undefined }>({ value: initial });
   useEffect(() => {
-    const sub = liveQuery(querier).subscribe({
-      next: (value) => setState({ value }),
-      error: (err) => console.error('[useLiveQuery]', err),
-    });
-    return () => sub.unsubscribe();
+    let active = true;
+    let retries = 0;
+    let retryTimer: number | null = null;
+    let sub: { unsubscribe(): void } | null = null;
+
+    const attach = () => {
+      if (!active) return;
+      sub = liveQuery(querier).subscribe({
+        next: (value) => {
+          retries = 0;
+          if (active) setState({ value });
+        },
+        error: (err) => {
+          console.error('[useLiveQuery]', err);
+          if (active && retries < 3) {
+            retries++;
+            retryTimer = window.setTimeout(attach, 350 * retries);
+          }
+        },
+      });
+    };
+
+    attach();
+    return () => {
+      active = false;
+      if (retryTimer != null) window.clearTimeout(retryTimer);
+      sub?.unsubscribe();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   return state.value;

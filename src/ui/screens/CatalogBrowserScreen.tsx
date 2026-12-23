@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   deleteModuleGroup,
   ensureStoragePersistence,
@@ -16,6 +16,8 @@ import {
   type RemoteCatalogManifest,
 } from '../../core';
 import { ArrowBackIcon, RefreshIcon } from '../components/Icons';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useSwipeBack } from '../hooks/useSwipeBack';
 
 interface CatalogBrowserScreenProps {
   onBack: () => void;
@@ -37,6 +39,8 @@ export function CatalogBrowserScreen({ onBack, onToast }: CatalogBrowserScreenPr
   const persistState = useStoragePersistState();
 
   const [exiting, setExiting] = useState(false);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useBodyScrollLock(true);
   const [manifest, setManifest] = useState<RemoteCatalogManifest | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -49,6 +53,8 @@ export function CatalogBrowserScreen({ onBack, onToast }: CatalogBrowserScreenPr
     setExiting(true);
     window.setTimeout(onBack, 220);
   };
+
+  const swipeBack = useSwipeBack(overlayRef, !exiting, handleClose);
 
   const loadManifest = async (isManualRefresh: boolean) => {
     if (isManualRefresh) setRefreshing(true);
@@ -143,8 +149,20 @@ export function CatalogBrowserScreen({ onBack, onToast }: CatalogBrowserScreenPr
 
   return (
     <>
-      <div className={`overlay-scrim${exiting ? ' exiting' : ''}`} />
-      <div className={`app-shell--fullscreen entering${exiting ? ' exiting' : ''}`} style={{ zIndex: 55 }}>
+      <div
+        className={`overlay-scrim${exiting ? ' exiting' : ''}${swipeBack.dragging ? ' overlay-dragging' : ''}`}
+        style={swipeBack.dragging ? { opacity: 0.35 * (1 - swipeBack.progress) } : undefined}
+      />
+      <div
+        ref={overlayRef}
+        className={`app-shell--fullscreen entering${exiting ? ' exiting' : ''}${swipeBack.dragging ? ' overlay-dragging' : ''}`}
+        style={{
+          zIndex: 55,
+          ...(swipeBack.dragging
+            ? { transform: `translateX(${swipeBack.dragOffsetPx}px)`, borderRadius: '24px 0 0 24px' }
+            : {}),
+        }}
+      >
         <div className="fullscreen-header-wrap">
           <header className="screen-header screen-header--overlay">
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>

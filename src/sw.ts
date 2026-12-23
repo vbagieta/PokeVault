@@ -166,25 +166,19 @@ function openVaultDb(): Promise<IDBDatabase> {
 
 function effectiveCardEur(card: CardRow, variant: string, mode: string): number | null {
   const isHolo = variant === 'HOLO' || variant === 'FIRST_EDITION' || variant === 'REVERSE_HOLO';
-  if (mode === 'AVG') {
-    return isHolo
-      ? firstPos(card.avg7Eur, card.trendHoloEur, card.trendEur, card.lowHoloEur, card.lowEur)
-      : firstPos(card.avg7Eur, card.trendEur, card.lowEur, card.trendHoloEur);
-  }
   if (mode === 'LOW') {
     return isHolo
       ? firstPos(card.lowHoloEur, card.lowEur, card.trendHoloEur, card.trendEur, card.avg7Eur)
       : firstPos(card.lowEur, card.trendEur, card.avg7Eur, card.lowHoloEur);
   }
   return isHolo
-    ? firstPos(card.trendHoloEur, card.trendEur, card.avg7Eur, card.lowHoloEur, card.lowEur)
-    : firstPos(card.trendEur, card.avg7Eur, card.lowEur, card.trendHoloEur);
+    ? firstPos(card.avg7Eur, card.trendHoloEur, card.trendEur, card.lowHoloEur, card.lowEur)
+    : firstPos(card.avg7Eur, card.trendEur, card.lowEur, card.trendHoloEur);
 }
 
 function effectiveSealedEur(sealed: SealedRow, mode: string): number | null {
-  if (mode === 'AVG') return firstPos(sealed.avg7Eur, sealed.trendEur, sealed.lowEur);
   if (mode === 'LOW') return firstPos(sealed.lowEur, sealed.trendEur, sealed.avg7Eur);
-  return firstPos(sealed.trendEur, sealed.avg7Eur, sealed.lowEur);
+  return firstPos(sealed.avg7Eur, sealed.trendEur, sealed.lowEur);
 }
 
 async function readMeta(): Promise<SyncMeta | null> {
@@ -196,7 +190,7 @@ async function readMeta(): Promise<SyncMeta | null> {
     return {
       databaseImported: Boolean(raw.databaseImported),
       eurPlnRate: validRate(raw.eurPlnRate) ?? 4.3,
-      priceMetricMode: typeof raw.priceMetricMode === 'string' ? raw.priceMetricMode : 'TREND',
+      priceMetricMode: raw.priceMetricMode === 'LOW' ? 'LOW' : 'AVG',
       lastPriceSyncAtMillis: typeof raw.lastPriceSyncAtMillis === 'number' ? raw.lastPriceSyncAtMillis : 0,
       lastPriceGuideTag: typeof raw.lastPriceGuideTag === 'string' ? raw.lastPriceGuideTag : '',
     };

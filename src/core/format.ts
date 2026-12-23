@@ -125,7 +125,7 @@ export function compareByPriceDesc(
   eurPlnRate: number,
   aSiblings: CardCatalogEntity[] = [],
   bSiblings: CardCatalogEntity[] = [],
-  priceType: CardmarketPriceType = 'TREND',
+  priceType: CardmarketPriceType = 'AVG',
 ): number {
   const pa = priceOf(a, eurPlnRate, aSiblings, priceType);
   const pb = priceOf(b, eurPlnRate, bSiblings, priceType);
@@ -142,7 +142,7 @@ export function compareByPriceAsc(
   eurPlnRate: number,
   aSiblings: CardCatalogEntity[] = [],
   bSiblings: CardCatalogEntity[] = [],
-  priceType: CardmarketPriceType = 'TREND',
+  priceType: CardmarketPriceType = 'AVG',
 ): number {
   const pa = priceOf(a, eurPlnRate, aSiblings, priceType);
   const pb = priceOf(b, eurPlnRate, bSiblings, priceType);

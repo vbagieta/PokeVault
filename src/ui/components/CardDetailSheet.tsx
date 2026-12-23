@@ -29,6 +29,7 @@ import {
 } from '../../core';
 import { CloseIcon, EditIcon, ExternalLinkIcon, MinusIcon, PlusIcon, TrashIcon } from './Icons';
 import { MediaImage } from './MediaImage';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 export type DetailTarget =
   | { kind: 'card'; card: CardCatalogEntity }
@@ -74,6 +75,9 @@ export function CardDetailSheet({
   const [showOverride, setShowOverride] = useState(false);
   const [overrideInput, setOverrideInput] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // Lock background scroll completely while card/product popup is open (mobile & desktop)
+  useBodyScrollLock(target != null);
 
   const handleClose = () => {
     setClosing(true);
@@ -219,7 +223,7 @@ export function CardDetailSheet({
         if (e.target === e.currentTarget) handleClose();
       }}
     >
-      <div className={`sheet-panel${closing ? ' sheet-panel--closing' : ''}`}>
+      <div className={`sheet-panel${closing ? ' sheet-panel--closing' : ''}`} style={{ overscrollBehavior: 'contain' }}>
         <div className="sheet-handle" />
         <button
           type="button"
@@ -307,7 +311,7 @@ export function CardDetailSheet({
         <div className="vault-card" style={{ padding: '12px', marginBottom: '10px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
             <span style={{ fontSize: '13px', fontWeight: 600, color: isManualOverride ? 'var(--amber)' : 'var(--text-secondary)' }}>
-              {isManualOverride ? 'Wycena (ręczna)' : priceInfo.isFallback ? 'Wycena (z wersji podstawowej)' : 'Wycena Cardmarket'}
+              {isManualOverride ? 'Wycena (ręczna)' : priceInfo.isFallback ? 'Wycena (z wersji podstawowej)' : 'Rynkowa Cardmarket'}
             </span>
             <span
               className="tabular"
@@ -326,8 +330,8 @@ export function CardDetailSheet({
             {cmId != null && cmId > 0 && (
               <button
                 type="button"
-                className="pill-btn cyan"
-                style={{ flex: 1, height: 36, fontSize: 12, padding: '0 8px' }}
+                className="pill-btn outline"
+                style={{ flex: 1, height: 36, fontSize: 12, padding: '0 8px', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
                 onClick={openCardmarket}
               >
                 <ExternalLinkIcon size={13} />

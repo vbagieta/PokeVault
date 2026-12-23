@@ -53,7 +53,7 @@ export function DesktopSidebar({ current, settingsOpen, onNavigate, onOpenSettin
           <SettingsIcon size={18} />
           <span>Ustawienia</span>
         </button>
-        <div className="sidebar-version">PokéVault 1.6.2</div>
+        <div className="sidebar-version">PokéVault 1.11.3</div>
       </div>
     </aside>
   );

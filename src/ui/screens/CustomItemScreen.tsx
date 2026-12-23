@@ -12,6 +12,8 @@ import {
 } from '../../core';
 import { ArrowBackIcon, PlusIcon, SettingsIcon } from '../components/Icons';
 import { MediaImage } from '../components/MediaImage';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useSwipeBack } from '../hooks/useSwipeBack';
 
 export type CustomItemMode = 'CARD' | 'PRODUCT';
 
@@ -46,6 +48,8 @@ export function CustomItemScreen({
   const isEditing = isEditingCard || isEditingSealed;
 
   const [exiting, setExiting] = useState(false);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useBodyScrollLock(true);
   const [mode, setMode] = useState<CustomItemMode>(
     isEditingCard ? 'CARD' : isEditingSealed ? 'PRODUCT' : initialMode,
   );
@@ -106,6 +110,8 @@ export function CustomItemScreen({
     setExiting(true);
     window.setTimeout(onClose, 220);
   };
+
+  const swipeBack = useSwipeBack(overlayRef, !exiting, handleAnimatedClose);
 
   const selectedSet = customSets.find((s) => s.name.toLowerCase() === selectedSetName.toLowerCase()) ?? null;
   const isProduct = mode === 'PRODUCT';
@@ -216,8 +222,19 @@ export function CustomItemScreen({
 
   return (
     <>
-      <div className={`overlay-scrim${exiting ? ' exiting' : ''}`} />
-      <div className={`app-shell--fullscreen entering${exiting ? ' exiting' : ''}`}>
+      <div
+        className={`overlay-scrim${exiting ? ' exiting' : ''}${swipeBack.dragging ? ' overlay-dragging' : ''}`}
+        style={swipeBack.dragging ? { opacity: 0.35 * (1 - swipeBack.progress) } : undefined}
+      />
+      <div
+        ref={overlayRef}
+        className={`app-shell--fullscreen entering${exiting ? ' exiting' : ''}${swipeBack.dragging ? ' overlay-dragging' : ''}`}
+        style={
+          swipeBack.dragging
+            ? { transform: `translateX(${swipeBack.dragOffsetPx}px)`, borderRadius: '24px 0 0 24px' }
+            : undefined
+        }
+      >
         <div className="fullscreen-header-wrap">
           <header className="screen-header screen-header--overlay">
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>

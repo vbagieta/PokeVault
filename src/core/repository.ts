@@ -385,7 +385,11 @@ async function liveRateOrSaved(): Promise<number> {
   return (await fetchEurPlnRate()) ?? (saved >= 2.5 && saved <= 8.0 ? saved : 4.3);
 }
 
-/** Apply a parsed guide to cards + sealed using a single read pass and chunked bulkPut (fast on Safari/Chrome). */
+/**
+ * Apply a parsed guide to cards + sealed in one atomic transaction.
+ * Skips rows whose prices didn't change so IndexedDB fires only 1 liveQuery notification
+ * instead of dozens of bursts that can starve Safari/Chrome observers.
+ */
 export async function applyPriceGuideResult(
   guide: CardmarketPriceGuideResult,
   cardProductIds: Set<number>,
@@ -394,11 +398,12 @@ export async function applyPriceGuideResult(
 ): Promise<number> {
   if (guide.notModified || guide.pricesByProductId.size === 0) return 0;
 
-  const cardsToUpdate: CardCatalogEntity[] = [];
-  const sealedToUpdate: SealedProductEntity[] = [];
   const matchedIds = new Set<number>();
 
-  await db.transaction('r', [db.cards_catalog, db.sealed_products], async () => {
+  await db.transaction('rw', [db.cards_catalog, db.sealed_products], async () => {
+    const cardsToUpdate: CardCatalogEntity[] = [];
+    const sealedToUpdate: SealedProductEntity[] = [];
+
     if (cardProductIds.size > 0) {
       await db.cards_catalog.each((card) => {
         const pid = card.cardmarketProductId;
@@ -406,6 +411,14 @@ export async function applyPriceGuideResult(
         const entry = guide.pricesByProductId.get(pid);
         if (!entry) return;
         matchedIds.add(pid);
+        const unchanged =
+          card.trendEur === entry.trendEur &&
+          card.trendHoloEur === entry.trendHoloEur &&
+          card.avg7Eur === entry.avg7Eur &&
+          card.lowEur === entry.lowEur &&
+          card.lowHoloEur === entry.lowHoloEur &&
+          card.cardmarketUpdated === guide.createdAt;
+        if (unchanged) return;
         cardsToUpdate.push({
           ...card,
           trendEur: entry.trendEur,
@@ -425,6 +438,11 @@ export async function applyPriceGuideResult(
         const entry = guide.pricesByProductId.get(pid);
         if (!entry) return;
         matchedIds.add(pid);
+        const unchanged =
+          sealed.trendEur === entry.trendEur &&
+          sealed.avg7Eur === entry.avg7Eur &&
+          sealed.lowEur === entry.lowEur;
+        if (unchanged) return;
         sealedToUpdate.push({
           ...sealed,
           trendEur: entry.trendEur,
@@ -434,14 +452,14 @@ export async function applyPriceGuideResult(
         });
       });
     }
-  });
 
-  for (const ch of chunked(cardsToUpdate, 500)) {
-    await db.cards_catalog.bulkPut(ch);
-  }
-  for (const ch of chunked(sealedToUpdate, 500)) {
-    await db.sealed_products.bulkPut(ch);
-  }
+    for (const ch of chunked(cardsToUpdate, 500)) {
+      await db.cards_catalog.bulkPut(ch);
+    }
+    for (const ch of chunked(sealedToUpdate, 500)) {
+      await db.sealed_products.bulkPut(ch);
+    }
+  });
 
   return matchedIds.size;
 }
@@ -612,16 +630,19 @@ export function startAutoPriceSync(): () => void {
   return autoSyncStop;
 }
 
-/** Call once at app start: persistent storage request, snapshot, spotlight card and automatic price sync. */
+/** Call once at app start: persistent storage request, snapshot, spotlight card and prefs healing. */
 export async function initCore(): Promise<void> {
   try {
     await ensureStoragePersistence();
+    const modules = await dao.queryInstalledModules();
+    if (modules.length > 0 && !prefsStore.get().databaseImported) {
+      applyInstalledModulesToPrefs(modules);
+    }
     await ensureTodaySnapshotIfHasCards();
     await ensureEmptySpotlightCardPicked();
   } catch (e) {
     console.warn('[initCore]', e);
   }
-  startAutoPriceSync();
 }
 
 // ───────────────────────── Healing ─────────────────────────

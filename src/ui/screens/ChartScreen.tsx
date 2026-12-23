@@ -15,9 +15,129 @@ import { ChevronDownIcon, ChevronUpIcon, SettingsIcon, TrashIcon } from '../comp
 
 interface ChartScreenProps {
   onOpenSettings: () => void;
+  onScrollCollapsedChanged?: (collapsed: boolean) => void;
 }
 
-export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
+const SWIPE_DELETE_THRESHOLD = 76;
+
+function SnapshotRow({
+  point,
+  isToday,
+  onRequestDelete,
+}: {
+  point: ChartPoint;
+  isToday: boolean;
+  onRequestDelete: (pt: ChartPoint) => void;
+}) {
+  const [offsetX, setOffsetX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    decided: boolean;
+    active: boolean;
+  } | null>(null);
+
+  const onTouchStart = (e: TouchEvent) => {
+    if (isToday || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    dragRef.current = { startX: t.clientX, startY: t.clientY, decided: false, active: false };
+  };
+
+  const onTouchMove = (e: TouchEvent) => {
+    const d = dragRef.current;
+    if (!d || isToday || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - d.startX;
+    const dy = t.clientY - d.startY;
+    if (!d.decided) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      d.decided = true;
+      d.active = dx < 0 && Math.abs(dx) > Math.abs(dy) * 1.2;
+      if (!d.active) {
+        dragRef.current = null;
+        return;
+      }
+      setDragging(true);
+    }
+    if (e.cancelable) e.preventDefault();
+    const clamped = Math.max(-116, Math.min(0, dx));
+    setOffsetX(clamped);
+  };
+
+  const onTouchEnd = () => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    if (!d || !d.active) return;
+    const triggered = offsetX <= -SWIPE_DELETE_THRESHOLD;
+    setDragging(false);
+    setOffsetX(0);
+    if (triggered) {
+      onRequestDelete(point);
+    }
+  };
+
+  return (
+    <div className="snapshot-swipe-wrap">
+      {!isToday && (
+        <div className="snapshot-swipe-bg" style={{ opacity: offsetX < -4 ? 1 : 0 }}>
+          <TrashIcon size={16} />
+          <span>Usuń</span>
+        </div>
+      )}
+      <div
+        className="vault-card snapshot-swipe-fg"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '10px 14px',
+          transform: `translateX(${offsetX}px)`,
+          transition: dragging ? 'none' : 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchEnd}
+      >
+        <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)' }}>
+          {point.displayDate}
+        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <span
+            className="tabular"
+            style={{
+              fontSize: '13px',
+              fontWeight: 600,
+              color: point.totalValuePln > 0 ? 'var(--green)' : 'var(--text-muted)',
+            }}
+          >
+            {point.totalValuePln > 0 ? formatPln(point.totalValuePln) : '—'}
+          </span>
+          {!isToday && (
+            <button
+              type="button"
+              aria-label="Usuń snapshot"
+              style={{
+                width: '30px',
+                height: '30px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: 'var(--red)',
+              }}
+              onClick={() => onRequestDelete(point)}
+            >
+              <TrashIcon size={18} />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ChartScreen({ onOpenSettings, onScrollCollapsedChanged }: ChartScreenProps) {
   const summary = usePortfolioSummary();
   const points = useChartPoints();
   const [range, setRange] = useState<ChartRange>('D30');
@@ -47,6 +167,35 @@ export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
   }, [hasChartData]);
 
   const todayKey = localDateKey();
+
+  useEffect(() => {
+    if (!onScrollCollapsedChanged) return;
+    let lastY = window.scrollY;
+    let collapsed = false;
+    onScrollCollapsedChanged(false);
+    const onScroll = () => {
+      const y = window.scrollY;
+      const dy = y - lastY;
+      if (y < 24) {
+        if (collapsed) {
+          collapsed = false;
+          onScrollCollapsedChanged(false);
+        }
+      } else if (dy > 14 && !collapsed) {
+        collapsed = true;
+        onScrollCollapsedChanged(true);
+      } else if (dy < -14 && collapsed) {
+        collapsed = false;
+        onScrollCollapsedChanged(false);
+      }
+      lastY = y;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      onScrollCollapsedChanged(false);
+    };
+  }, [onScrollCollapsedChanged]);
 
   const visiblePoints = useMemo(() => {
     if (!points || points.length === 0) return [];
@@ -105,14 +254,33 @@ export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
     }
 
     const vals = visiblePoints.map((p) => p.totalValuePln);
-    const min = Math.min(...vals);
-    const max = Math.max(...vals);
-    const rangeExists = max - min > 0.001;
-    const span = rangeExists ? max - min : 1;
+    const rawMin = Math.min(...vals);
+    const rawMax = Math.max(...vals);
+    const rawSpan = rawMax - rawMin;
+    const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const rangeExists = rawSpan > 0.001;
+
+    // Android v1.11.3 realistic Y-axis domain so small fluctuations don't fill 100% height
+    let domainMin = rawMin;
+    let domainMax = rawMax;
+    if (vals.length >= 2) {
+      if (mean > 0 && rawSpan < mean * 0.05) {
+        domainMin = Math.max(0, mean * 0.975);
+        domainMax = mean * 1.025;
+      } else if (rangeExists) {
+        const pad = rawSpan * 0.15;
+        domainMin = Math.max(0, rawMin - pad);
+        domainMax = rawMax + pad;
+      } else {
+        domainMin = Math.max(0, rawMin - 1);
+        domainMax = rawMax + 1;
+      }
+    }
+    const domainSpan = Math.max(0.001, domainMax - domainMin);
 
     const pts = vals.map((v, i) => {
       const x = vals.length === 1 ? width / 2 : padX + (i / (vals.length - 1)) * usableW;
-      const normY = rangeExists ? (v - min) / span : 0.5;
+      const normY = vals.length === 1 ? 0.5 : (v - domainMin) / domainSpan;
       const y = topPad + usableH * (1 - normY);
       return { x, y };
     });
@@ -125,8 +293,8 @@ export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
     }
 
     return {
-      minVal: min,
-      maxVal: max,
+      minVal: rawMin,
+      maxVal: rawMax,
       hasRange: rangeExists,
       linePath: stroke,
       areaPath: fill,
@@ -169,22 +337,34 @@ export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
       </header>
 
       <div className="container">
-        {/* Selected day inspection card — hidden when empty (matches Android v1.5.4+) */}
+        {/* Selected day inspection card (Android v1.11.3: date, value + % badge pill, P&L · Koszt) */}
         {visiblePoints.length > 0 && (
           <div className="vault-card" style={{ padding: '14px 16px' }}>
             <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>
-              {activePoint ? `Wartość (${formatDateKeyShort(activePoint.dateKey)})` : 'Wartość'}
+              {activePoint ? formatDateKeyShort(activePoint.dateKey) : 'Wartość'}
             </div>
-            <div
-              className="tabular"
-              style={{
-                fontSize: '26px',
-                fontWeight: 800,
-                marginTop: '4px',
-                color: isProfit ? 'var(--green)' : isLoss ? 'var(--red)' : 'var(--text-primary)',
-              }}
-            >
-              {formatPln(currentVal)}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginTop: '4px', flexWrap: 'wrap' }}>
+              <div
+                className="tabular"
+                style={{
+                  fontSize: '26px',
+                  fontWeight: 800,
+                  color: isProfit ? 'var(--green)' : isLoss ? 'var(--red)' : 'var(--text-primary)',
+                  lineHeight: 1.15,
+                }}
+              >
+                {formatPln(currentVal)}
+              </div>
+              {pnlPct != null && (
+                <span
+                  className={`tabular chart-pct-badge ${
+                    isProfit ? 'chart-pct-badge--profit' : isLoss ? 'chart-pct-badge--loss' : 'chart-pct-badge--neutral'
+                  }`}
+                >
+                  {pnlPct > 0 ? '+' : ''}
+                  {pnlPct.toFixed(1).replace('.', ',')}%
+                </span>
+              )}
             </div>
             {(hasCost || isProfit) && (
               <div
@@ -193,12 +373,11 @@ export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
                   fontSize: '12px',
                   fontWeight: 600,
                   marginTop: '6px',
-                  color: isProfit ? 'var(--green)' : isLoss ? 'var(--red)' : 'var(--text-primary)',
+                  color: isProfit ? 'var(--green)' : isLoss ? 'var(--red)' : 'var(--text-secondary)',
                 }}
               >
                 {isLoss ? 'Strata' : 'Zysk'}: {diff > 0.005 ? '+' : ''}
                 {formatPln(diff)}
-                {pnlPct != null && ` (${pnlPct > 0 ? '+' : ''}${pnlPct.toFixed(1)}%)`}
                 {hasCost && ` · Koszt: ${formatPln(currentCost)}`}
               </div>
             )}
@@ -248,8 +427,8 @@ export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
                 >
                   <defs>
                     <linearGradient id="chartGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={lineColor} stopOpacity="0.28" />
-                      <stop offset="100%" stopColor={lineColor} stopOpacity="0.0" />
+                      <stop offset="0%" stop-color={lineColor} stop-opacity="0.28" />
+                      <stop offset="100%" stop-color={lineColor} stop-opacity="0" />
                     </linearGradient>
                   </defs>
 
@@ -262,8 +441,8 @@ export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
                       x2={W}
                       y2={y}
                       stroke="#27272a"
-                      strokeWidth="1"
-                      strokeDasharray="6 6"
+                      stroke-width="1"
+                      stroke-dasharray="6 6"
                     />
                   ))}
 
@@ -275,9 +454,9 @@ export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
                       x2={W - sidePad}
                       y2={coords[0].y}
                       stroke={lineColor}
-                      strokeOpacity="0.3"
-                      strokeWidth="1.25"
-                      strokeDasharray="6 5"
+                      stroke-opacity="0.3"
+                      stroke-width="1.25"
+                      stroke-dasharray="6 5"
                     />
                   )}
 
@@ -289,9 +468,9 @@ export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
                         d={linePath}
                         fill="none"
                         stroke={lineColor}
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
+                        stroke-width="2.5"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
                       />
                     </>
                   )}
@@ -304,8 +483,8 @@ export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
                       x2={coords[scrubIdx].x}
                       y2={H}
                       stroke={lineColor}
-                      strokeOpacity="0.35"
-                      strokeWidth="1"
+                      stroke-opacity="0.35"
+                      stroke-width="1"
                     />
                   )}
 
@@ -314,7 +493,7 @@ export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
                     idx === selectedDotIdx ? (
                       <circle key={idx} cx={pt.x} cy={pt.y} r="3.5" fill={lineColor} />
                     ) : (
-                      <circle key={idx} cx={pt.x} cy={pt.y} r="2" fill={lineColor} fillOpacity="0.6" />
+                      <circle key={idx} cx={pt.x} cy={pt.y} r="2" fill={lineColor} fill-opacity="0.6" />
                     ),
                   )}
                 </svg>
@@ -389,54 +568,14 @@ export function ChartScreen({ onOpenSettings }: ChartScreenProps) {
             <div className={`collapse-grid${snapshotsExpanded ? ' open' : ''}`}>
               <div className="collapse-inner">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '2px' }}>
-                  {[...visiblePoints].reverse().slice(0, 10).map((pt) => {
-                    const isToday = pt.dateKey === todayKey;
-                    return (
-                      <div
-                        key={pt.dateKey}
-                        className="vault-card"
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '10px 14px',
-                        }}
-                      >
-                        <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)' }}>
-                          {pt.displayDate}
-                        </span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <span
-                            className="tabular"
-                            style={{
-                              fontSize: '13px',
-                              fontWeight: 600,
-                              color: pt.totalValuePln > 0 ? 'var(--green)' : 'var(--text-muted)',
-                            }}
-                          >
-                            {pt.totalValuePln > 0 ? formatPln(pt.totalValuePln) : '—'}
-                          </span>
-                          {!isToday && (
-                            <button
-                              type="button"
-                              aria-label="Usuń snapshot"
-                              style={{
-                                width: '30px',
-                                height: '30px',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                color: 'var(--red)',
-                              }}
-                              onClick={() => setSnapshotToDelete(pt)}
-                            >
-                              <TrashIcon size={18} />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {[...visiblePoints].reverse().slice(0, 10).map((pt) => (
+                    <SnapshotRow
+                      key={pt.dateKey}
+                      point={pt}
+                      isToday={pt.dateKey === todayKey}
+                      onRequestDelete={setSnapshotToDelete}
+                    />
+                  ))}
                 </div>
               </div>
             </div>

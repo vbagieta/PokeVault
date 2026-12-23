@@ -284,12 +284,31 @@ export const getCollectionWithCardsOnce = queryCollectionWithCards;
 
 function uniqueKeyOf(c: CardCatalogEntity): string {
   const d = c.displayNumber;
-  return d !== '' && d !== '—' ? d.trim().toLowerCase() : c.localId.trim().toLowerCase();
+  if (d !== '' && d !== '—') return d.trim().toLowerCase();
+  const l = c.localId.trim().toLowerCase();
+  return l !== '' ? l : c.cardId;
 }
-export async function querySetOwnedCounts(): Promise<SetOwnedCountTuple[]> {
+
+const isMappedOrManualCard = (c: CardCatalogEntity): boolean =>
+  (c.cardmarketProductId != null && c.cardmarketProductId > 0) || (c.manualPricePln != null && c.manualPricePln > 0);
+
+/** Distinct catalog card counts per set (aligned with Set detail & hideUnmapped toggle). */
+export async function querySetCatalogCounts(hideUnmapped = false): Promise<Array<{ setId: string; totalCount: number }>> {
+  const map = new Map<string, Set<string>>();
+  await db.cards_catalog.each((c) => {
+    if (hideUnmapped && !isMappedOrManualCard(c)) return;
+    let keys = map.get(c.setId);
+    if (!keys) map.set(c.setId, (keys = new Set()));
+    keys.add(uniqueKeyOf(c));
+  });
+  return [...map.entries()].map(([setId, keys]) => ({ setId, totalCount: keys.size }));
+}
+
+export async function querySetOwnedCounts(hideUnmapped = false): Promise<SetOwnedCountTuple[]> {
   const rows = await queryCollectionWithCards();
   const map = new Map<string, { keys: Set<string>; copies: number }>();
   for (const { item, card } of rows) {
+    if (hideUnmapped && !isMappedOrManualCard(card)) continue;
     let e = map.get(card.setId);
     if (!e) map.set(card.setId, (e = { keys: new Set(), copies: 0 }));
     e.keys.add(uniqueKeyOf(card));

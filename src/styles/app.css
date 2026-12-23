@@ -138,6 +138,12 @@ input {
   will-change: transform;
 }
 
+.app-shell--fullscreen.overlay-dragging,
+.overlay-scrim.overlay-dragging {
+  transition: none !important;
+  will-change: transform, opacity;
+}
+
 @keyframes slideInRight {
   from { transform: translateX(100%); border-radius: 24px 0 0 24px; }
   to { transform: translateX(0); border-radius: 0; }
@@ -411,6 +417,11 @@ input {
 .filter-toggle-btn.has-active {
   border-color: var(--text-primary);
   font-weight: 600;
+}
+
+.filter-toggle-btn:disabled {
+  opacity: 0.42;
+  pointer-events: none;
 }
 
 .dropdown-panel {
@@ -861,7 +872,7 @@ input {
   margin-bottom: 6px;
 }
 
-/* Floating Bottom Navigation (opaque solid gray + press-and-slide scrubbing) */
+/* Floating Bottom Navigation — Liquid Glass (Android v1.11.3) + press-and-slide scrubbing + collapse-on-scroll */
 .floating-nav-wrap {
   position: fixed;
   left: 0;
@@ -874,6 +885,10 @@ input {
   padding: 0 16px;
 }
 
+.floating-nav-wrap--collapsed {
+  justify-content: flex-start;
+}
+
 .floating-nav {
   pointer-events: auto;
   display: flex;
@@ -881,12 +896,28 @@ input {
   gap: 6px;
   padding: 6px;
   border-radius: 999px;
-  background: #121214;
-  border: 1px solid var(--border-strong);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.1) 0%,
+      rgba(255, 255, 255, 0.01) 52%,
+      rgba(255, 255, 255, 0.04) 100%
+    ),
+    rgba(24, 24, 29, 0.94);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.16);
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
+  transition: padding 0.22s cubic-bezier(0.22, 1, 0.36, 1), gap 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.floating-nav--collapsed {
+  padding: 4px;
+  gap: 0;
+  touch-action: manipulation;
 }
 
 .nav-item {
@@ -906,6 +937,84 @@ input {
 .nav-item.active {
   background: #ffffff;
   color: #000000;
+}
+
+.floating-nav--collapsed .nav-item:not(.active) {
+  display: none;
+}
+
+.floating-nav--collapsed .nav-item.active {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text-primary);
+}
+
+.floating-nav--collapsed .nav-item.active span {
+  display: none;
+}
+
+/* Chart P&L % badge + swipe-left-to-delete snapshot row (Android v1.11.3) */
+.chart-pct-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.chart-pct-badge--profit {
+  color: var(--green);
+  background: rgba(52, 211, 153, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+
+.chart-pct-badge--loss {
+  color: var(--red);
+  background: rgba(248, 113, 113, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+}
+
+.chart-pct-badge--neutral {
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+}
+
+.snapshot-swipe-wrap {
+  position: relative;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.snapshot-swipe-bg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 18px;
+  gap: 6px;
+  background: rgba(248, 113, 113, 0.22);
+  color: var(--red);
+  font-size: 13px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.snapshot-swipe-fg {
+  position: relative;
+  z-index: 1;
+  background: var(--surface);
+  will-change: transform;
+  touch-action: pan-y;
 }
 
 /* Bottom Sheet & Modal */
@@ -1010,6 +1119,11 @@ input {
 .settings-card--danger {
   background: var(--red-bg);
   border-color: rgba(248, 113, 113, 0.22);
+}
+
+.danger-icon {
+  color: var(--red);
+  flex-shrink: 0;
 }
 
 .settings-row {

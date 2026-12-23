@@ -107,9 +107,9 @@ describe('price guide application', () => {
     expect(await db.sealed_products.get('etb')).toMatchObject({ trendEur: 42, avg7Eur: 45, lowEur: 40 });
     expect(prefsStore.get().lastPriceGuideTag).toBe(GUIDE.createdAt);
     expect(prefsStore.get().lastPriceSyncAtMillis).toBeGreaterThan(0);
-    // snapshot recorded with fresh value: 2 × 1.2 EUR × 4.30
+    // snapshot recorded with fresh value in default AVG mode: 2 × 1.5 EUR × 4.30
     const snap = (await db.portfolio_snapshots.toArray())[0];
-    expect(snap.totalValuePln).toBeCloseTo(2 * 1.2 * 4.3);
+    expect(snap.totalValuePln).toBeCloseTo(2 * 1.5 * 4.3);
   });
 
   it('invalid file → typed parse error', async () => {

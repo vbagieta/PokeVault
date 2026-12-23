@@ -7,6 +7,8 @@ interface FloatingNavBarProps {
   current: AppTab;
   onNavigate: (tab: AppTab) => void;
   hidden?: boolean;
+  collapsed?: boolean;
+  onExpand?: () => void;
 }
 
 const ITEMS: Array<{ id: AppTab; label: string; icon: typeof CollectionIcon }> = [
@@ -16,10 +18,16 @@ const ITEMS: Array<{ id: AppTab; label: string; icon: typeof CollectionIcon }> =
 ];
 
 /**
- * Opaque floating bottom bar with iOS-style press-and-slide tab scrubbing
- * (matches Android FloatingVaultNavBar v1.6.2).
+ * Liquid Glass floating bottom bar with iOS-style press-and-slide tab scrubbing
+ * and collapse-on-scroll pill (matches Android FloatingVaultNavBar v1.11.3).
  */
-export function FloatingNavBar({ current, onNavigate, hidden = false }: FloatingNavBarProps) {
+export function FloatingNavBar({
+  current,
+  onNavigate,
+  hidden = false,
+  collapsed = false,
+  onExpand,
+}: FloatingNavBarProps) {
   const navRef = useRef<HTMLDivElement>(null);
   const scrubbingRef = useRef(false);
   const lastTabRef = useRef<AppTab>(current);
@@ -37,11 +45,18 @@ export function FloatingNavBar({ current, onNavigate, hidden = false }: Floating
   };
 
   return (
-    <nav className="floating-nav-wrap" aria-label="Nawigacja główna">
+    <nav
+      className={`floating-nav-wrap${collapsed ? ' floating-nav-wrap--collapsed' : ''}`}
+      aria-label="Nawigacja główna"
+    >
       <div
         ref={navRef}
-        className="floating-nav"
+        className={`floating-nav${collapsed ? ' floating-nav--collapsed' : ''}`}
         onPointerDown={(e) => {
+          if (collapsed) {
+            onExpand?.();
+            return;
+          }
           scrubbingRef.current = true;
           lastTabRef.current = current;
           (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
@@ -52,7 +67,7 @@ export function FloatingNavBar({ current, onNavigate, hidden = false }: Floating
           }
         }}
         onPointerMove={(e) => {
-          if (!scrubbingRef.current) return;
+          if (collapsed || !scrubbingRef.current) return;
           const hit = pickTabAtX(e.clientX);
           if (hit && hit !== lastTabRef.current) {
             lastTabRef.current = hit;
@@ -74,6 +89,7 @@ export function FloatingNavBar({ current, onNavigate, hidden = false }: Floating
               type="button"
               className={`nav-item${active ? ' active' : ''}`}
               aria-current={active ? 'page' : undefined}
+              aria-label={collapsed && active ? `Rozwiń nawigację (${label})` : label}
             >
               <Icon size={18} />
               <span>{label}</span>
