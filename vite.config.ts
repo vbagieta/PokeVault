@@ -2,10 +2,27 @@ import { defineConfig } from 'vite';
 import preact from '@preact/preset-vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+function formatBuildTimestamp(d: Date): string {
+  const parts = new Intl.DateTimeFormat('pl-PL', {
+    timeZone: 'Europe/Warsaw',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+  return `${get('day')}.${get('month')}.${get('year')} · ${get('hour')}:${get('minute')}`;
+}
+
 // Build output goes to /docs so GitHub Pages can serve the active web branch from folder /docs.
 export default defineConfig({
   base: '/PokeVault/',
   build: { outDir: 'docs', emptyOutDir: true },
+  define: {
+    __BUILD_TIMESTAMP__: JSON.stringify(formatBuildTimestamp(new Date())),
+  },
   plugins: [
     preact(),
     VitePWA({

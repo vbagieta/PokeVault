@@ -895,7 +895,7 @@ export function SettingsScreen({
             </div>
           </div>
 
-          {/* Centered version at bottom of scrollable settings */}
+          {/* Centered version & build timestamp at bottom of scrollable settings */}
           <div
             className="tabular"
             style={{
@@ -905,7 +905,7 @@ export function SettingsScreen({
               padding: '24px 0 12px',
             }}
           >
-            PokéVault {APP_VERSION}
+            PokéVault {APP_VERSION} · {typeof __BUILD_TIMESTAMP__ !== 'undefined' ? __BUILD_TIMESTAMP__ : ''}
           </div>
 
           {/* Hidden file inputs */}
