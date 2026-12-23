@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -32,7 +34,8 @@ import kotlinx.coroutines.launch
 enum class CollectionLanguageFilter(val label: String) {
     ALL("Wszystkie"),
     EN("EN"),
-    JA("JP")
+    JA("JP"),
+    ZH("ZH")
 }
 
 sealed interface CollectionCardsFilter {
@@ -84,6 +87,8 @@ data class CollectionUiState(
     val cardsFilter: CollectionCardsFilter = CollectionCardsFilter.All,
     val cardsSort: CollectionCardsSort = CollectionCardsSort.DEFAULT,
     val sealedSort: CollectionSealedSort = CollectionSealedSort.DEFAULT,
+    val defaultCardsSort: CollectionCardsSort = CollectionCardsSort.DEFAULT,
+    val defaultSealedSort: CollectionSealedSort = CollectionSealedSort.DEFAULT,
     val isSearchVisible: Boolean = false,
     val searchQuery: String = "",
     val selectedCardId: String? = null,
@@ -94,7 +99,9 @@ data class CollectionUiState(
     val editingSealedEntry: SealedCollectionItemEntity? = null,
     val emptySpotlightCard: CardCatalogEntity? = null,
     val hasDatabaseData: Boolean = false,
-    val priceType: CardmarketPriceType = CardmarketPriceType.TREND
+    val isLoaded: Boolean = false,
+    val customSets: List<com.example.data.local.CustomSetEntry> = emptyList(),
+    val priceType: CardmarketPriceType = CardmarketPriceType.AVG
 ) {
     val hasAnyCards: Boolean get() = allCards.isNotEmpty() || allSealedItems.isNotEmpty()
     val hasBothCardsAndSealed: Boolean get() = allCards.isNotEmpty() && allSealedItems.isNotEmpty()
@@ -114,7 +121,7 @@ class CollectionViewModel(
     private val languageFilterFlow = MutableStateFlow(CollectionLanguageFilter.ALL)
     private val cardsFilterFlow = MutableStateFlow<CollectionCardsFilter>(CollectionCardsFilter.All)
     private val cardsSortFlow = MutableStateFlow<CollectionCardsSort?>(null)
-    private val sealedSortFlow = MutableStateFlow(CollectionSealedSort.DEFAULT)
+    private val sealedSortFlow = MutableStateFlow<CollectionSealedSort?>(null)
     private val searchVisibleFlow = MutableStateFlow(false)
     private val searchQueryFlow = MutableStateFlow("")
 
@@ -160,17 +167,6 @@ class CollectionViewModel(
         viewModelScope.launch {
             repository.ensureEmptySpotlightCardPicked()
         }
-        viewModelScope.launch {
-            repository.prefsFlow
-                .map { it.orderedEnabledLanguages() }
-                .distinctUntilChanged()
-                .collect { enabled ->
-                    val current = languageFilterFlow.value
-                    if (enabled.size <= 1 || !isFilterAllowedForLanguages(current, enabled)) {
-                        languageFilterFlow.value = CollectionLanguageFilter.ALL
-                    }
-                }
-        }
     }
 
     val uiState: StateFlow<CollectionUiState> = combine(
@@ -198,13 +194,23 @@ class CollectionViewModel(
         val langFilter = values[7] as CollectionLanguageFilter
         val filter = values[8] as CollectionCardsFilter
         val manualSort = values[9] as CollectionCardsSort?
-        val sort = manualSort ?: runCatching {
+        val defaultCardsSort = runCatching {
             CollectionCardsSort.valueOf(prefs.defaultCollectionSort)
         }.getOrDefault(CollectionCardsSort.DEFAULT)
-        val sealedSort = values[10] as CollectionSealedSort
+        val sort = manualSort ?: defaultCardsSort
+        val manualSealedSort = values[10] as CollectionSealedSort?
+        val defaultSealedSort = runCatching {
+            CollectionSealedSort.valueOf(prefs.defaultCollectionSealedSort)
+        }.getOrDefault(CollectionSealedSort.DEFAULT)
+        val sealedSort = manualSealedSort ?: defaultSealedSort
         val sealedSlice = values[11] as SealedCollectionSlice
 
-        val availableLanguages = prefs.orderedEnabledLanguages()
+        val presentLanguagesSet = if (sealedSlice.selectedTab == CollectionContentTab.SEALED) {
+            sealedSlice.allSealed.mapTo(mutableSetOf()) { it.sealed.cardLanguage() }
+        } else {
+            allCards.mapTo(mutableSetOf()) { it.card.cardLanguage() }
+        }
+        val availableLanguages = CardLanguage.entries.filter { it in presentLanguagesSet }
         val effectiveLanguageFilter = if (
             availableLanguages.size <= 1 || !isFilterAllowedForLanguages(langFilter, availableLanguages)
         ) {
@@ -221,7 +227,7 @@ class CollectionViewModel(
         val effectiveFilter = if (filter in availableFilters) filter else CollectionCardsFilter.All
 
         val priceType = runCatching { CardmarketPriceType.valueOf(prefs.priceMetricMode) }
-            .getOrDefault(CardmarketPriceType.TREND)
+            .getOrDefault(CardmarketPriceType.AVG)
         val filteredAndSorted = applyCollectionFilterAndSort(
             cards = allCards,
             filter = effectiveFilter,
@@ -239,6 +245,7 @@ class CollectionViewModel(
                 CollectionLanguageFilter.ALL -> true
                 CollectionLanguageFilter.EN -> grouped.sealed.cardLanguage() == CardLanguage.ENGLISH
                 CollectionLanguageFilter.JA -> grouped.sealed.cardLanguage() == CardLanguage.JAPANESE
+                CollectionLanguageFilter.ZH -> grouped.sealed.cardLanguage() == CardLanguage.CHINESE
             }
             val matchesQuery = cleanQuery.isEmpty() ||
                 grouped.sealed.name.lowercase().contains(cleanQuery) ||
@@ -248,7 +255,9 @@ class CollectionViewModel(
             matchesLang && matchesQuery
         }
         val sortedSealed = when (sealedSort) {
-            CollectionSealedSort.DEFAULT -> filteredSealed
+            CollectionSealedSort.DEFAULT -> filteredSealed.sortedBy {
+                it.sealed.effectiveUnitPricePln(prefs.eurPlnRate, priceType)?.takeIf { p -> p > 0.0 } == null
+            }
             CollectionSealedSort.PRICE_DESC -> filteredSealed.sortedWith { a, b ->
                 val pa = a.sealed.effectiveUnitPricePln(prefs.eurPlnRate, priceType)?.takeIf { it > 0.0 }
                 val pb = b.sealed.effectiveUnitPricePln(prefs.eurPlnRate, priceType)?.takeIf { it > 0.0 }
@@ -290,6 +299,8 @@ class CollectionViewModel(
             cardsFilter = effectiveFilter,
             cardsSort = sort,
             sealedSort = sealedSort,
+            defaultCardsSort = defaultCardsSort,
+            defaultSealedSort = defaultSealedSort,
             isSearchVisible = sealedSlice.isSearchVisible,
             searchQuery = sealedSlice.searchQuery,
             selectedCardId = selId,
@@ -300,6 +311,8 @@ class CollectionViewModel(
             editingSealedEntry = sealedSlice.editingSealedEntry,
             emptySpotlightCard = spotlight,
             hasDatabaseData = prefs.databaseImported || prefs.installedModules.isNotEmpty(),
+            isLoaded = true,
+            customSets = prefs.customSets,
             priceType = priceType
         )
     }.stateIn(
@@ -338,6 +351,15 @@ class CollectionViewModel(
 
     fun setSearchQuery(query: String) {
         searchQueryFlow.value = query
+    }
+
+    fun resetFiltersAndSort() {
+        languageFilterFlow.value = CollectionLanguageFilter.ALL
+        cardsFilterFlow.value = CollectionCardsFilter.All
+        cardsSortFlow.value = null
+        sealedSortFlow.value = null
+        searchVisibleFlow.value = false
+        searchQueryFlow.value = ""
     }
 
     fun selectCard(cardId: String?) {
@@ -496,6 +518,120 @@ class CollectionViewModel(
         }
     }
 
+    fun addCustomCard(
+        context: Context,
+        name: String,
+        setName: String,
+        number: String,
+        imageUri: Uri?,
+        cardmarketId: Long?,
+        manualPricePln: Double?,
+        purchasePricePln: Double?,
+        language: String = "en",
+        variant: CardVariant = CardVariant.NORMAL,
+        rarity: String = "Custom",
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.addCustomCardToCollection(
+                context = context,
+                name = name,
+                setName = setName,
+                number = number,
+                imageUri = imageUri,
+                cardmarketId = cardmarketId,
+                manualPricePln = manualPricePln,
+                purchasePricePln = purchasePricePln,
+                language = language,
+                variant = variant,
+                rarity = rarity
+            )
+            onComplete()
+        }
+    }
+
+    fun addCustomProduct(
+        context: Context,
+        name: String,
+        setName: String,
+        imageUri: Uri?,
+        cardmarketId: Long?,
+        manualPricePln: Double?,
+        purchasePricePln: Double?,
+        language: String = "en",
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.addCustomProductToCollection(
+                context = context,
+                name = name,
+                setName = setName,
+                imageUri = imageUri,
+                cardmarketId = cardmarketId,
+                manualPricePln = manualPricePln,
+                purchasePricePln = purchasePricePln,
+                language = language
+            )
+            onComplete()
+        }
+    }
+
+    fun updateCustomCard(
+        context: Context,
+        existingCard: CardCatalogEntity,
+        name: String,
+        setName: String,
+        number: String,
+        imageUri: Uri?,
+        cardmarketId: Long?,
+        manualPricePln: Double?,
+        language: String,
+        rarity: String,
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updateCustomCard(
+                context = context,
+                existingCard = existingCard,
+                name = name,
+                setName = setName,
+                number = number,
+                imageUri = imageUri,
+                cardmarketId = cardmarketId,
+                manualPricePln = manualPricePln,
+                language = language,
+                rarity = rarity
+            )
+            onComplete()
+        }
+    }
+
+    fun updateCustomProduct(
+        context: Context,
+        existingSealed: SealedProductEntity,
+        name: String,
+        setName: String,
+        imageUri: Uri?,
+        cardmarketId: Long?,
+        manualPricePln: Double?,
+        language: String,
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updateCustomProduct(
+                context = context,
+                existingSealed = existingSealed,
+                name = name,
+                setName = setName,
+                imageUri = imageUri,
+                cardmarketId = cardmarketId,
+                manualPricePln = manualPricePln,
+                language = language
+            )
+            onComplete()
+        }
+    }
+
     private fun isFilterAllowedForLanguages(
         filter: CollectionLanguageFilter,
         enabled: List<CardLanguage>
@@ -503,6 +639,7 @@ class CollectionViewModel(
         CollectionLanguageFilter.ALL -> true
         CollectionLanguageFilter.EN -> CardLanguage.ENGLISH in enabled
         CollectionLanguageFilter.JA -> CardLanguage.JAPANESE in enabled
+        CollectionLanguageFilter.ZH -> CardLanguage.CHINESE in enabled
     }
 
     class Factory(private val repository: PokeVaultRepository) : ViewModelProvider.Factory {
@@ -523,6 +660,7 @@ internal fun buildAvailableCollectionFilters(
             CollectionLanguageFilter.ALL -> true
             CollectionLanguageFilter.EN -> grouped.card.cardLanguage() == CardLanguage.ENGLISH
             CollectionLanguageFilter.JA -> grouped.card.cardLanguage() == CardLanguage.JAPANESE
+            CollectionLanguageFilter.ZH -> grouped.card.cardLanguage() == CardLanguage.CHINESE
         }
     }
     val rarities = langScoped
@@ -546,7 +684,7 @@ internal fun applyCollectionFilterAndSort(
     query: String = "",
     eurPlnRate: Double = 4.30,
     customRarityOrder: List<String> = emptyList(),
-    priceType: CardmarketPriceType = CardmarketPriceType.TREND
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG
 ): List<GroupedCollectionCard> {
     val cleanQuery = query.trim().lowercase()
     val filtered = cards.filter { grouped ->
@@ -554,6 +692,7 @@ internal fun applyCollectionFilterAndSort(
             CollectionLanguageFilter.ALL -> true
             CollectionLanguageFilter.EN -> grouped.card.cardLanguage() == CardLanguage.ENGLISH
             CollectionLanguageFilter.JA -> grouped.card.cardLanguage() == CardLanguage.JAPANESE
+            CollectionLanguageFilter.ZH -> grouped.card.cardLanguage() == CardLanguage.CHINESE
         }
         val matchesFilter = when (filter) {
             is CollectionCardsFilter.All -> true

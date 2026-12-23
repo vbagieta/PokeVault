@@ -1,12 +1,15 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import kotlin.coroutines.cancellation.CancellationException
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
@@ -64,6 +68,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +84,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -101,6 +109,7 @@ import com.example.ui.components.amoledTileGradient
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.LossCoral
 import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.ProfitEmerald
 import com.example.ui.theme.TabularNumberStyle
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -120,8 +129,9 @@ import java.util.Locale
 
 private val SettingsHairlineBorder = Color.White.copy(alpha = 0.07f)
 private val SettingsTonalBorder = Color.White.copy(alpha = 0.11f)
-private val SettingsCardShape = RoundedCornerShape(18.dp)
+private val SettingsCardShape = RoundedCornerShape(16.dp)
 private val SettingsInnerShape = RoundedCornerShape(10.dp)
+private val SettingsButtonHeight = 44.dp
 
 private fun formatGroupedInt(value: Int): String {
     val symbols = DecimalFormatSymbols(Locale("pl", "PL")).apply {
@@ -140,19 +150,62 @@ private fun formatRatePl(rate: Double): String {
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenRemoteEras: () -> Unit = {},
+    onBackProgressChanged: (Float) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     var pendingImportReplaceMode by remember { mutableStateOf<Boolean?>(null) }
     var showImportChoiceDialog by remember { mutableStateOf(false) }
     var showClearCollectionDialog by remember { mutableStateOf(false) }
-    var showDeleteDatabaseDialog by remember { mutableStateOf(false) }
-    var moduleToDelete by remember { mutableStateOf<com.example.data.local.InstalledModuleMeta?>(null) }
+    var moduleToDelete by remember { mutableStateOf<List<com.example.data.local.InstalledModuleMeta>?>(null) }
 
-    BackHandler {
-        onBack()
+    val predictiveBackProgress = remember { Animatable(0f) }
+    LaunchedEffect(predictiveBackProgress.value) {
+        onBackProgressChanged(predictiveBackProgress.value)
+    }
+    LaunchedEffect(Unit) {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            onBackProgressChanged(0f)
+            viewModel.clearStatusMessage()
+        }
+    }
+    PredictiveBackHandler { progressFlow ->
+        try {
+            progressFlow.collect { backEvent ->
+                predictiveBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+            }
+            predictiveBackProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 220,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing
+                )
+            )
+            viewModel.clearStatusMessage()
+            onBackProgressChanged(0f)
+            onBack()
+        } catch (_: CancellationException) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                predictiveBackProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = 180,
+                        easing = androidx.compose.animation.core.FastOutSlowInEasing
+                    )
+                )
+            }
+        }
     }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -174,17 +227,28 @@ fun SettingsScreen(
     }
 
     val databaseZipLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.importModuleZip(context, uri)
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importModuleZips(context, uris)
         }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBg),
+            .graphicsLayer {
+                val p = predictiveBackProgress.value
+                translationX = p * size.width
+                shape = RoundedCornerShape((p * 24f).dp)
+                clip = p > 0f
+            }
+            .background(ObsidianBg)
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
@@ -192,24 +256,9 @@ fun SettingsScreen(
                 .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .size(44.dp)
-                    .background(VaultSurface, CircleShape)
-                    .testTag("settings_back_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Wróć",
-                    tint = TextPrimary
-                )
-            }
-
             Text(
                 text = "Ustawienia",
                 style = MaterialTheme.typography.headlineMedium,
@@ -218,12 +267,20 @@ fun SettingsScreen(
             )
         }
 
+        val scrollState = rememberScrollState()
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        var viewportBottomY by remember { mutableFloatStateOf(0f) }
+        var daneCardBottomY by remember { mutableFloatStateOf(0f) }
+        val bottomMarginPx = with(density) { 16.dp.toPx() }
         Column(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .onGloballyPositioned { coords ->
+                    viewportBottomY = coords.positionInRoot().y + coords.size.height
+                }
+                .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 16.dp)
         ) {
@@ -246,57 +303,382 @@ fun SettingsScreen(
             }
 
             val showCatalogLanguages = state.availableCatalogLanguages.size > 1
-            if (showCatalogLanguages) {
-                // 1. Katalog
-                SectionHeader(title = "Katalog", topPadding = 4.dp)
-                SettingsCard {
+            // 1. Katalog
+            SectionHeader(title = "Katalog", topPadding = 4.dp)
+            SettingsCard {
+                if (showCatalogLanguages) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
                             text = "Języki kart",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = TextPrimary
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            state.availableCatalogLanguages.forEach { lang ->
-                                SecondaryActionButton(
-                                    text = lang.shortBadge,
-                                    selected = state.selectedCatalogLanguages.contains(lang),
-                                    onClick = { viewModel.toggleCatalogLanguage(lang) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("settings_catalog_lang_${lang.shortBadge.lowercase()}")
+                        Text(
+                            text = "Wybierz języki kart widoczne w katalogu i wyszukiwarce.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted
+                        )
+                    }
+                    SettingsDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        state.availableCatalogLanguages.forEach { lang ->
+                            SecondaryActionButton(
+                                text = lang.shortBadge,
+                                selected = state.selectedCatalogLanguages.contains(lang),
+                                onClick = { viewModel.toggleCatalogLanguage(lang) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_catalog_lang_${lang.shortBadge.lowercase()}")
+                            )
+                        }
+                    }
+                    SettingsDivider()
+                }
+
+                SettingsRow(
+                    icon = null,
+                    title = "Ukrywaj karty i produkty bez ceny",
+                    titleFontWeight = FontWeight.Normal,
+                    subtitle = "Ukrywa karty i produkty bez przypisanego identyfikatora Cardmarket.",
+                    trailing = {
+                        SettingsSwitch(
+                            checked = state.hideUnmappedSealed,
+                            onCheckedChange = viewModel::setHideUnmappedSealed,
+                            modifier = Modifier.testTag("settings_hide_unmapped_sealed_switch")
+                        )
+                    },
+                    onClick = { viewModel.setHideUnmappedSealed(!state.hideUnmappedSealed) },
+                    modifier = Modifier.testTag("settings_hide_unmapped_sealed_row")
+                )
+            }
+
+            // 2. Domyślne sortowanie
+            var showCollectionSortMenu by remember { mutableStateOf(false) }
+            var showCollectionSealedSortMenu by remember { mutableStateOf(false) }
+            var showSetCardsSortMenu by remember { mutableStateOf(false) }
+            var showSetSealedSortMenu by remember { mutableStateOf(false) }
+            SectionHeader(
+                title = "Domyślne sortowanie",
+                topPadding = 22.dp
+            )
+            SettingsCard {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    SettingsRow(
+                        icon = Icons.Filled.List,
+                        title = "Karty w kolekcji",
+                        subtitle = "Domyślna kolejność wyświetlania kart w Twojej kolekcji.",
+                        onClick = { showCollectionSortMenu = true },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = state.defaultCollectionSort.shortLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSecondary
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
+                        },
+                        modifier = Modifier.testTag("settings_default_collection_sort")
+                    )
+                    DropdownMenu(
+                        expanded = showCollectionSortMenu,
+                        onDismissRequest = { showCollectionSortMenu = false },
+                        containerColor = VaultSurfaceElevated
+                    ) {
+                        CollectionCardsSort.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = option.label,
+                                        color = if (state.defaultCollectionSort == option) TextPrimary else TextSecondary,
+                                        fontWeight = if (state.defaultCollectionSort == option) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    showCollectionSortMenu = false
+                                    viewModel.setDefaultCollectionSort(option)
+                                },
+                                trailingIcon = if (state.defaultCollectionSort == option) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = TextPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null
+                            )
+                        }
+                    }
+                }
+
+                SettingsDivider()
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    SettingsRow(
+                        icon = Icons.Filled.List,
+                        title = "Karty w setach",
+                        subtitle = "Domyślna kolejność wyświetlania kart wewnątrz wybranego setu.",
+                        onClick = { showSetCardsSortMenu = true },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = state.defaultSetCardsSort.shortLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSecondary
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("settings_default_set_cards_sort")
+                    )
+                    DropdownMenu(
+                        expanded = showSetCardsSortMenu,
+                        onDismissRequest = { showSetCardsSortMenu = false },
+                        containerColor = VaultSurfaceElevated
+                    ) {
+                        SetCardsSort.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = option.label,
+                                        color = if (state.defaultSetCardsSort == option) TextPrimary else TextSecondary,
+                                        fontWeight = if (state.defaultSetCardsSort == option) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    showSetCardsSortMenu = false
+                                    viewModel.setDefaultSetCardsSort(option)
+                                },
+                                trailingIcon = if (state.defaultSetCardsSort == option) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = TextPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null
+                            )
+                        }
+                    }
+                }
+
+                SettingsDivider()
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    SettingsRow(
+                        icon = Icons.Filled.List,
+                        title = "Produkty w kolekcji",
+                        subtitle = "Domyślna kolejność wyświetlania produktów w Twojej kolekcji.",
+                        onClick = { showCollectionSealedSortMenu = true },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = state.defaultCollectionSealedSort.shortLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSecondary
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("settings_default_collection_sealed_sort")
+                    )
+                    DropdownMenu(
+                        expanded = showCollectionSealedSortMenu,
+                        onDismissRequest = { showCollectionSealedSortMenu = false },
+                        containerColor = VaultSurfaceElevated
+                    ) {
+                        CollectionSealedSort.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = option.label,
+                                        color = if (state.defaultCollectionSealedSort == option) TextPrimary else TextSecondary,
+                                        fontWeight = if (state.defaultCollectionSealedSort == option) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    showCollectionSealedSortMenu = false
+                                    viewModel.setDefaultCollectionSealedSort(option)
+                                },
+                                trailingIcon = if (state.defaultCollectionSealedSort == option) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = TextPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null
+                            )
+                        }
+                    }
+                }
+
+                SettingsDivider()
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    SettingsRow(
+                        icon = Icons.Filled.List,
+                        title = "Produkty w setach",
+                        subtitle = "Domyślna kolejność wyświetlania produktów wewnątrz wybranego setu.",
+                        onClick = { showSetSealedSortMenu = true },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = if (state.defaultSetSealedSort == SetSealedSort.DEFAULT) {
+                                        state.defaultSetSealedSort.label
+                                    } else {
+                                        state.defaultSetSealedSort.shortLabel
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSecondary
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("settings_default_set_sealed_sort")
+                    )
+                    DropdownMenu(
+                        expanded = showSetSealedSortMenu,
+                        onDismissRequest = { showSetSealedSortMenu = false },
+                        containerColor = VaultSurfaceElevated
+                    ) {
+                        SetSealedSort.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = option.label,
+                                        color = if (state.defaultSetSealedSort == option) TextPrimary else TextSecondary,
+                                        fontWeight = if (state.defaultSetSealedSort == option) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    showSetSealedSortMenu = false
+                                    viewModel.setDefaultSetSealedSort(option)
+                                },
+                                trailingIcon = if (state.defaultSetSealedSort == option) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = TextPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null
+                            )
                         }
                     }
                 }
             }
 
-            // 2. Wycena
-            SectionHeader(
-                title = "Wycena",
-                topPadding = if (showCatalogLanguages) 22.dp else 4.dp
-            )
+            // 3. Wycena
+            SectionHeader(title = "Wycena")
             SettingsCard {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Rodzaj ceny rynkowej",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Określa, która cena z Cardmarket jest używana do wyceny.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    IconButton(
+                        onClick = viewModel::syncPricesNow,
+                        enabled = !state.isBusy,
+                        modifier = Modifier
+                            .size(SettingsButtonHeight)
+                            .background(Color.Transparent, CircleShape)
+                            .border(1.dp, VaultBorder, CircleShape)
+                            .testTag("settings_sync_prices_button")
+                    ) {
+                        if (state.isBusy) {
+                            CircularProgressIndicator(
+                                color = TextPrimary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Aktualizuj ceny całej kolekcji",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                SettingsDivider()
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Rodzaj ceny rynkowej",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -313,14 +695,6 @@ fun SettingsScreen(
                         }
                     }
 
-                    TonalActionButton(
-                        text = "Aktualizuj ceny całej kolekcji",
-                        icon = null,
-                        isLoading = state.isBusy,
-                        enabled = !state.isBusy,
-                        onClick = viewModel::syncPricesNow,
-                        modifier = Modifier.testTag("settings_sync_prices_button")
-                    )
                     if (state.lastPriceSyncAtMillis > 0L) {
                         Text(
                             text = "Ostatnia synchronizacja: ${Formatters.formatTimestamp(state.lastPriceSyncAtMillis)}",
@@ -333,179 +707,663 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Dane i backup
-            SectionHeader(title = "Dane i backup")
-            SettingsCard {
-                if (state.installedModules.isNotEmpty()) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        state.installedModules.forEachIndexed { idx, mod ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = if (mod.eraLabel.equals(mod.moduleId, ignoreCase = true)) {
-                                            mod.moduleId
-                                        } else {
-                                            "${mod.moduleId} · ${mod.eraLabel}"
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontFamily = FontFamily.SansSerif
-                                        ),
-                                        color = TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val sealedPart = if (mod.sealedCount > 0) {
-                                        " · ${formatGroupedInt(mod.sealedCount)} sealed"
-                                    } else {
-                                        ""
-                                    }
-                                    Text(
-                                        text = "${mod.setsCount} setów · ${formatGroupedInt(mod.cardsCount)} kart$sealedPart",
-                                        style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(
-                                            fontFamily = FontFamily.SansSerif
-                                        ),
-                                        color = TextMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+            // 3. Dane (rozwijane menu obejmujące zainstalowane ery oraz Katalogi i import)
+            SectionHeader(title = "Dane")
+            SettingsCard(
+                modifier = Modifier.onGloballyPositioned { coords ->
+                    daneCardBottomY = coords.positionInRoot().y + coords.size.height
+                }
+            ) {
+                val groupedModules = remember(state.installedModules) {
+                    state.installedModules
+                        .groupBy { it.eraLabel.trim().lowercase() }
+                        .values
+                        .toList()
+                }
+                var modulesExpanded by remember { mutableStateOf(false) }
+                androidx.compose.runtime.LaunchedEffect(modulesExpanded) {
+                    if (modulesExpanded) {
+                        val startMs = android.os.SystemClock.uptimeMillis()
+                        while (android.os.SystemClock.uptimeMillis() - startMs < 320L) {
+                            androidx.compose.runtime.withFrameNanos { }
+                            if (viewportBottomY > 0f && daneCardBottomY > 0f) {
+                                val overflow = (daneCardBottomY + bottomMarginPx) - viewportBottomY
+                                if (overflow > 0f) {
+                                    val target = (scrollState.value + overflow).toInt()
+                                        .coerceIn(0, scrollState.maxValue)
+                                    scrollState.scrollTo(target)
                                 }
-                                TextButton(
-                                    onClick = { moduleToDelete = mod },
-                                    enabled = !state.isBusy,
-                                    modifier = Modifier.testTag("settings_delete_module_${mod.moduleId.lowercase()}")
-                                ) {
-                                    Text(
-                                        text = "Usuń",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = LossCoral
-                                    )
-                                }
-                            }
-                            if (idx < state.installedModules.lastIndex) {
-                                SettingsDivider()
                             }
                         }
                     }
-                    SettingsDivider()
                 }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TonalActionButton(
-                        text = "Importuj moduł",
-                        icon = null,
-                        isLoading = false,
-                        enabled = !state.isBusy,
-                        onClick = {
-                            databaseZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-                        },
-                        modifier = Modifier.testTag("settings_update_database_button")
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SecondaryActionButton(
-                            text = "Eksport",
-                            enabled = !state.isBusy,
-                            onClick = {
-                                val dateStamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
-                                exportLauncher.launch("pokevault_backup_$dateStamp.json")
+                SettingsRow(
+                    icon = Icons.Filled.List,
+                    title = "Zainstalowane ery",
+                    subtitle = if (groupedModules.isEmpty()) {
+                        "Rozwiń, aby zainstalować katalogi kart."
+                    } else {
+                        "Zainstalowane ery: ${groupedModules.size}"
+                    },
+                    onClick = { modulesExpanded = !modulesExpanded },
+                    trailing = {
+                        Icon(
+                            imageVector = if (modulesExpanded) {
+                                Icons.Filled.KeyboardArrowUp
+                            } else {
+                                Icons.Filled.KeyboardArrowDown
                             },
-                            modifier = Modifier.weight(1f)
+                            contentDescription = null,
+                            tint = TextMuted,
+                            modifier = Modifier.size(20.dp)
                         )
-                        SecondaryActionButton(
-                            text = "Import",
-                            enabled = !state.isBusy,
-                            onClick = { showImportChoiceDialog = true },
-                            modifier = Modifier.weight(1f)
+                    },
+                    modifier = Modifier.testTag("settings_modules_toggle")
+                )
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = modulesExpanded,
+                    enter = androidx.compose.animation.expandVertically(
+                        expandFrom = Alignment.Top,
+                        animationSpec = tween(
+                            durationMillis = 280,
+                            easing = androidx.compose.animation.core.FastOutSlowInEasing
                         )
+                    ) + androidx.compose.animation.fadeIn(animationSpec = tween(durationMillis = 220)),
+                    exit = androidx.compose.animation.shrinkVertically(
+                        shrinkTowards = Alignment.Top,
+                        animationSpec = tween(
+                            durationMillis = 220,
+                            easing = androidx.compose.animation.core.FastOutSlowInEasing
+                        )
+                    ) + androidx.compose.animation.fadeOut(animationSpec = tween(durationMillis = 160))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (groupedModules.isNotEmpty()) {
+                            SettingsDivider()
+                            groupedModules.forEachIndexed { idx, parts ->
+                                val first = parts.first()
+                                val totalSets = parts.sumOf { it.setsCount }
+                                val totalCards = parts.sumOf { it.cardsCount }
+                                val totalSealed = parts.sumOf { it.sealedCount }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = first.eraLabel,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontFamily = FontFamily.SansSerif
+                                            ),
+                                            color = TextPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val sealedPart = if (totalSealed > 0) {
+                                            " · ${formatGroupedInt(totalSealed)} produktów"
+                                        } else {
+                                            ""
+                                        }
+                                        Text(
+                                            text = "$totalSets setów · ${formatGroupedInt(totalCards)} kart$sealedPart",
+                                            style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle).copy(
+                                                fontFamily = FontFamily.SansSerif
+                                            ),
+                                            color = TextMuted,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { moduleToDelete = parts },
+                                        enabled = !state.isBusy,
+                                        modifier = Modifier.testTag("settings_delete_module_${first.moduleId.lowercase()}")
+                                    ) {
+                                        Text(
+                                            text = "Usuń",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = LossCoral
+                                        )
+                                    }
+                                }
+                                if (idx < groupedModules.lastIndex) {
+                                    SettingsDivider()
+                                }
+                            }
+                        }
+
+                        SettingsDivider()
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Katalogi i import",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "Dodaje jedną lub wiele er kart i produktów z katalogu online lub plików .zip.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextMuted
+                            )
+                        }
+                        SettingsDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = onOpenRemoteEras,
+                                enabled = !state.isBusy,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = Color.Black,
+                                    disabledContainerColor = Color.White,
+                                    disabledContentColor = Color.Black
+                                ),
+                                shape = SettingsInnerShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(SettingsButtonHeight)
+                                    .testTag("settings_open_remote_eras_button")
+                            ) {
+                                Text(
+                                    text = "Instaluj katalogi kart",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    databaseZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                                },
+                                enabled = !state.isBusy,
+                                modifier = Modifier
+                                    .size(SettingsButtonHeight)
+                                    .background(Color.Transparent, SettingsInnerShape)
+                                    .border(1.dp, VaultBorder, SettingsInnerShape)
+                                    .testTag("settings_update_database_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = "Importuj moduły z pliku",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            // 5. Zarządzanie danymi
+            // 4. Backup (rozwijane menu)
+            var backupExpanded by remember { mutableStateOf(false) }
+            var backupCardBottomY by remember { mutableFloatStateOf(0f) }
+            androidx.compose.runtime.LaunchedEffect(backupExpanded) {
+                if (backupExpanded) {
+                    val startMs = android.os.SystemClock.uptimeMillis()
+                    while (android.os.SystemClock.uptimeMillis() - startMs < 320L) {
+                        androidx.compose.runtime.withFrameNanos { }
+                        if (viewportBottomY > 0f && backupCardBottomY > 0f) {
+                            val overflow = (backupCardBottomY + bottomMarginPx) - viewportBottomY
+                            if (overflow > 0f) {
+                                val target = (scrollState.value + overflow).toInt()
+                                    .coerceIn(0, scrollState.maxValue)
+                                scrollState.scrollTo(target)
+                            }
+                        }
+                    }
+                }
+            }
+            SectionHeader(title = "Backup")
+            SettingsCard(
+                modifier = Modifier.onGloballyPositioned { coords ->
+                    backupCardBottomY = coords.positionInRoot().y + coords.size.height
+                }
+            ) {
+                SettingsRow(
+                    icon = Icons.Filled.List,
+                    title = "Kopia zapasowa",
+                    subtitle = "Eksportuj kolekcję do pliku JSON lub przywróć ją z kopii zapasowej.",
+                    onClick = { backupExpanded = !backupExpanded },
+                    trailing = {
+                        Icon(
+                            imageVector = if (backupExpanded) {
+                                Icons.Filled.KeyboardArrowUp
+                            } else {
+                                Icons.Filled.KeyboardArrowDown
+                            },
+                            contentDescription = null,
+                            tint = TextMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("settings_backup_toggle")
+                )
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = backupExpanded,
+                    enter = androidx.compose.animation.expandVertically(
+                        expandFrom = Alignment.Top,
+                        animationSpec = tween(
+                            durationMillis = 280,
+                            easing = androidx.compose.animation.core.FastOutSlowInEasing
+                        )
+                    ) + androidx.compose.animation.fadeIn(animationSpec = tween(durationMillis = 220)),
+                    exit = androidx.compose.animation.shrinkVertically(
+                        shrinkTowards = Alignment.Top,
+                        animationSpec = tween(
+                            durationMillis = 220,
+                            easing = androidx.compose.animation.core.FastOutSlowInEasing
+                        )
+                    ) + androidx.compose.animation.fadeOut(animationSpec = tween(durationMillis = 160))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SecondaryActionButton(
+                                text = "Eksport",
+                                icon = Icons.Filled.KeyboardArrowUp,
+                                enabled = !state.isBusy,
+                                onClick = {
+                                    val dateStamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+                                    exportLauncher.launch("pokevault_backup_$dateStamp.json")
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SecondaryActionButton(
+                                text = "Import",
+                                icon = Icons.Filled.KeyboardArrowDown,
+                                enabled = !state.isBusy,
+                                onClick = { showImportChoiceDialog = true },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5. Custom sety (rozwijane menu)
+            var customSetsExpanded by remember { mutableStateOf(false) }
+            var newCustomSetInput by remember { mutableStateOf("") }
+            var newCustomSetLang by remember { mutableStateOf("en") }
+            val customLangOptions = listOf("EN" to "en", "JP" to "ja", "ZH" to "zh")
+
+            androidx.compose.runtime.LaunchedEffect(customSetsExpanded) {
+                if (customSetsExpanded) {
+                    val startMs = android.os.SystemClock.uptimeMillis()
+                    while (android.os.SystemClock.uptimeMillis() - startMs < 320L) {
+                        androidx.compose.runtime.withFrameNanos { }
+                        val target = scrollState.maxValue
+                        if (scrollState.value < target) {
+                            scrollState.scrollTo(target)
+                        }
+                    }
+                } else {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
+            }
+            androidx.compose.runtime.LaunchedEffect(state.customSets.size) {
+                if (customSetsExpanded) {
+                    androidx.compose.runtime.withFrameNanos { }
+                    scrollState.animateScrollTo(scrollState.maxValue)
+                }
+            }
+            SectionHeader(title = "Custom sety")
+            SettingsCard {
+                SettingsRow(
+                    icon = Icons.Filled.List,
+                    title = "Twoje custom sety",
+                    subtitle = if (state.customSets.isEmpty()) {
+                        "Rozwiń, aby dodać sety do własnych kart."
+                    } else {
+                        "Zapisane sety: ${state.customSets.size}"
+                    },
+                    onClick = { customSetsExpanded = !customSetsExpanded },
+                    trailing = {
+                        Icon(
+                            imageVector = if (customSetsExpanded) {
+                                Icons.Filled.KeyboardArrowUp
+                            } else {
+                                Icons.Filled.KeyboardArrowDown
+                            },
+                            contentDescription = null,
+                            tint = TextMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("settings_custom_sets_toggle")
+                )
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = customSetsExpanded,
+                    enter = androidx.compose.animation.expandVertically(
+                        expandFrom = Alignment.Top,
+                        animationSpec = tween(
+                            durationMillis = 280,
+                            easing = androidx.compose.animation.core.FastOutSlowInEasing
+                        )
+                    ) + androidx.compose.animation.fadeIn(animationSpec = tween(durationMillis = 220)),
+                    exit = androidx.compose.animation.shrinkVertically(
+                        shrinkTowards = Alignment.Top,
+                        animationSpec = tween(
+                            durationMillis = 220,
+                            easing = androidx.compose.animation.core.FastOutSlowInEasing
+                        )
+                    ) + androidx.compose.animation.fadeOut(animationSpec = tween(durationMillis = 160))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        HorizontalDivider(color = SettingsHairlineBorder)
+
+                        // Sleek input + "+" icon button row (matching SettingsButtonHeight)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = SettingsInnerShape,
+                                color = ObsidianBg.copy(alpha = 0.5f),
+                                border = BorderStroke(1.dp, SettingsTonalBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(SettingsButtonHeight)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (newCustomSetInput.isEmpty()) {
+                                        Text(
+                                            text = "Nazwa setu",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = TextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    androidx.compose.foundation.text.BasicTextField(
+                                        value = newCustomSetInput,
+                                        onValueChange = { newCustomSetInput = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = TextPrimary),
+                                        cursorBrush = androidx.compose.ui.graphics.SolidColor(TextPrimary),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("settings_custom_set_input")
+                                    )
+                                }
+                            }
+
+                            val canAddSet = newCustomSetInput.trim().isNotEmpty()
+                            IconButton(
+                                onClick = {
+                                    val name = newCustomSetInput.trim()
+                                    if (name.isNotEmpty()) {
+                                        viewModel.addCustomSet(name, newCustomSetLang)
+                                        newCustomSetInput = ""
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
+                                    }
+                                },
+                                enabled = canAddSet,
+                                modifier = Modifier
+                                    .size(SettingsButtonHeight)
+                                    .background(
+                                        if (canAddSet) Color.White else Color.White.copy(alpha = 0.35f),
+                                        SettingsInnerShape
+                                    )
+                                    .testTag("settings_add_custom_set_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = "Dodaj custom set",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        // Language selector for the new custom set
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            customLangOptions.forEach { (label, code) ->
+                                SecondaryActionButton(
+                                    text = label,
+                                    selected = newCustomSetLang == code,
+                                    onClick = { newCustomSetLang = code },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_custom_set_lang_$code")
+                                )
+                            }
+                        }
+
+                        if (state.customSets.isNotEmpty()) {
+                            var editingSet by remember { mutableStateOf<com.example.data.local.CustomSetEntry?>(null) }
+                            var editSetName by remember { mutableStateOf("") }
+                            var editSetLang by remember { mutableStateOf("en") }
+
+                            editingSet?.let { target ->
+                                AlertDialog(
+                                    onDismissRequest = { editingSet = null },
+                                    containerColor = VaultSurface,
+                                    title = {
+                                        Text(
+                                            text = "Edytuj custom set",
+                                            color = TextPrimary
+                                        )
+                                    },
+                                    text = {
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = editSetName,
+                                                onValueChange = { editSetName = it },
+                                                label = { Text("Nazwa setu") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                customLangOptions.forEach { (label, code) ->
+                                                    SecondaryActionButton(
+                                                        text = label,
+                                                        selected = editSetLang == code,
+                                                        onClick = { editSetLang = code },
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    confirmButton = {
+                                        TextButton(
+                                            enabled = editSetName.trim().isNotEmpty(),
+                                            onClick = {
+                                                viewModel.updateCustomSet(
+                                                    oldName = target.name,
+                                                    newName = editSetName.trim(),
+                                                    newLanguage = editSetLang
+                                                )
+                                                editingSet = null
+                                            }
+                                        ) {
+                                            Text("Zapisz", color = ProfitEmerald)
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { editingSet = null }) {
+                                            Text("Anuluj", color = TextSecondary)
+                                        }
+                                    }
+                                )
+                            }
+
+                            HorizontalDivider(color = SettingsHairlineBorder)
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(0.dp)
+                            ) {
+                                state.customSets.forEachIndexed { idx, entry ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 38.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = entry.name,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = TextPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color.Transparent,
+                                            border = BorderStroke(1.dp, SettingsTonalBorder)
+                                        ) {
+                                            Text(
+                                                text = entry.badge,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = TextSecondary,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                editSetName = entry.name
+                                                editSetLang = entry.language.lowercase().let {
+                                                    when {
+                                                        it.startsWith("j") -> "ja"
+                                                        it.startsWith("z") -> "zh"
+                                                        else -> "en"
+                                                    }
+                                                }
+                                                editingSet = entry
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                            modifier = Modifier.testTag("settings_edit_custom_set_$idx")
+                                        ) {
+                                            Text(
+                                                text = "Edytuj",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = TextPrimary
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { viewModel.removeCustomSet(entry.name) },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                            modifier = Modifier.testTag("settings_delete_custom_set_$idx")
+                                        ) {
+                                            Text(
+                                                text = "Usuń",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = LossCoral
+                                            )
+                                        }
+                                    }
+                                    if (idx < state.customSets.lastIndex) {
+                                        HorizontalDivider(color = SettingsHairlineBorder)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Zarządzanie danymi (na samym dole)
             SectionHeader(title = "Zarządzanie danymi")
             SettingsCard(
                 containerColor = LossCoral.copy(alpha = 0.06f),
                 borderColor = LossCoral.copy(alpha = 0.22f)
             ) {
                 SettingsRow(
-                    icon = null,
+                    icon = com.example.ui.theme.VaultIcons.DeleteOutlined,
+                    iconTint = LossCoral.copy(alpha = 0.95f),
                     title = "Wyczyść lokalną kolekcję",
+                    subtitle = "Usuwa wszystkie dodane karty i produkty z Twojej kolekcji.",
                     titleColor = LossCoral.copy(alpha = 0.95f),
                     onClick = { if (!state.isBusy) showClearCollectionDialog = true },
                     modifier = Modifier.testTag("settings_clear_collection_button")
                 )
-
-                HorizontalDivider(
-                    color = LossCoral.copy(alpha = 0.14f),
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-
-                SettingsRow(
-                    icon = null,
-                    title = "Usuń bazę danych",
-                    titleColor = LossCoral.copy(alpha = 0.95f),
-                    onClick = { if (!state.isBusy) showDeleteDatabaseDialog = true },
-                    modifier = Modifier.testTag("settings_delete_database_button")
-                )
             }
-        }
 
-        Box(
-            modifier = Modifier
-                .widthIn(max = 720.dp)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)
-        ) {
+            Spacer(modifier = Modifier.height(24.dp))
+
             Text(
-                text = "v${BuildConfig.VERSION_NAME}",
+                text = "PokéVault ${BuildConfig.VERSION_NAME}",
                 style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
                 color = TextMuted,
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
+                    .align(Alignment.CenterHorizontally)
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
                     .testTag("settings_app_version")
             )
         }
     }
 
-    val pendingDeleteMod = moduleToDelete
-    if (pendingDeleteMod != null) {
+    val pendingDeleteMods = moduleToDelete
+    if (!pendingDeleteMods.isNullOrEmpty()) {
+        val label = pendingDeleteMods.first().eraLabel
         AlertDialog(
             onDismissRequest = { moduleToDelete = null },
-            containerColor = ObsidianBg,
+            containerColor = VaultSurface,
             titleContentColor = TextPrimary,
             textContentColor = TextSecondary,
-            title = { Text("Usunąć moduł ${pendingDeleteMod.moduleId}?") },
+            title = { Text("Usunąć $label?") },
             text = {
-                Text("Usunie sety, karty, produkty Sealed oraz zdjęcia z modułu ${pendingDeleteMod.eraLabel}. Karty zapisane w Twojej kolekcji zostaną zachowane.")
+                Text("Usunie sety, karty, produkty oraz zdjęcia z modułu $label. Karty zapisane w Twojej kolekcji zostaną zachowane.")
             },
             confirmButton = {
                 Button(
                     onClick = {
                         moduleToDelete = null
-                        viewModel.deleteModule(context, pendingDeleteMod.moduleId)
+                        pendingDeleteMods.forEach { part ->
+                            viewModel.deleteModule(context, part.moduleId)
+                        }
                     },
                     border = BorderStroke(1.dp, LossCoral.copy(alpha = 0.55f)),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = com.example.ui.theme.LossCoralBg,
+                        containerColor = Color.Transparent,
                         contentColor = LossCoral
                     )
                 ) {
@@ -523,12 +1381,12 @@ fun SettingsScreen(
     if (showClearCollectionDialog) {
         AlertDialog(
             onDismissRequest = { showClearCollectionDialog = false },
-            containerColor = ObsidianBg,
+            containerColor = VaultSurface,
             titleContentColor = TextPrimary,
             textContentColor = TextSecondary,
             title = { Text("Wyczyścić kolekcję?") },
             text = {
-                Text("Usunie wszystkie zapisane karty, produkty Sealed oraz historię wykresu. Baza kart pozostanie na urządzeniu.")
+                Text("Usunie wszystkie zapisane karty, produkty oraz historię wykresu. Baza kart pozostanie na urządzeniu.")
             },
             confirmButton = {
                 Button(
@@ -538,7 +1396,7 @@ fun SettingsScreen(
                     },
                     border = BorderStroke(1.dp, LossCoral.copy(alpha = 0.55f)),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = com.example.ui.theme.LossCoralBg,
+                        containerColor = Color.Transparent,
                         contentColor = LossCoral
                     )
                 ) {
@@ -553,43 +1411,10 @@ fun SettingsScreen(
         )
     }
 
-    if (showDeleteDatabaseDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDatabaseDialog = false },
-            containerColor = ObsidianBg,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
-            title = { Text("Usunąć bazę danych?") },
-            text = {
-                Text("Usunie wszystkie sety, katalog kart, produkty Sealed oraz zdjęcia z urządzenia. Aplikacja zablokuje się do momentu załadowania nowej bazy.")
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showDeleteDatabaseDialog = false
-                        viewModel.deleteDatabase(context)
-                    },
-                    border = BorderStroke(1.dp, LossCoral.copy(alpha = 0.55f)),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = com.example.ui.theme.LossCoralBg,
-                        contentColor = LossCoral
-                    )
-                ) {
-                    Text("Usuń bazę")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDatabaseDialog = false }) {
-                    Text("Anuluj", color = TextSecondary)
-                }
-            }
-        )
-    }
-
     if (showImportChoiceDialog) {
         AlertDialog(
             onDismissRequest = { showImportChoiceDialog = false },
-            containerColor = ObsidianBg,
+            containerColor = VaultSurface,
             titleContentColor = TextPrimary,
             textContentColor = TextSecondary,
             title = { Text("Import backupu") },
@@ -603,7 +1428,7 @@ fun SettingsScreen(
                     },
                     border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.55f)),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = CyanAccent.copy(alpha = 0.14f),
+                        containerColor = Color.Transparent,
                         contentColor = CyanAccent
                     )
                 ) {
@@ -615,14 +1440,20 @@ fun SettingsScreen(
                     TextButton(onClick = { showImportChoiceDialog = false }) {
                         Text("Anuluj", color = TextMuted)
                     }
-                    TextButton(
+                    Button(
                         onClick = {
                             showImportChoiceDialog = false
                             pendingImportReplaceMode = true
                             importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                        }
+                        },
+                        border = BorderStroke(1.dp, LossCoral.copy(alpha = 0.55f)),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = LossCoral
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                     ) {
-                        Text("Zastąp", color = LossCoral)
+                        Text("Zastąp")
                     }
                 }
             }
@@ -649,15 +1480,16 @@ private fun SectionHeader(
 
 @Composable
 private fun SettingsCard(
+    modifier: Modifier = Modifier,
     containerColor: Color = VaultSurface,
-    borderColor: Color = SettingsHairlineBorder,
+    borderColor: Color = VaultBorder,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
         shape = SettingsCardShape,
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -681,6 +1513,7 @@ private fun SettingsRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     titleColor: Color = TextPrimary,
+    titleFontWeight: FontWeight = FontWeight.Medium,
     subtitleColor: Color = TextMuted,
     iconTint: Color = TextSecondary,
     onClick: (() -> Unit)? = null,
@@ -719,11 +1552,11 @@ private fun SettingsRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = titleFontWeight,
                     fontFamily = FontFamily.SansSerif
                 ),
                 color = titleColor,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             if (subtitle != null) {
@@ -777,7 +1610,7 @@ private fun TonalActionButton(
         border = BorderStroke(1.dp, SettingsTonalBorder),
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(SettingsButtonHeight)
             .clip(SettingsInnerShape)
             .clickable(enabled = enabled, onClick = onClick)
     ) {
@@ -811,7 +1644,7 @@ private fun TonalActionButton(
                         fontFamily = FontFamily.SansSerif
                     ),
                     color = TextPrimary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
@@ -842,7 +1675,7 @@ private fun SecondaryActionButton(
         color = bgColor,
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier
-            .height(42.dp)
+            .height(SettingsButtonHeight)
             .clip(SettingsInnerShape)
             .clickable(enabled = enabled, onClick = onClick)
     ) {
@@ -877,7 +1710,7 @@ private fun SecondaryActionButton(
                     fontFamily = FontFamily.SansSerif
                 ),
                 color = contentColor,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
             )

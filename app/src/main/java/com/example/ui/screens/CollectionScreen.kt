@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
@@ -50,8 +51,10 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,6 +63,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.CardCatalogEntity
+import com.example.data.local.SealedProductEntity
 import com.example.domain.model.CardLanguage
 import com.example.domain.model.CardVariant
 import com.example.domain.model.CardmarketPriceType
@@ -85,7 +91,10 @@ import com.example.ui.components.AddOrEditCardSheet
 import com.example.ui.components.AddOrEditSealedSheet
 import com.example.ui.components.AmoledBlack
 import com.example.ui.components.AmoledNeutralFallback
+import com.example.ui.components.AddCustomCardSheet
+import com.example.ui.components.CustomItemMode
 import com.example.ui.components.CardArtwork
+import com.example.ui.components.ReportLazyGridScrollCollapse
 import com.example.ui.components.SealedArtwork
 import com.example.ui.components.SetCardDetailSheet
 import com.example.ui.components.SetSealedDetailSheet
@@ -112,108 +121,60 @@ import com.example.ui.util.Formatters
 @Composable
 fun CollectionScreen(
     viewModel: CollectionViewModel,
+    resetTrigger: Int = 0,
+    openAddCustomTrigger: Int = 0,
+    externalSearchQuery: String = "",
+    onScrollCollapsedChanged: (Boolean) -> Unit = {},
     onNavigateToSearch: () -> Unit,
-    onNavigateToSettings: () -> Unit
+    onNavigateToSettings: () -> Unit,
+    onCustomItemEditorOpenChanged: (Boolean) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var showAddCustomCardSheet by remember { mutableStateOf(false) }
+    var editingCustomCard by remember { mutableStateOf<CardCatalogEntity?>(null) }
+    var editingCustomSealed by remember { mutableStateOf<SealedProductEntity?>(null) }
+    var editorBackProgress by remember { mutableFloatStateOf(0f) }
+    val isCustomItemEditorOpen = showAddCustomCardSheet || editingCustomCard != null || editingCustomSealed != null
 
+    LaunchedEffect(openAddCustomTrigger) {
+        if (openAddCustomTrigger > 0) {
+            showAddCustomCardSheet = true
+        }
+    }
+    LaunchedEffect(externalSearchQuery) {
+        viewModel.setSearchQuery(externalSearchQuery)
+    }
+    LaunchedEffect(isCustomItemEditorOpen) {
+        onCustomItemEditorOpenChanged(isCustomItemEditorOpen)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            onCustomItemEditorOpenChanged(false)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                if (isCustomItemEditorOpen) {
+                    val p = editorBackProgress
+                    translationX = -((1f - p) * 28.dp.toPx())
+                    val scale = 0.96f + (0.04f * p)
+                    scaleX = scale
+                    scaleY = scale
+                }
+            }
             .background(ObsidianBg),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         VaultTopHeader(
             title = "PokéVault",
             subtitle = "Kolekcja kart Pokémon",
-            extraAction = if (state.hasAnyCards) {
-                {
-                    val searchActive = state.isSearchVisible || state.searchQuery.isNotBlank()
-                    IconButton(
-                        onClick = viewModel::toggleSearch,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .border(
-                                1.dp,
-                                if (searchActive) CyanAccent else VaultBorder,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .background(
-                                if (searchActive) CyanAccent.copy(alpha = 0.14f) else VaultSurface,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .testTag("collection_search_toggle_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = "Szukaj w kolekcji",
-                            tint = if (searchActive) CyanAccent else TextPrimary,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
-            } else {
-                null
-            },
             onOpenSettings = onNavigateToSettings
         )
-
-        AnimatedVisibility(
-            visible = state.hasAnyCards && state.isSearchVisible,
-            enter = expandVertically() + androidx.compose.animation.fadeIn(),
-            exit = shrinkVertically() + androidx.compose.animation.fadeOut()
-        ) {
-            OutlinedTextField(
-                value = state.searchQuery,
-                onValueChange = viewModel::setSearchQuery,
-                placeholder = {
-                    Text(
-                        text = "Szukaj po nazwie lub ID…",
-                        color = TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = null,
-                        tint = CyanAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = {
-                    if (state.searchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { viewModel.setSearchQuery("") },
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Clear,
-                                contentDescription = "Wyczyść wyszukiwanie",
-                                tint = TextSecondary
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = CyanAccent,
-                    unfocusedBorderColor = VaultBorder,
-                    focusedContainerColor = VaultSurface,
-                    unfocusedContainerColor = VaultSurface,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary
-                ),
-                modifier = Modifier
-                    .widthIn(max = 720.dp)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 8.dp)
-                    .testTag("collection_search_input")
-            )
-        }
 
         Box(
             modifier = Modifier
@@ -230,6 +191,21 @@ fun CollectionScreen(
                 )
             } else {
                 val gridState = rememberLazyGridState()
+                ReportLazyGridScrollCollapse(
+                    gridState = gridState,
+                    onCollapsedChanged = onScrollCollapsedChanged
+                )
+                LaunchedEffect(resetTrigger) {
+                    if (resetTrigger > 0) {
+                        viewModel.resetFiltersAndSort()
+                        gridState.scrollToItem(0)
+                    }
+                }
+                LaunchedEffect(externalSearchQuery) {
+                    if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
+                        gridState.scrollToItem(0)
+                    }
+                }
                 var lastSort by remember { mutableStateOf(state.cardsSort) }
                 var lastFilter by remember { mutableStateOf(state.cardsFilter) }
                 var lastLanguage by remember { mutableStateOf(state.languageFilter) }
@@ -257,17 +233,13 @@ fun CollectionScreen(
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
-                        top = 4.dp,
+                        top = 0.dp,
                         bottom = 112.dp
                     ),
                     horizontalArrangement = Arrangement.spacedBy(if (isSealedTab) 12.dp else 10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    item(span = { GridItemSpan(columnsCount) }) {
-                        PortfolioSummaryCard(summary = state.summary)
-                    }
-
                     item(span = { GridItemSpan(columnsCount) }) {
                         CollectionFilterSortRow(
                             hasBothCardsAndSealed = state.hasBothCardsAndSealed,
@@ -281,6 +253,8 @@ fun CollectionScreen(
                             selectedFilter = state.cardsFilter,
                             selectedSort = state.cardsSort,
                             selectedSealedSort = state.sealedSort,
+                            defaultCardsSort = state.defaultCardsSort,
+                            defaultSealedSort = state.defaultSealedSort,
                             onSelectLanguage = viewModel::setLanguageFilter,
                             onSelectFilter = viewModel::setCardsFilter,
                             onSelectSort = viewModel::setCardsSort,
@@ -332,7 +306,7 @@ fun CollectionScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = "Brak produktów Sealed w kolekcji dla wybranego języka.",
+                                        text = "Brak produktów w kolekcji dla wybranego języka.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = TextSecondary,
                                         textAlign = TextAlign.Center
@@ -381,6 +355,14 @@ fun CollectionScreen(
             },
             onRefreshPrice = viewModel::refreshCardPrice,
             onSetManualPrice = viewModel::setManualCardPrice,
+            onEditCustom = if (selectedGroup.card.cardId.startsWith("custom_")) {
+                {
+                    editingCustomCard = selectedGroup.card
+                    viewModel.selectCard(null)
+                }
+            } else {
+                null
+            },
             onDeleteEntry = { entryId -> viewModel.deleteEntry(entryId) }
         )
     }
@@ -402,8 +384,109 @@ fun CollectionScreen(
             },
             onRefreshPrice = viewModel::refreshSealedPrice,
             onSetManualPrice = viewModel::setManualSealedPrice,
+            onEditCustom = if (selectedSealedGroup.sealed.sealedId.startsWith("custom_sealed_")) {
+                {
+                    editingCustomSealed = selectedSealedGroup.sealed
+                    viewModel.selectSealed(null)
+                }
+            } else {
+                null
+            },
             onDeleteEntry = { entryId -> viewModel.deleteSealedEntry(entryId) }
         )
+    }
+
+    if (isCustomItemEditorOpen) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = (1f - editorBackProgress) * 0.35f
+                }
+                .background(androidx.compose.ui.graphics.Color.Black)
+        )
+        val activeEditCard = editingCustomCard
+        val activeEditSealed = editingCustomSealed
+        AddCustomCardSheet(
+            customSets = state.customSets,
+            initialMode = if (state.selectedTab == CollectionContentTab.SEALED) {
+                CustomItemMode.PRODUCT
+            } else {
+                CustomItemMode.CARD
+            },
+            editingCard = activeEditCard,
+            editingSealed = activeEditSealed,
+            onDismiss = {
+                editorBackProgress = 0f
+                showAddCustomCardSheet = false
+                editingCustomCard = null
+                editingCustomSealed = null
+            },
+            onNavigateToSettings = onNavigateToSettings,
+            onBackProgressChanged = { editorBackProgress = it },
+            onConfirmCard = { name, setName, number, imageUri, cmId, manualPrice, purchasePrice, language, variant, rarity ->
+                editorBackProgress = 0f
+                showAddCustomCardSheet = false
+                editingCustomCard = null
+                if (activeEditCard != null) {
+                    viewModel.updateCustomCard(
+                        context = context,
+                        existingCard = activeEditCard,
+                        name = name,
+                        setName = setName,
+                        number = number,
+                        imageUri = imageUri,
+                        cardmarketId = cmId,
+                        manualPricePln = manualPrice,
+                        language = language,
+                        rarity = rarity
+                    )
+                } else {
+                    viewModel.addCustomCard(
+                        context = context,
+                        name = name,
+                        setName = setName,
+                        number = number,
+                        imageUri = imageUri,
+                        cardmarketId = cmId,
+                        manualPricePln = manualPrice,
+                        purchasePricePln = purchasePrice,
+                        language = language,
+                        variant = variant,
+                        rarity = rarity
+                    )
+                }
+            },
+            onConfirmProduct = { name, setName, imageUri, cmId, manualPrice, purchasePrice, language ->
+                editorBackProgress = 0f
+                showAddCustomCardSheet = false
+                editingCustomSealed = null
+                if (activeEditSealed != null) {
+                    viewModel.updateCustomProduct(
+                        context = context,
+                        existingSealed = activeEditSealed,
+                        name = name,
+                        setName = setName,
+                        imageUri = imageUri,
+                        cardmarketId = cmId,
+                        manualPricePln = manualPrice,
+                        language = language
+                    )
+                } else {
+                    viewModel.addCustomProduct(
+                        context = context,
+                        name = name,
+                        setName = setName,
+                        imageUri = imageUri,
+                        cardmarketId = cmId,
+                        manualPricePln = manualPrice,
+                        purchasePricePln = purchasePrice,
+                        language = language
+                    )
+                }
+            }
+        )
+    }
     }
 }
 
@@ -420,6 +503,8 @@ private fun CollectionFilterSortRow(
     selectedFilter: CollectionCardsFilter,
     selectedSort: CollectionCardsSort,
     selectedSealedSort: CollectionSealedSort,
+    defaultCardsSort: CollectionCardsSort = CollectionCardsSort.DEFAULT,
+    defaultSealedSort: CollectionSealedSort = CollectionSealedSort.DEFAULT,
     onSelectLanguage: (CollectionLanguageFilter) -> Unit,
     onSelectFilter: (CollectionCardsFilter) -> Unit,
     onSelectSort: (CollectionCardsSort) -> Unit,
@@ -429,20 +514,25 @@ private fun CollectionFilterSortRow(
     val isSealedTab = selectedTab == CollectionContentTab.SEALED
     var isExpanded by rememberSaveable { mutableStateOf(false) }
 
+    LaunchedEffect(isSealedTab) {
+        if (isSealedTab && isExpanded) {
+            isExpanded = false
+        }
+    }
+    val filtersEnabled = !isSealedTab
+    val effectiveExpanded = isExpanded && filtersEnabled
+
     val visibleLangFilters = remember(availableLanguages) {
         buildList {
             add(CollectionLanguageFilter.ALL)
             if (CardLanguage.ENGLISH in availableLanguages) add(CollectionLanguageFilter.EN)
             if (CardLanguage.JAPANESE in availableLanguages) add(CollectionLanguageFilter.JA)
+            if (CardLanguage.CHINESE in availableLanguages) add(CollectionLanguageFilter.ZH)
         }
     }
 
     val summaryLabel = buildString {
         append("Filtry")
-        if (hasBothCardsAndSealed) {
-            append(" · ")
-            append(if (isSealedTab) "Sealed" else "Karty")
-        }
         if (availableLanguages.size > 1 && selectedLanguage != CollectionLanguageFilter.ALL) {
             append(" · ")
             append(selectedLanguage.label)
@@ -459,8 +549,17 @@ private fun CollectionFilterSortRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (hasBothCardsAndSealed) {
+            CollectionContentTabSwitcher(
+                selectedTab = selectedTab,
+                cardsCount = cardsCount,
+                sealedCount = sealedCount,
+                onSelectTab = onSelectTab
+            )
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -468,16 +567,23 @@ private fun CollectionFilterSortRow(
         ) {
             Surface(
                 shape = chipShape,
-                color = if (hasActiveFilter || isExpanded) CyanAccent.copy(alpha = 0.12f) else VaultSurface,
+                color = if (filtersEnabled) VaultSurface else VaultSurface.copy(alpha = 0.55f),
                 border = BorderStroke(
                     1.dp,
-                    if (hasActiveFilter || isExpanded) CyanAccent.copy(alpha = 0.55f) else VaultBorder
+                    if (filtersEnabled && (hasActiveFilter || effectiveExpanded)) TextPrimary else VaultBorder
                 ),
                 modifier = Modifier
                     .weight(1f)
                     .height(38.dp)
+                    .graphicsLayer { alpha = if (filtersEnabled) 1f else 0.42f }
                     .clip(chipShape)
-                    .clickable { isExpanded = !isExpanded }
+                    .then(
+                        if (filtersEnabled) {
+                            Modifier.clickable { isExpanded = !isExpanded }
+                        } else {
+                            Modifier
+                        }
+                    )
                     .testTag("collection_filters_dropdown_toggle")
             ) {
                 Row(
@@ -488,19 +594,19 @@ private fun CollectionFilterSortRow(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = summaryLabel,
+                        text = if (filtersEnabled) summaryLabel else "Filtry",
                         style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = if (hasActiveFilter) FontWeight.SemiBold else FontWeight.Medium
+                            fontWeight = if (filtersEnabled && hasActiveFilter) FontWeight.SemiBold else FontWeight.Medium
                         ),
-                        color = if (hasActiveFilter) CyanAccent else TextPrimary,
+                        color = if (filtersEnabled) TextPrimary else TextMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                     Icon(
-                        imageVector = if (isExpanded) VaultIcons.ExpandLess else VaultIcons.ExpandMore,
-                        contentDescription = if (isExpanded) "Zwiń filtry" else "Rozwiń filtry",
-                        tint = if (hasActiveFilter || isExpanded) CyanAccent else TextSecondary,
+                        imageVector = if (effectiveExpanded) VaultIcons.ExpandLess else VaultIcons.ExpandMore,
+                        contentDescription = if (effectiveExpanded) "Zwiń filtry" else "Rozwiń filtry",
+                        tint = if (filtersEnabled && (hasActiveFilter || effectiveExpanded)) TextPrimary else TextSecondary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -508,9 +614,9 @@ private fun CollectionFilterSortRow(
 
             var sortMenuExpanded by remember { mutableStateOf(false) }
             val isCustomSort = if (isSealedTab) {
-                selectedSealedSort != CollectionSealedSort.DEFAULT
+                selectedSealedSort != defaultSealedSort
             } else {
-                selectedSort != CollectionCardsSort.DEFAULT
+                selectedSort != defaultCardsSort
             }
             val sortButtonLabel = if (!isCustomSort) {
                 "Sortuj"
@@ -522,8 +628,8 @@ private fun CollectionFilterSortRow(
             Box {
                 Surface(
                     shape = chipShape,
-                    color = if (isCustomSort) CyanAccent.copy(alpha = 0.16f) else VaultSurface,
-                    border = BorderStroke(1.dp, if (isCustomSort) CyanAccent else VaultBorder),
+                    color = VaultSurface,
+                    border = BorderStroke(1.dp, if (isCustomSort) TextPrimary else VaultBorder),
                     modifier = Modifier
                         .height(38.dp)
                         .clip(chipShape)
@@ -539,7 +645,7 @@ private fun CollectionFilterSortRow(
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = if (isCustomSort) FontWeight.SemiBold else FontWeight.Medium
                             ),
-                            color = if (isCustomSort) CyanAccent else TextPrimary,
+                            color = TextPrimary,
                             maxLines = 1
                         )
                     }
@@ -548,6 +654,7 @@ private fun CollectionFilterSortRow(
                 DropdownMenu(
                     expanded = sortMenuExpanded,
                     onDismissRequest = { sortMenuExpanded = false },
+                    offset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
                     containerColor = VaultSurfaceElevated
                 ) {
                     if (isSealedTab) {
@@ -596,7 +703,7 @@ private fun CollectionFilterSortRow(
         }
 
         AnimatedVisibility(
-            visible = isExpanded,
+            visible = effectiveExpanded,
             enter = androidx.compose.animation.expandVertically(
                 animationSpec = androidx.compose.animation.core.tween(
                     durationMillis = 220,
@@ -626,15 +733,6 @@ private fun CollectionFilterSortRow(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (hasBothCardsAndSealed) {
-                        CollectionContentTabSwitcher(
-                            selectedTab = selectedTab,
-                            cardsCount = cardsCount,
-                            sealedCount = sealedCount,
-                            onSelectTab = onSelectTab
-                        )
-                    }
-
                     if (availableLanguages.size > 1) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
@@ -652,6 +750,7 @@ private fun CollectionFilterSortRow(
                                         CollectionLanguageFilter.ALL -> "Wszystkie"
                                         CollectionLanguageFilter.EN -> "EN"
                                         CollectionLanguageFilter.JA -> "JP"
+                                        CollectionLanguageFilter.ZH -> "ZH"
                                     }
                                     CollectionBarChip(
                                         label = label,
@@ -863,7 +962,7 @@ private fun PortfolioSummaryCard(
                         val subtitleSummary = buildString {
                             append("$totalAllItems szt. (${summary.uniqueCards} unikalnych")
                             if (summary.sealedCopies > 0) {
-                                append(" · ${summary.sealedCopies} sealed")
+                                append(" · ${summary.sealedCopies} prod.")
                             }
                             append(") · ≈ ${Formatters.formatEur(summary.totalValueEur)}")
                         }
@@ -996,66 +1095,45 @@ private fun CollectionContentTabSwitcher(
     sealedCount: Int,
     onSelectTab: (CollectionContentTab) -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = AmoledBlack,
-        border = BorderStroke(1.dp, VaultBorder),
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val tabs = listOf(
-                CollectionContentTab.CARDS to "Karty ($cardsCount)",
-                CollectionContentTab.SEALED to "Sealed ($sealedCount)"
-            )
-            tabs.forEach { (tab, label) ->
-                val selected = selectedTab == tab
+        val tabs = listOf(
+            CollectionContentTab.CARDS to "Karty ($cardsCount)",
+            CollectionContentTab.SEALED to "Produkty ($sealedCount)"
+        )
+        tabs.forEach { (tab, label) ->
+            val selected = selectedTab == tab
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (selected) TextPrimary else VaultSurface,
+                border = BorderStroke(1.dp, if (selected) TextPrimary else VaultBorder),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onSelectTab(tab) }
+                    .testTag("collection_tab_${tab.name.lowercase()}")
+            ) {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onSelectTab(tab) }
-                        .testTag("collection_tab_${tab.name.lowercase()}"),
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) VaultSurfaceHighest else androidx.compose.ui.graphics.Color.Transparent,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (selected) TextPrimary.copy(alpha = 0.42f) else androidx.compose.ui.graphics.Color.Transparent
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                         ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .height(40.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                ),
-                                color = if (selected) TextPrimary else TextSecondary,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                        color = if (selected) ObsidianBg else TextPrimary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

@@ -13,14 +13,37 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @JsonClass(generateAdapter = true)
+data class BackupCustomSetDto(
+    val name: String,
+    val language: String = "en"
+)
+
+@JsonClass(generateAdapter = true)
+data class BackupPreferencesDto(
+    val enabledLanguages: List<String> = emptyList(),
+    val eurPlnRate: Double = 4.30,
+    val dailyPriceSnapshotsEnabled: Boolean = true,
+    val hiddenSetIds: List<String> = emptyList(),
+    val customRarityOrder: List<String> = emptyList(),
+    val defaultCollectionSort: String = "DEFAULT",
+    val defaultCollectionSealedSort: String = "DEFAULT",
+    val defaultSetCardsSort: String = "NUMBER",
+    val defaultSetSealedSort: String = "DEFAULT",
+    val hideUnmappedSealed: Boolean = true,
+    val priceMetricMode: String = "AVG"
+)
+
+@JsonClass(generateAdapter = true)
 data class BackupPayloadDto(
-    val schemaVersion: Int = 3,
+    val schemaVersion: Int = 4,
     val app: String = "PokeVault",
     val exportedAt: Long = System.currentTimeMillis(),
     val eurPlnRate: Double = 4.30,
     val items: List<BackupCollectionItemDto> = emptyList(),
     val sealedItems: List<BackupSealedItemDto> = emptyList(),
-    val snapshots: List<BackupSnapshotDto> = emptyList()
+    val snapshots: List<BackupSnapshotDto> = emptyList(),
+    val customSets: List<BackupCustomSetDto> = emptyList(),
+    val preferences: BackupPreferencesDto? = null
 )
 
 @JsonClass(generateAdapter = true)

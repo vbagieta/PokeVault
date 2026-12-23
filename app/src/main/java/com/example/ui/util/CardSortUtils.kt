@@ -95,7 +95,7 @@ object CardSortUtils {
         eurPlnRate: Double,
         aSiblings: List<CardCatalogEntity> = emptyList(),
         bSiblings: List<CardCatalogEntity> = emptyList(),
-        priceType: CardmarketPriceType = CardmarketPriceType.TREND
+        priceType: CardmarketPriceType = CardmarketPriceType.AVG
     ): Int {
         val pa = a.effectiveUnitPricePlnWithFallback(CardVariant.NORMAL, eurPlnRate, aSiblings, priceType).first?.takeIf { it > 0.0 }
         val pb = b.effectiveUnitPricePlnWithFallback(CardVariant.NORMAL, eurPlnRate, bSiblings, priceType).first?.takeIf { it > 0.0 }
@@ -112,7 +112,7 @@ object CardSortUtils {
         eurPlnRate: Double,
         aSiblings: List<CardCatalogEntity> = emptyList(),
         bSiblings: List<CardCatalogEntity> = emptyList(),
-        priceType: CardmarketPriceType = CardmarketPriceType.TREND
+        priceType: CardmarketPriceType = CardmarketPriceType.AVG
     ): Int {
         val pa = a.effectiveUnitPricePlnWithFallback(CardVariant.NORMAL, eurPlnRate, aSiblings, priceType).first?.takeIf { it > 0.0 }
         val pb = b.effectiveUnitPricePlnWithFallback(CardVariant.NORMAL, eurPlnRate, bSiblings, priceType).first?.takeIf { it > 0.0 }

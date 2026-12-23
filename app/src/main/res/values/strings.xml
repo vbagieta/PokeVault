@@ -12,7 +12,7 @@
     <string name="portfolio_cards_total">Egzemplarze</string>
     <string name="portfolio_unique_cards">Unikalne</string>
     <string name="empty_vault_title">Twój skarbiec jest pusty</string>
-    <string name="empty_vault_subtitle">Dodaj pierwszą kartę Pokémon w zakładce Sety lub przez skaner na żywo.</string>
+    <string name="empty_vault_subtitle">Dodaj pierwszą kartę Pokémon w zakładce sety.</string>
     <string name="action_open_scanner">Skanuj kartę</string>
 
     <!-- Skaner -->

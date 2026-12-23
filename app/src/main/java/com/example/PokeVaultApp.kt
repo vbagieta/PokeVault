@@ -9,6 +9,7 @@ import com.example.data.local.PokeVaultDatabase
 import com.example.data.local.VaultPreferences
 import com.example.data.remote.CardmarketPriceGuideClient
 import com.example.data.remote.CardmarketPriceSyncJobService
+import com.example.data.remote.RemoteCatalogManager
 import com.example.data.repository.BackupManager
 import com.example.data.repository.PokeVaultRepository
 import com.example.data.source.DatabaseZipImporter
@@ -23,6 +24,7 @@ class AppContainer(application: Application) {
     private val database: PokeVaultDatabase = PokeVaultDatabase.getInstance(application)
     private val preferences: VaultPreferences = VaultPreferences(application)
     private val backupManager: BackupManager = BackupManager(moshi)
+    val remoteCatalogManager: RemoteCatalogManager = RemoteCatalogManager(moshi)
     private val cardmarketPriceClient: CardmarketPriceGuideClient = CardmarketPriceGuideClient(moshi)
     private val zipImporter: DatabaseZipImporter = DatabaseZipImporter(
         moshi = moshi,

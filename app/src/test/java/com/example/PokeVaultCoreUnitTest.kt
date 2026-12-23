@@ -341,4 +341,224 @@ class PokeVaultCoreUnitTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun scannerMatcher_handlesFuzzyOcrAndVisualHashFallback() {
+        val bulbasaur = CardCatalogEntity(
+            cardId = "ME01-001",
+            setId = "ME01",
+            setName = "ME01: Mega Evolution",
+            localId = "001",
+            setCardCount = 132,
+            displayNumber = "001/132",
+            name = "Bulbasaur",
+            rarity = "Common",
+            imageUrl = null,
+            language = "en"
+        )
+        val pikachuJp = CardCatalogEntity(
+            cardId = "SP-214",
+            setId = "S-P",
+            setName = "S-P Promos",
+            localId = "214",
+            setCardCount = 0,
+            displayNumber = "214/S-P",
+            name = "ピカチュウ",
+            rarity = "Promo",
+            imageUrl = null,
+            language = "ja"
+        )
+        val charizard = CardCatalogEntity(
+            cardId = "ME01-006",
+            setId = "ME01",
+            setName = "ME01: Mega Evolution",
+            localId = "006",
+            setCardCount = 132,
+            displayNumber = "006/132",
+            name = "Charizard ex",
+            rarity = "Double Rare",
+            imageUrl = null,
+            language = "en"
+        )
+
+        val catalog = listOf(bulbasaur, pikachuJp, charizard)
+        val hashes = listOf(
+            com.example.data.local.CardVisualHashEntity("ME01-001", "en", 0x1111111111111111L, 0x1111111111111111L, 0x0F0F0F0F0F0F0F0FL),
+            com.example.data.local.CardVisualHashEntity("SP-214", "ja", 0x2222222222222222L, 0x2222222222222222L, 0x3333333333333333L),
+            com.example.data.local.CardVisualHashEntity("ME01-006", "en", -1L, -1L, -1L)
+        )
+
+        // 1. OCR confusion O01/I32 + name + matching visual hash -> confident single match
+        val res1 = com.example.scanner.CardScannerMatcher.match(
+            rawBottomText = "O01/I32",
+            rawTopText = "BASIC Bulbasaur HP 70",
+            fingerprint = com.example.scanner.VisualFingerprint(0x1111111111111111L, 0x1111111111111111L, 0x0F0F0F0F0F0F0F0FL),
+            catalogCards = catalog,
+            visualHashes = hashes
+        )
+        assertTrue(res1.isConfidentSingleMatch)
+        assertEquals("ME01-001", res1.topMatches.first().card.cardId)
+
+        // 2. JP card with garbled Latin name but clear 214/S-P number -> matches JP card
+        val res2 = com.example.scanner.CardScannerMatcher.match(
+            rawBottomText = "214/S-P",
+            rawTopText = "???",
+            fingerprint = com.example.scanner.VisualFingerprint(0x2222222222222222L, 0x2222222222222222L, 0x3333333333333333L),
+            catalogCards = catalog,
+            visualHashes = hashes
+        )
+        assertEquals("SP-214", res2.topMatches.first().card.cardId)
+
+        // 3. Empty OCR -> exact visual dHash fallback still finds Charizard
+        val res3 = com.example.scanner.CardScannerMatcher.match(
+            rawBottomText = "",
+            rawTopText = "",
+            fingerprint = com.example.scanner.VisualFingerprint(-1L, -1L, -1L),
+            catalogCards = catalog,
+            visualHashes = hashes
+        )
+        assertEquals("ME01-006", res3.topMatches.first().card.cardId)
+
+        // 4. Random non-card photo (no OCR + unrelated hash) -> must return NO matches!
+        val res4 = com.example.scanner.CardScannerMatcher.match(
+            rawBottomText = "living room chair",
+            rawTopText = "table lamp",
+            fingerprint = com.example.scanner.VisualFingerprint(0x00FF00FF00FF00FFL, 0x0F0F0000FFFF0000L, 0x123456789ABCDEF0L),
+            catalogCards = catalog,
+            visualHashes = hashes
+        )
+        assertTrue(res4.topMatches.isEmpty())
+
+        // 5. Stage 1 / Stage 2 / Basic / Evolves from headers must be skipped to find real Pokémon name
+        val stageCandidates = com.example.scanner.CardScannerMatcher.extractNameCandidates(
+            "STAGE 2\nEvolves from Charmeleon\nCharizard ex HP 330"
+        )
+        assertEquals(listOf("Charizard ex"), stageCandidates)
+
+        val basicCandidates = com.example.scanner.CardScannerMatcher.extractNameCandidates(
+            "BASIC\nBulbasaur 70 HP\nSTAGE I HP120 Pikachu"
+        )
+        assertTrue(basicCandidates.containsAll(listOf("Bulbasaur", "Pikachu")))
+
+        // 6. Real card where OCR reads Pokémon name cleanly even if number & visual hash miss -> still matches!
+        val resNameOnly = com.example.scanner.CardScannerMatcher.match(
+            rawBottomText = "",
+            rawTopText = "STAGE 2\nCharizard ex HP 330",
+            fingerprint = null,
+            catalogCards = catalog,
+            visualHashes = emptyList()
+        )
+        assertTrue(resNameOnly.topMatches.isNotEmpty())
+        assertEquals("ME01-006", resNameOnly.topMatches.first().card.cardId)
+
+        // 7. SWSHXXX and standalone promo number (049) parsing & matching
+        val swshPromo = CardCatalogEntity(
+            cardId = "SWSHP-203",
+            setId = "SWSHP",
+            setName = "SWSH Black Star Promos",
+            localId = "SWSH203",
+            setCardCount = 0,
+            displayNumber = "SWSH203",
+            name = "Eevee V",
+            rarity = "Promo",
+            imageUrl = null,
+            language = "en"
+        )
+        val barePromo = CardCatalogEntity(
+            cardId = "WOTC-049",
+            setId = "WOTCP",
+            setName = "Wizards Black Star Promos",
+            localId = "049",
+            setCardCount = 0,
+            displayNumber = "49",
+            name = "Snorlax",
+            rarity = "Promo",
+            imageUrl = null,
+            language = "en"
+        )
+        val promoCatalog = catalog + listOf(swshPromo, barePromo)
+
+        val resSwsh = com.example.scanner.CardScannerMatcher.match(
+            rawBottomText = "SWSH 2O3",
+            rawTopText = "",
+            fingerprint = null,
+            catalogCards = promoCatalog,
+            visualHashes = emptyList()
+        )
+        assertEquals("SWSHP-203", resSwsh.topMatches.first().card.cardId)
+
+        val resBarePromo = com.example.scanner.CardScannerMatcher.match(
+            rawBottomText = "©2024 Pokémon  049",
+            rawTopText = "BASIC Snorlax HP 150",
+            fingerprint = null,
+            catalogCards = promoCatalog,
+            visualHashes = emptyList()
+        )
+        assertEquals("WOTC-049", resBarePromo.topMatches.first().card.cardId)
+
+        // 8. Prefixed promo in DB ("SVP 049") when OCR only catches bare "049" (stamp missed) + multi-line name
+        val svpPromo = CardCatalogEntity(
+            cardId = "SVP-049",
+            setId = "SVP",
+            setName = "SV Black Star Promos",
+            localId = "SVP 049",
+            setCardCount = 0,
+            displayNumber = "SVP 049",
+            name = "Mega Gardevoir ex",
+            rarity = "Promo",
+            imageUrl = null,
+            language = "en"
+        )
+        val resSvpBare = com.example.scanner.CardScannerMatcher.match(
+            rawBottomText = "©2025 Pokémon 049",
+            rawTopText = "STAGE 2\nMega\nGardevoir ex HP 310",
+            fingerprint = null,
+            catalogCards = promoCatalog + svpPromo,
+            visualHashes = emptyList()
+        )
+        assertEquals("SVP-049", resSvpBare.topMatches.first().card.cardId)
+    }
+
+    @Test
+    fun resolveModuleIdConflicts_preservesBothConflictingSets() {
+        val jpSet = com.example.data.local.SetEntity(
+            setId = "SV10",
+            name = "The Glory of Team Rocket",
+            language = "ja",
+            apiSetId = "SV10"
+        )
+        val jpCard = CardCatalogEntity(
+            cardId = "SV10-001",
+            setId = "SV10",
+            setName = "The Glory of Team Rocket",
+            localId = "001",
+            setCardCount = 98,
+            displayNumber = "001/098",
+            name = "Team Rocket's Tarountula",
+            rarity = "Common",
+            imageUrl = null,
+            language = "ja",
+            apiCardId = "SV10-001"
+        )
+        val jpCatalog = com.example.data.source.ParsedModuleCatalog(
+            moduleId = "SV_JP",
+            eraLabel = "Scarlet & Violet (JP)",
+            builtAt = "",
+            schemaVersion = "1.0.0",
+            sets = listOf(jpSet),
+            cards = listOf(jpCard),
+            sealedProducts = emptyList(),
+            extractedImagesCount = 0
+        )
+
+        val resolved = com.example.data.source.DatabaseZipImporter.resolveModuleIdConflicts(
+            parsed = jpCatalog,
+            otherModuleSetIds = setOf("SV10")
+        )
+        assertEquals("SV_JP_SV10", resolved.sets.first().setId)
+        assertEquals("SV10", resolved.sets.first().apiSetId)
+        assertEquals("The Glory of Team Rocket", resolved.sets.first().name)
+        assertEquals("SV_JP_SV10__SV10-001", resolved.cards.first().cardId)
+        assertEquals("SV_JP_SV10", resolved.cards.first().setId)
+    }
 }

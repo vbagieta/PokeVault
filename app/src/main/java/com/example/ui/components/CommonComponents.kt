@@ -1,8 +1,53 @@
 package com.example.ui.components
 
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.unit.lerp as lerpDp
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -58,12 +103,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -97,6 +147,9 @@ import com.example.domain.model.sortedPrintVariants
 import com.example.domain.model.symbolImageUrl
 import com.example.domain.model.thumbnailImageUrl
 import com.example.ui.theme.CyanAccent
+import com.example.ui.theme.LiquidGlassBase
+import com.example.ui.theme.LiquidGlassRimBrush
+import com.example.ui.theme.LiquidGlassSpecularBrush
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.TabularNumberStyle
 import com.example.ui.theme.TextMuted
@@ -109,6 +162,7 @@ import com.example.ui.theme.VaultSurface
 import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultSurfaceHighest
 import com.example.ui.util.SetImageColorExtractor
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 object Routes {
@@ -116,6 +170,7 @@ object Routes {
     const val SETS = "sets"
     const val CHART = "chart"
     const val SETTINGS = "settings"
+    const val SCANNER = "scanner"
 }
 
 data class NavBarItem(
@@ -152,74 +207,624 @@ val mainNavItems = listOf(
 
 @Composable
 fun FloatingVaultNavBar(
-    currentRoute: String?,
-    onNavigate: (String) -> Unit,
+    indicatorPositionProvider: () -> Float,
+    selectedIndex: Int,
+    onSelectIndex: (Int) -> Unit,
+    onDragPosition: (Float) -> Unit = {},
+    isCollapsed: Boolean = false,
+    onExpandFromCollapse: () -> Unit = {},
+    isSetDetailOpen: Boolean = false,
+    onAddCustomClick: () -> Unit = {},
+    onScannerClick: () -> Unit = {},
+    isSearchOpen: Boolean = false,
+    allowSearchFocus: Boolean = true,
+    searchQuery: String = "",
+    searchPlaceholder: String = "Szukaj…",
+    onSearchToggle: () -> Unit = {},
+    onSearchAutoClose: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit = {},
+    onSearchSubmit: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val latestOnSelect by rememberUpdatedState(onSelectIndex)
+    val latestOnDrag by rememberUpdatedState(onDragPosition)
+    val latestSelected by rememberUpdatedState(selectedIndex)
+    val latestShowCollapsed by rememberUpdatedState(isCollapsed && !isSearchOpen)
+    val latestIsSearchOpen by rememberUpdatedState(isSearchOpen)
+    val latestIsSetDetailOpen by rememberUpdatedState(isSetDetailOpen)
+    val latestOnSearchAutoClose by rememberUpdatedState(onSearchAutoClose)
+    val latestIndicatorProvider by rememberUpdatedState(indicatorPositionProvider)
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
+    val showCollapsed = isCollapsed && !isSearchOpen
+
+    val pillSize = 56.dp
+    val doublePillWidth = 104.dp
+    val pillGap = 8.dp
+    val pillShape = RoundedCornerShape(32.dp)
+    val pillSizePx = with(density) { pillSize.toPx() }
+    val doublePillWidthPx = with(density) { doublePillWidth.toPx() }
+    val pillGapPx = with(density) { pillGap.toPx() }
+    val innerPadPx = with(density) { 4.dp.toPx() }
+    val itemCount = mainNavItems.size
+
+    val crispDecelerate = remember { androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f) }
+
+    // Smoothly morph right pill between [Scanner | Search] (1f) and [Search] (0f) when entering/leaving a set
+    val setDetailExtraAnim = remember { Animatable(if (isSetDetailOpen) 0f else 1f) }
+    LaunchedEffect(isSetDetailOpen) {
+        setDetailExtraAnim.animateTo(
+            targetValue = if (isSetDetailOpen) 0f else 1f,
+            animationSpec = tween(durationMillis = 190, easing = crispDecelerate)
+        )
+    }
+
+    // Single Animatable read ONLY in layout/draw/graphicsLayer phases -> ZERO recompositions per frame!
+    val collapseAnim = remember { Animatable(if (showCollapsed) 1f else 0f) }
+    LaunchedEffect(showCollapsed) {
+        collapseAnim.animateTo(
+            targetValue = if (showCollapsed) 1f else 0f,
+            animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing)
+        )
+    }
+
+    val navInsets = WindowInsets.navigationBars
+    val imeInsets = WindowInsets.ime
+
+    // Keep BasicTextField mounted while closing so Android plays the smooth IME hide animation
+    // without aborting InputConnection mid-flight (fixes keyboard stutter & rapid reopen jump!)
+    var showSearchContent by remember { mutableStateOf(isSearchOpen) }
+    var closedByIme by remember { mutableStateOf(false) }
+    val searchAnim = remember { Animatable(if (isSearchOpen) 1f else 0f) }
+
+    // Start morphing back into the navbar the VERY MOMENT the keyboard begins sliding down,
+    // while ignoring dying tails of a previous hide animation so fresh opens never get auto-closed!
+    val minRealImePx = with(density) { 120.dp.toPx() }.toInt()
+    val imeHideDeltaPx = with(density) { 24.dp.toPx() }.toInt()
+    LaunchedEffect(isSearchOpen) {
+        if (!isSearchOpen) return@LaunchedEffect
+        val openedAtMs = android.os.SystemClock.uptimeMillis()
+        var imeSeenFullyOpen = false
+        var maxImeBottom = 0
+        androidx.compose.runtime.snapshotFlow {
+            imeInsets.getBottom(density)
+        }.collect { imeBottom ->
+            val elapsedMs = android.os.SystemClock.uptimeMillis() - openedAtMs
+            if (imeBottom >= minRealImePx && elapsedMs >= 80L) {
+                imeSeenFullyOpen = true
+                if (imeBottom > maxImeBottom) {
+                    maxImeBottom = imeBottom
+                }
+            }
+            if (imeSeenFullyOpen &&
+                latestIsSearchOpen &&
+                (imeBottom == 0 || (elapsedMs >= 200L && imeBottom < maxImeBottom - imeHideDeltaPx))
+            ) {
+                closedByIme = true
+                latestOnSearchAutoClose()
+            }
+        }
+    }
+
+    LaunchedEffect(isSearchOpen) {
+        if (isSearchOpen) {
+            closedByIme = false
+            if (!showSearchContent) {
+                searchAnim.snapTo(0f)
+                showSearchContent = true
+            }
+            val animJob = launch {
+                searchAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 160, easing = crispDecelerate)
+                )
+            }
+            if (allowSearchFocus) {
+                androidx.compose.runtime.withFrameNanos { }
+                runCatching { focusRequester.requestFocus() }
+                keyboardController?.show()
+            }
+            animJob.join()
+        } else if (showSearchContent) {
+            // If Android is NOT already hiding the keyboard, trigger hide once
+            if (!closedByIme) {
+                keyboardController?.hide()
+            }
+            closedByIme = false
+            // Visually morph cleanly back into the navbar right away (in lockstep with IME)
+            searchAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 150, easing = crispDecelerate)
+            )
+            // Keep BasicTextField silently mounted until Android finishes sliding the keyboard all the way down
+            // so we NEVER abort the OS IME hide animation mid-flight!
+            // IMPORTANT: Use Flow.first() — throwing CancellationException would cancel the whole LaunchedEffect!
+            kotlinx.coroutines.withTimeoutOrNull(350L) {
+                androidx.compose.runtime.snapshotFlow {
+                    imeInsets.getBottom(density)
+                }.first { it == 0 }
+            }
+            focusManager.clearFocus()
+            showSearchContent = false
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
+            // GPU-only vertical offset above keyboard (static nav padding, zero parent re-layout on IME open/close)
+            .windowInsetsPadding(navInsets)
+            .graphicsLayer {
+                val navBottom = navInsets.getBottom(this)
+                val imeBottom = imeInsets.getBottom(this)
+                val extraIme = (imeBottom - navBottom).coerceAtLeast(0)
+                translationY = -extraIme.toFloat()
+            }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
+        BoxWithConstraints(
             modifier = Modifier
                 .widthIn(max = 520.dp)
-                .fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            color = VaultSurface.copy(alpha = 0.95f),
-            border = BorderStroke(1.dp, VaultBorder),
-            tonalElevation = 6.dp,
-            shadowElevation = 14.dp
+                .fillMaxWidth()
+                .height(pillSize)
         ) {
-            Row(
+            val totalWidthPx = with(density) { maxWidth.toPx() }
+
+            // Helper computing right pill visibility:
+            // - Collection (0f) & Sets (1f): 1f
+            // - Chart (2f): 0f (NO magnifying glass on Chart!)
+            // - While search input is open: 0f
+            fun computeRightPillVis(): Float {
+                val pos = latestIndicatorProvider().coerceIn(0f, (itemCount - 1).toFloat())
+                val pageVis = (2f - pos).coerceIn(0f, 1f)
+                return pageVis * (1f - searchAnim.value)
+            }
+
+            // Contextual extra action (+ on Collection, Scanner on Sets overview)
+            // Morphs to 0 on Chart (2f) OR inside a Set detail screen
+            fun computeExtraActionVis(): Float {
+                val pos = latestIndicatorProvider().coerceIn(0f, (itemCount - 1).toFloat())
+                val pageExtra = (2f - pos).coerceIn(0f, 1f)
+                return pageExtra * setDetailExtraAnim.value
+            }
+
+            fun computeRightPillWidthPx(): Float {
+                val extra = computeExtraActionVis()
+                return pillSizePx + (doublePillWidthPx - pillSizePx) * extra
+            }
+
+            // Main pill expands smoothly to full width when on Chart OR when search input is open
+            fun computeMainWidthPx(): Float {
+                val pos = latestIndicatorProvider().coerceIn(0f, (itemCount - 1).toFloat())
+                val pageVis = (2f - pos).coerceIn(0f, 1f)
+                val sf = searchAnim.value
+                val rightW = computeRightPillWidthPx()
+                val rightOccupied = (rightW + pillGapPx) * pageVis
+                val expandedMain = (totalWidthPx - rightOccupied).coerceAtLeast(pillSizePx)
+                val normalWidth = expandedMain + (pillSizePx - expandedMain) * collapseAnim.value
+                return normalWidth + (totalWidthPx - normalWidth) * sf
+            }
+
+            // Main Liquid Glass pill anchored to the LEFT edge
+            // Width is updated in Modifier.layout (NO recomposition, NO shadow rebuild!)
+            // Absorbs taps across its entire rounded area so cards behind it are never clicked
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                    .align(Alignment.CenterStart)
+                    .layout { measurable, _ ->
+                        val w = computeMainWidthPx().roundToInt().coerceAtLeast(pillSizePx.roundToInt())
+                        val h = pillSizePx.roundToInt()
+                        val placeable = measurable.measure(Constraints.fixed(w, h))
+                        layout(w, h) {
+                            placeable.placeRelative(0, 0)
+                        }
+                    }
+                    .clip(pillShape)
+                    .background(LiquidGlassBase)
+                    .background(LiquidGlassSpecularBrush)
+                    .border(1.dp, LiquidGlassRimBrush, pillShape)
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
             ) {
-                mainNavItems.forEach { item ->
-                    val selected = currentRoute == item.route
-                    val contentColor = if (selected) ObsidianBg else TextSecondary
+                // Keep tabs mounted during close crossfade (!isSearchOpen) so they glide right in
+                // with zero empty-glass delay and zero pop when showSearchContent becomes false!
+                if (!isSearchOpen) {
+                    // Layer A: Expanded navigation tabs + GPU-translated white sliding capsule
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(
-                                if (selected) TextPrimary else Color.Transparent
+                            .fillMaxSize()
+                            .padding(4.dp)
+                            .graphicsLayer {
+                                val cf = collapseAnim.value
+                                val sf = searchAnim.value
+                                alpha = ((1f - cf * 2.2f) * (1f - sf * 1.45f)).coerceIn(0f, 1f)
+                                val s = 1f - (0.06f * cf) - (0.04f * sf)
+                                scaleX = s
+                                scaleY = s
+                            }
+                            .pointerInput(Unit) {
+                                var draggingLastIdx = -1
+                                var lastFrac = latestSelected.toFloat()
+                                var dragAllowed = false
+                                fun updateDrag(x: Float) {
+                                    val w = size.width.coerceAtLeast(1)
+                                    val slotW = w.toFloat() / itemCount.toFloat()
+                                    val frac = ((x - slotW / 2f) / slotW).coerceIn(0f, (itemCount - 1).toFloat())
+                                    lastFrac = frac
+                                    latestOnDrag(frac)
+                                    val idx = frac.roundToInt().coerceIn(0, mainNavItems.lastIndex)
+                                    if (idx != draggingLastIdx) {
+                                        draggingLastIdx = idx
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        dragAllowed = !latestShowCollapsed && !latestIsSearchOpen
+                                        if (!dragAllowed) return@detectHorizontalDragGestures
+                                        draggingLastIdx = latestSelected
+                                        updateDrag(offset.x)
+                                    },
+                                    onHorizontalDrag = { change, _ ->
+                                        if (!dragAllowed) return@detectHorizontalDragGestures
+                                        change.consume()
+                                        updateDrag(change.position.x)
+                                    },
+                                    onDragEnd = {
+                                        if (!dragAllowed) return@detectHorizontalDragGestures
+                                        val idx = lastFrac.roundToInt().coerceIn(0, mainNavItems.lastIndex)
+                                        latestOnSelect(idx)
+                                        draggingLastIdx = -1
+                                        dragAllowed = false
+                                    },
+                                    onDragCancel = {
+                                        if (!dragAllowed) return@detectHorizontalDragGestures
+                                        latestOnSelect(latestSelected)
+                                        draggingLastIdx = -1
+                                        dragAllowed = false
+                                    }
+                                )
+                            }
+                            .drawBehind {
+                                val pos = latestIndicatorProvider().coerceIn(0f, (itemCount - 1).toFloat())
+                                val slotW = size.width / itemCount.toFloat()
+                                val inset = 1.dp.toPx()
+                                val pillW = (slotW - inset * 2f).coerceAtLeast(0f)
+                                val pillH = (size.height - inset * 2f).coerceAtLeast(0f)
+                                val radius = 26.dp.toPx()
+                                drawRoundRect(
+                                    color = Color.White,
+                                    topLeft = Offset(pos * slotW + inset, inset),
+                                    size = Size(pillW, pillH),
+                                    cornerRadius = CornerRadius(radius, radius)
+                                )
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            mainNavItems.forEachIndexed { idx, item ->
+                                val isSelected = idx == selectedIndex
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(26.dp))
+                                        .clickable(enabled = !showCollapsed) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            latestOnSelect(idx)
+                                        }
+                                        .testTag(item.testTag),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = item.label,
+                                        tint = if (isSelected) ObsidianBg else TextSecondary,
+                                        modifier = Modifier.size(23.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Layer B: Collapsed single active-tab icon button on the LEFT (never shown while searching)
+                    val activeItem = mainNavItems.getOrElse(selectedIndex) { mainNavItems.first() }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .graphicsLayer {
+                                val a = (((collapseAnim.value - 0.35f) / 0.65f) * (1f - searchAnim.value * 2.5f)).coerceIn(0f, 1f)
+                                alpha = a
+                                val s = 0.80f + (0.20f * a)
+                                scaleX = s
+                                scaleY = s
+                            }
+                            .then(
+                                if (showCollapsed) {
+                                    Modifier.clickable(onClick = onExpandFromCollapse)
+                                } else {
+                                    Modifier
+                                }
                             )
-                            .clickable { onNavigate(item.route) }
-                            .minimumInteractiveComponentSize()
-                            .padding(vertical = 8.dp, horizontal = 4.dp)
-                            .testTag(item.testTag),
+                            .testTag("nav_bar_expand_button"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        Icon(
+                            imageVector = activeItem.selectedIcon,
+                            contentDescription = "Rozwiń nawigację",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                if (showSearchContent) {
+                    // Layer C: Clean inline search input with text clear "X" (hidden on back gesture)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 16.dp, end = 8.dp)
+                            .graphicsLayer {
+                                val a = ((searchAnim.value - 0.12f) / 0.88f).coerceIn(0f, 1f)
+                                alpha = a
+                                translationY = (1f - a) * 4.dp.toPx()
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            Icon(
-                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                contentDescription = item.label,
-                                tint = contentColor,
-                                modifier = Modifier.size(20.dp)
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = searchPlaceholder,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = onSearchQueryChange,
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = TextPrimary),
+                                cursorBrush = SolidColor(TextPrimary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester)
+                                    .testTag("floating_search_input")
                             )
-                            Text(
-                                text = item.label,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 10.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                ),
-                                color = contentColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onSearchQueryChange("") },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("floating_search_clear_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Clear,
+                                    contentDescription = "Wyczyść tekst",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.width(8.dp))
                         }
                     }
                 }
             }
+
+            // Right Liquid Glass action pill:
+            // - Collection (page 0): [ + | 🔍 ]
+            // - Sets overview (page 1, no set open): [ Scanner | 🔍 ]
+            // - Set detail (page 1, set open): [ 🔍 ] circle
+            // - Chart (page 2): HIDDEN (no magnifying glass on Chart!)
+            // Kept composed while closing search so it fades/scales smoothly into its final target slot
+            // simultaneously as the search pill contracts (ZERO pop after IME hides!).
+            val isRightPillVisiblePage = selectedIndex != 2
+            val canClickRightPill = isRightPillVisiblePage && !isSearchOpen && !showSearchContent
+            val hasExtraActionHere = canClickRightPill && (selectedIndex == 0 || (selectedIndex == 1 && !isSetDetailOpen))
+            val latestOnAddCustom by rememberUpdatedState(onAddCustomClick)
+            val latestOnScanner by rememberUpdatedState(onScannerClick)
+            val latestOnSearchToggle by rememberUpdatedState(onSearchToggle)
+            if (isRightPillVisiblePage) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset {
+                            IntOffset((computeMainWidthPx() + pillGapPx).roundToInt(), 0)
+                        }
+                        .layout { measurable, _ ->
+                            val w = computeRightPillWidthPx().roundToInt().coerceAtLeast(pillSizePx.roundToInt())
+                            val h = pillSizePx.roundToInt()
+                            val placeable = measurable.measure(Constraints.fixed(w, h))
+                            layout(w, h) {
+                                placeable.placeRelative(0, 0)
+                            }
+                        }
+                        .graphicsLayer {
+                            val rightVis = computeRightPillVis()
+                            alpha = rightVis
+                            val s = 0.80f + (0.20f * rightVis)
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .clip(pillShape)
+                        .background(LiquidGlassBase)
+                        .background(LiquidGlassSpecularBrush)
+                        .border(1.dp, LiquidGlassRimBrush, pillShape)
+                        .then(
+                            if (canClickRightPill) {
+                                Modifier.clickable(
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {}
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
+                    // Contextual left slot: Add (+) on Collection, Scanner on Sets overview
+                    if (selectedIndex == 0 || (selectedIndex == 1 && !isSetDetailOpen)) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 4.dp)
+                                .size(width = 48.dp, height = 48.dp)
+                                .clip(CircleShape)
+                                .graphicsLayer {
+                                    val extra = computeExtraActionVis()
+                                    alpha = extra
+                                    val s = 0.72f + (0.28f * extra)
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                                .then(
+                                    if (hasExtraActionHere) {
+                                        Modifier.clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (latestSelected == 0) {
+                                                latestOnAddCustom()
+                                            } else if (latestSelected == 1 && !latestIsSetDetailOpen) {
+                                                latestOnScanner()
+                                            }
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .testTag(if (selectedIndex == 0) "nav_add_custom_button" else "nav_scanner_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = "Dodaj własną kartę",
+                                tint = TextPrimary,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer {
+                                        val pos = latestIndicatorProvider().coerceIn(0f, 2f)
+                                        val a = (1f - pos).coerceIn(0f, 1f)
+                                        alpha = a
+                                        val s = 0.75f + (0.25f * a)
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                            )
+                            Icon(
+                                imageVector = VaultIcons.Scanner,
+                                contentDescription = "Skaner kart",
+                                tint = TextPrimary,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .graphicsLayer {
+                                        val pos = latestIndicatorProvider().coerceIn(0f, 2f)
+                                        val a = (pos.coerceIn(0f, 1f) * (1f - (pos - 1f).coerceIn(0f, 1f))) * setDetailExtraAnim.value
+                                        alpha = a
+                                        val s = 0.75f + (0.25f * a)
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                            )
+                        }
+                    }
+
+                    // Right slot (pinned to right edge): Search magnifying glass
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 4.dp)
+                            .size(width = 48.dp, height = 48.dp)
+                            .clip(CircleShape)
+                            .then(
+                                if (canClickRightPill) {
+                                    Modifier.clickable {
+                                        latestOnSearchToggle()
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .testTag("nav_search_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "Szukaj",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ReportLazyGridScrollCollapse(
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    onCollapsedChanged: (Boolean) -> Unit
+) {
+    val latestCallback by rememberUpdatedState(onCollapsedChanged)
+    LaunchedEffect(gridState) {
+        var lastIndex = gridState.firstVisibleItemIndex
+        var lastOffset = gridState.firstVisibleItemScrollOffset
+        androidx.compose.runtime.snapshotFlow {
+            gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+        }.collect { (idx, off) ->
+            if (idx == 0 && off < 24) {
+                latestCallback(false)
+            } else if (idx > lastIndex || (idx == lastIndex && off > lastOffset + 12)) {
+                latestCallback(true)
+            } else if (idx < lastIndex || (idx == lastIndex && off < lastOffset - 12)) {
+                latestCallback(false)
+            }
+            lastIndex = idx
+            lastOffset = off
+        }
+    }
+}
+
+@Composable
+fun ReportScrollStateCollapse(
+    scrollState: androidx.compose.foundation.ScrollState,
+    onCollapsedChanged: (Boolean) -> Unit
+) {
+    val latestCallback by rememberUpdatedState(onCollapsedChanged)
+    LaunchedEffect(scrollState) {
+        var lastValue = scrollState.value
+        androidx.compose.runtime.snapshotFlow { scrollState.value }.collect { value ->
+            if (value < 24) {
+                latestCallback(false)
+            } else if (value > lastValue + 12) {
+                latestCallback(true)
+            } else if (value < lastValue - 12) {
+                latestCallback(false)
+            }
+            lastValue = value
         }
     }
 }
@@ -936,7 +1541,7 @@ fun AddOrEditCardSheet(
                         )
                     }
                 }
-                if (!card.hasReverse) {
+                if (!activeCard.hasReverse) {
                     Text(
                         text = "Wariant Reverse Holo nie występuje dla tej karty w katalogu kart.",
                         style = MaterialTheme.typography.bodySmall,
@@ -1100,7 +1705,7 @@ fun AddOrEditCardSheet(
 fun AddOrEditSealedSheet(
     sealed: SealedProductEntity,
     initialEntry: SealedCollectionItemEntity? = null,
-    title: String = if (initialEntry == null) "Dodaj Sealed do kolekcji" else "Edytuj produkt Sealed",
+    title: String = if (initialEntry == null) "Dodaj produkt do kolekcji" else "Edytuj produkt",
     showLanguageBadge: Boolean = true,
     onDismiss: () -> Unit,
     onConfirm: (condition: CardCondition, quantity: Int, purchasePricePln: Double) -> Unit

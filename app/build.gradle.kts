@@ -8,7 +8,7 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
-val appVersionName = "1.0.0"
+val appVersionName = "1.11.3"
 
 base {
   archivesName.set("PokeVault-$appVersionName")
@@ -22,7 +22,7 @@ android {
     applicationId = "com.aistudio.pokevault.kzxmpq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 10000
+    versionCode = 11103
     versionName = appVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

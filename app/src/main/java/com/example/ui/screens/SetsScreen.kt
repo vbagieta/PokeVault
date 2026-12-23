@@ -1,10 +1,20 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import kotlin.coroutines.cancellation.CancellationException
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,6 +71,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +83,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -101,6 +113,7 @@ import com.example.ui.components.AmoledBlack
 import com.example.ui.components.AmoledNeutralFallback
 import com.example.ui.components.CardArtwork
 import com.example.ui.components.CardLanguageTabRow
+import com.example.ui.components.ReportLazyGridScrollCollapse
 import com.example.ui.components.SealedArtwork
 import com.example.ui.components.SetCardDetailSheet
 import com.example.ui.components.SetIconBadge
@@ -128,29 +141,87 @@ import com.example.ui.util.SetImageColorExtractor
 fun SetsScreen(
     viewModel: SetsViewModel,
     resetTrigger: Int = 0,
+    closeSetTrigger: Int = 0,
+    externalSearchQuery: String = "",
+    onScrollCollapsedChanged: (Boolean) -> Unit = {},
+    onSetDetailOpenChanged: (Boolean) -> Unit = {},
+    onNavigateToScanner: () -> Unit,
     onNavigateToSettings: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val selectedSet = state.selectedSet
     val setsListState = rememberLazyGridState()
 
-    LaunchedEffect(resetTrigger) {
-        if (resetTrigger > 0) {
+    LaunchedEffect(selectedSet != null) {
+        onSetDetailOpenChanged(selectedSet != null)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onSetDetailOpenChanged(false) }
+    }
+    LaunchedEffect(externalSearchQuery) {
+        viewModel.updateSetsQuery(externalSearchQuery)
+    }
+    LaunchedEffect(closeSetTrigger) {
+        if (closeSetTrigger > 0) {
             viewModel.closeSet()
         }
     }
-
-    BackHandler(enabled = selectedSet != null) {
-        viewModel.closeSet()
+    LaunchedEffect(resetTrigger) {
+        if (resetTrigger > 0) {
+            viewModel.closeSet()
+            viewModel.updateSetsQuery("")
+            viewModel.setLanguageFilter(CollectionLanguageFilter.ALL)
+            viewModel.selectSetListFilter(SetListFilter.ALL)
+            viewModel.setSetListSort(SetListSort.NEWEST)
+            viewModel.setCardSearchSort(CardSearchSort.DEFAULT)
+            setsListState.scrollToItem(0)
+        }
     }
 
-    Column(
+    val predictiveBackProgress = remember(selectedSet?.set?.setId) { Animatable(0f) }
+    PredictiveBackHandler(enabled = selectedSet != null) { progressFlow ->
+        try {
+            progressFlow.collect { backEvent ->
+                predictiveBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+            }
+            predictiveBackProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+            )
+            viewModel.closeSet()
+        } catch (_: CancellationException) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                predictiveBackProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = 180,
+                        easing = FastOutSlowInEasing
+                    )
+                )
+            }
+        }
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBg),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .background(ObsidianBg)
     ) {
-        if (selectedSet == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    if (selectedSet != null) {
+                        val p = predictiveBackProgress.value
+                        translationX = -((1f - p) * 28.dp.toPx())
+                        val scale = 0.96f + (0.04f * p)
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                }
+                .background(ObsidianBg),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             VaultTopHeader(
                 title = "Sety",
                 subtitle = "${state.startedSetsCount} rozpoczętych · ${state.completedSetsCount} kompletnych",
@@ -161,10 +232,10 @@ fun SetsScreen(
                 state = state,
                 listState = setsListState,
                 onSelectLanguage = viewModel::setLanguageFilter,
-                onQueryChange = viewModel::updateSetsQuery,
-                onSubmitSearch = viewModel::submitSearch,
                 onSelectFilter = viewModel::selectSetListFilter,
                 onSelectSort = viewModel::setSetListSort,
+                onSelectCardSearchSort = viewModel::setCardSearchSort,
+                onScrollCollapsedChanged = if (selectedSet == null) onScrollCollapsedChanged else { {} },
                 onOpenSet = viewModel::openSet,
                 onOpenSearchedCard = viewModel::openCardDetail,
                 onAddSearchedCard = viewModel::startAddCard,
@@ -175,7 +246,29 @@ fun SetsScreen(
                     .widthIn(max = 720.dp)
                     .fillMaxWidth()
             )
-        } else {
+        }
+
+        if (selectedSet != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = (1f - predictiveBackProgress.value) * 0.35f
+                    }
+                    .background(Color.Black)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = predictiveBackProgress.value
+                        translationX = p * size.width
+                        shape = RoundedCornerShape((p * 24f).dp)
+                        clip = p > 0f
+                    }
+                    .background(ObsidianBg),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
             val detailLogoUrl = selectedSet.set.logoImageUrl()
             var detailDominantColor by remember(selectedSet.set.setId, detailLogoUrl) {
                 mutableStateOf(detailLogoUrl?.let { SetImageColorExtractor.getCachedColor(it) })
@@ -208,6 +301,7 @@ fun SetsScreen(
                 SetDetailBody(
                     state = state,
                     selectedSet = selectedSet,
+                    searchQuery = externalSearchQuery,
                     onBack = viewModel::closeSet,
                     onSelectCategory = viewModel::selectDetailCategory,
                     onSelectFilter = viewModel::setCardsFilter,
@@ -216,12 +310,14 @@ fun SetsScreen(
                     onSelectSealedFilter = viewModel::setSealedFilter,
                     onCardClick = viewModel::openCardDetail,
                     onSealedClick = viewModel::openSealedDetail,
+                    onScrollCollapsedChanged = onScrollCollapsedChanged,
                     onDominantColor = { extracted -> detailDominantColor = extracted },
                     modifier = Modifier
                         .fillMaxHeight()
                         .widthIn(max = 720.dp)
                         .fillMaxWidth()
                 )
+            }
             }
         }
     }
@@ -333,10 +429,10 @@ private fun SetsOverviewBody(
     state: SetsUiState,
     listState: LazyGridState,
     onSelectLanguage: (CollectionLanguageFilter) -> Unit,
-    onQueryChange: (String) -> Unit,
-    onSubmitSearch: () -> Unit,
     onSelectFilter: (SetListFilter) -> Unit,
     onSelectSort: (SetListSort) -> Unit,
+    onSelectCardSearchSort: (CardSearchSort) -> Unit,
+    onScrollCollapsedChanged: (Boolean) -> Unit = {},
     onOpenSet: (String) -> Unit,
     onOpenSearchedCard: (CardCatalogEntity) -> Unit,
     onAddSearchedCard: (CardCatalogEntity) -> Unit,
@@ -344,16 +440,8 @@ private fun SetsOverviewBody(
     onAddSearchedSealed: (SealedProductEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
     val trimmedQuery = state.setsQuery.trim()
     val hasSearchQuery = trimmedQuery.isNotEmpty()
-    val canSearchAction = hasSearchQuery
-    val submitUnifiedSearch: () -> Unit = {
-        onSubmitSearch()
-        focusManager.clearFocus()
-        keyboardController?.hide()
-    }
 
     var filtersExpanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val hasActiveFilter = state.setListFilter != SetListFilter.ALL ||
@@ -372,60 +460,41 @@ private fun SetsOverviewBody(
         modifier = modifier.padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = state.setsQuery,
-                onValueChange = onQueryChange,
-                placeholder = {
-                    Text(
-                        text = "Szukaj setu, karty, numeru lub sealed…",
-                        color = TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                trailingIcon = {
-                    if (state.setsQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onQueryChange("") },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Clear,
-                                contentDescription = "Wyczyść wyszukiwanie",
-                                tint = TextSecondary
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        if (canSearchAction) {
-                            submitUnifiedSearch()
-                        }
-                    }
-                ),
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = CyanAccent,
-                    unfocusedBorderColor = VaultBorder,
-                    focusedContainerColor = VaultSurface,
-                    unfocusedContainerColor = VaultSurface,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("sets_search_input")
+        val searchGridState = rememberLazyGridState()
+        LaunchedEffect(trimmedQuery) {
+            if (searchGridState.firstVisibleItemIndex > 0 || searchGridState.firstVisibleItemScrollOffset > 0) {
+                searchGridState.scrollToItem(0)
+            }
+            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                listState.scrollToItem(0)
+            }
+        }
+        if (hasSearchQuery) {
+            ReportLazyGridScrollCollapse(
+                gridState = searchGridState,
+                onCollapsedChanged = onScrollCollapsedChanged
+            )
+        } else {
+            ReportLazyGridScrollCollapse(
+                gridState = listState,
+                onCollapsedChanged = onScrollCollapsedChanged
             )
         }
+        val hasScrolledPastSets by remember(state.sets.size, state.cardSearchResults.size, hasSearchQuery) {
+            derivedStateOf {
+                hasSearchQuery &&
+                    state.sets.isNotEmpty() &&
+                    state.cardSearchResults.isNotEmpty() &&
+                    searchGridState.firstVisibleItemIndex >= (1 + state.sets.size)
+            }
+        }
 
+        AnimatedVisibility(
+            visible = !hasScrolledPastSets,
+            enter = expandVertically(animationSpec = tween(180)) + fadeIn(animationSpec = tween(160)),
+            exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(animationSpec = tween(140))
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -433,10 +502,10 @@ private fun SetsOverviewBody(
         ) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = if (hasActiveFilter || filtersExpanded) CyanAccent.copy(alpha = 0.16f) else VaultSurface,
+                color = VaultSurface,
                 border = BorderStroke(
                     1.dp,
-                    if (hasActiveFilter || filtersExpanded) CyanAccent.copy(alpha = 0.55f) else VaultBorder
+                    if (hasActiveFilter || filtersExpanded) TextPrimary else VaultBorder
                 ),
                 modifier = Modifier
                     .weight(1f)
@@ -457,7 +526,7 @@ private fun SetsOverviewBody(
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = if (hasActiveFilter) FontWeight.SemiBold else FontWeight.Medium
                         ),
-                        color = if (hasActiveFilter) CyanAccent else TextPrimary,
+                        color = TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -465,7 +534,7 @@ private fun SetsOverviewBody(
                     Icon(
                         imageVector = if (filtersExpanded) VaultIcons.ExpandLess else VaultIcons.ExpandMore,
                         contentDescription = if (filtersExpanded) "Zwiń filtry" else "Rozwiń filtry",
-                        tint = if (hasActiveFilter || filtersExpanded) CyanAccent else TextSecondary,
+                        tint = if (hasActiveFilter || filtersExpanded) TextPrimary else TextSecondary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -476,8 +545,8 @@ private fun SetsOverviewBody(
             Box {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = if (isCustomSetSort) CyanAccent.copy(alpha = 0.16f) else VaultSurface,
-                    border = BorderStroke(1.dp, if (isCustomSetSort) CyanAccent else VaultBorder),
+                    color = VaultSurface,
+                    border = BorderStroke(1.dp, if (isCustomSetSort) TextPrimary else VaultBorder),
                     modifier = Modifier
                         .height(38.dp)
                         .clip(RoundedCornerShape(10.dp))
@@ -493,7 +562,7 @@ private fun SetsOverviewBody(
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = if (isCustomSetSort) FontWeight.SemiBold else FontWeight.Medium
                             ),
-                            color = if (isCustomSetSort) CyanAccent else TextPrimary,
+                            color = TextPrimary,
                             maxLines = 1
                         )
                     }
@@ -502,6 +571,7 @@ private fun SetsOverviewBody(
                 DropdownMenu(
                     expanded = setSortMenuExpanded,
                     onDismissRequest = { setSortMenuExpanded = false },
+                    offset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
                     containerColor = VaultSurfaceElevated
                 ) {
                     SetListSort.entries.forEach { sortOption ->
@@ -569,12 +639,13 @@ private fun SetsOverviewBody(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                items(CollectionLanguageFilter.entries) { langFilter ->
+                                items(CollectionLanguageFilter.entries.filter { it != CollectionLanguageFilter.ZH }) { langFilter ->
                                     val selected = state.languageFilter == langFilter
                                     val label = when (langFilter) {
                                         CollectionLanguageFilter.ALL -> "Wszystkie"
                                         CollectionLanguageFilter.EN -> "EN"
                                         CollectionLanguageFilter.JA -> "JP"
+                                        CollectionLanguageFilter.ZH -> "ZH"
                                     }
                                     Box(
                                         modifier = Modifier
@@ -662,6 +733,8 @@ private fun SetsOverviewBody(
                 }
             }
         }
+            }
+        }
 
         if (hasSearchQuery) {
             state.searchStatusBanner?.let { banner ->
@@ -698,7 +771,7 @@ private fun SetsOverviewBody(
                             color = TextPrimary
                         )
                         Text(
-                            text = "Wpisz nazwę lub kod setu, nazwę/numer karty albo nazwę produktu Sealed.",
+                            text = "Wpisz nazwę lub kod setu, nazwę/numer karty albo nazwę produktu.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             textAlign = TextAlign.Center
@@ -706,7 +779,6 @@ private fun SetsOverviewBody(
                     }
                 }
             } else {
-                val searchGridState = rememberLazyGridState()
                 var lastSearchSort by remember { mutableStateOf(state.setListSort) }
                 LaunchedEffect(state.setListSort) {
                     if (lastSearchSort != state.setListSort) {
@@ -762,6 +834,61 @@ private fun SetsOverviewBody(
                                     style = MaterialTheme.typography.labelLarge,
                                     color = TextSecondary
                                 )
+
+                                var cardSearchSortExpanded by remember { mutableStateOf(false) }
+                                val isCustomSearchSort = state.cardSearchSort != CardSearchSort.DEFAULT
+                                Box {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = VaultSurface,
+                                        border = BorderStroke(1.dp, if (isCustomSearchSort) TextPrimary else VaultBorder),
+                                        modifier = Modifier
+                                            .height(38.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { cardSearchSortExpanded = true }
+                                            .testTag("card_search_sort_button")
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (isCustomSearchSort) state.cardSearchSort.shortLabel else "Sortuj",
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = if (isCustomSearchSort) FontWeight.SemiBold else FontWeight.Medium
+                                                ),
+                                                color = TextPrimary,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+
+                                    DropdownMenu(
+                                        expanded = cardSearchSortExpanded,
+                                        onDismissRequest = { cardSearchSortExpanded = false },
+                                        offset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
+                                        containerColor = VaultSurfaceElevated
+                                    ) {
+                                        CardSearchSort.entries.forEach { option ->
+                                            val isSelected = state.cardSearchSort == option
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = option.label,
+                                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                                        ),
+                                                        color = if (isSelected) CyanAccent else TextPrimary
+                                                    )
+                                                },
+                                                onClick = {
+                                                    cardSearchSortExpanded = false
+                                                    onSelectCardSearchSort(option)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         items(
@@ -795,7 +922,7 @@ private fun SetsOverviewBody(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Produkty Sealed (${state.sealedSearchResults.size})",
+                                    text = "Produkty (${state.sealedSearchResults.size})",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = TextSecondary
                                 )
@@ -982,152 +1109,56 @@ private fun SetOverviewRow(
     item: SetProgressItem,
     onClick: () -> Unit
 ) {
-    val logoUrl = item.set.logoImageUrl()
-    var dominantColor by remember(item.set.setId, logoUrl) {
-        mutableStateOf(logoUrl?.let { SetImageColorExtractor.getCachedColor(it) })
-    }
-
-    val isWhiteGradientSet = remember(item.set.name, item.set.apiSetId) {
-        val lowerName = item.set.name.lowercase()
-        val lowerCode = item.set.apiSetId.lowercase()
-        lowerName.contains("promo") ||
-            lowerCode.contains("promo") ||
-            lowerCode in setOf("svp", "swshp", "mep", "smp", "xyp", "bwp", "hgp", "dpp", "np", "wp", "sv-p", "s-p", "sm-p", "xy-p", "m-p")
-    }
-
-    val effectiveAccentColor = when {
-        isWhiteGradientSet || logoUrl == null -> Color.White
-        else -> dominantColor
-    }
-    val animatedGlow by animateColorAsState(
-        targetValue = effectiveAccentColor ?: AmoledNeutralFallback,
-        animationSpec = tween(durationMillis = 320),
-        label = "set_tile_glow"
-    )
-
-    val borderColor = VaultBorderSubtle
-
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = AmoledBlack,
-        border = BorderStroke(1.dp, borderColor),
+        color = VaultSurface,
+        border = BorderStroke(1.dp, VaultBorder),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .clickable { onClick() }
             .testTag("set_row_${item.set.setId}")
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .amoledTileGradient(
-                    glowColor = animatedGlow,
-                    hasAccent = effectiveAccentColor != null
-                )
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SetIconBadge(
-                    set = item.set,
-                    width = 92.dp,
-                    height = 46.dp,
-                    onDominantColor = { extracted ->
-                        dominantColor = extracted
-                    }
-                )
-                Text(
-                    text = item.set.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = TextPrimary,
-                    minLines = 2,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
+            SetIconBadge(
+                set = item.set,
+                width = 96.dp,
+                height = 48.dp
+            )
+
+            Text(
+                text = item.set.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = TextPrimary,
+                minLines = 2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (item.targetCount > 0) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val codeLabel = item.set.displaySetCode()
-                    Surface(
-                        shape = RoundedCornerShape(5.dp),
-                        color = Color(0xFF0D0D11),
-                        border = BorderStroke(1.dp, VaultBorderSubtle)
-                    ) {
-                        Text(
-                            text = codeLabel,
-                            style = TabularNumberStyle.copy(
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            color = TextSecondary,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
-                            maxLines = 1
-                        )
-                    }
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (item.isCompleted) {
-                            Icon(
-                                imageVector = VaultIcons.CheckCircle,
-                                contentDescription = "Set ukończony",
-                                tint = ProfitEmerald,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        if (item.targetCount > 0) {
-                            Text(
-                                text = "${item.ownedUniqueCount}/${item.targetCount}",
-                                style = TabularNumberStyle.copy(
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = if (item.isCompleted) ProfitEmerald else TextPrimary
-                            )
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = CyanAccent.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.4f))
-                            ) {
-                                Text(
-                                    text = "Sealed",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = CyanAccent,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (item.targetCount > 0) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        SetProgressBar(
-                            fraction = item.progressFraction,
-                            isCompleted = item.isCompleted,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "${item.progressPercent}%",
-                            style = TabularNumberStyle.copy(fontSize = 11.sp),
-                            color = if (item.isCompleted) ProfitEmerald else TextSecondary
-                        )
-                    }
+                    SetProgressBar(
+                        fraction = item.progressFraction,
+                        isCompleted = item.isCompleted,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "${item.progressPercent}%",
+                        style = TabularNumberStyle.copy(fontSize = 11.sp),
+                        color = if (item.isCompleted) ProfitEmerald else TextSecondary
+                    )
                 }
             }
         }
@@ -1138,6 +1169,7 @@ private fun SetOverviewRow(
 private fun SetDetailBody(
     state: SetsUiState,
     selectedSet: SetProgressItem,
+    searchQuery: String = "",
     onBack: () -> Unit,
     onSelectCategory: (SetDetailCategory) -> Unit,
     onSelectFilter: (SetCardsFilter) -> Unit,
@@ -1146,9 +1178,34 @@ private fun SetDetailBody(
     onSelectSealedFilter: (SetCardsFilter) -> Unit,
     onCardClick: (CardCatalogEntity) -> Unit,
     onSealedClick: (SealedProductEntity) -> Unit,
+    onScrollCollapsedChanged: (Boolean) -> Unit = {},
     onDominantColor: (Color?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val trimmedQuery = searchQuery.trim()
+    val filteredSetCards = remember(state.setCards, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) {
+            state.setCards
+        } else {
+            state.setCards.filter { item ->
+                val c = item.card
+                c.name.contains(trimmedQuery, ignoreCase = true) ||
+                    c.localId.contains(trimmedQuery, ignoreCase = true) ||
+                    c.displayNumber.contains(trimmedQuery, ignoreCase = true) ||
+                    c.normalizedRarityBucket().contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+    }
+    val filteredSetSealed = remember(state.setSealedProducts, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) {
+            state.setSealedProducts
+        } else {
+            state.setSealedProducts.filter { sealed ->
+                sealed.name.contains(trimmedQuery, ignoreCase = true) ||
+                    sealed.setCode.contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+    }
     Column(
         modifier = modifier.padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1161,20 +1218,6 @@ private fun SetDetailBody(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .size(48.dp)
-                    .background(VaultSurface, CircleShape)
-                    .testTag("sets_back_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Wróć do listy setów",
-                    tint = TextPrimary
-                )
-            }
-
             SetIconBadge(
                 set = selectedSet.set,
                 width = 50.dp,
@@ -1193,7 +1236,7 @@ private fun SetDetailBody(
                 val detailCodeLabel = selectedSet.set.displaySetCode()
                 val isSealedOnlySet = state.totalSetCardsLoaded == 0 && state.totalSetSealedLoaded > 0
                 val headerSubtitle = if (isSealedOnlySet) {
-                    "$detailCodeLabel · Produkty Sealed (${state.totalSetSealedLoaded})"
+                    "$detailCodeLabel · Produkty (${state.totalSetSealedLoaded})"
                 } else {
                     "$detailCodeLabel · Zebrano ${selectedSet.ownedUniqueCount}/${selectedSet.targetCount} (${selectedSet.progressPercent}%)"
                 }
@@ -1220,55 +1263,62 @@ private fun SetDetailBody(
         }
 
         if (effectiveCategory == SetDetailCategory.CARDS) {
+            var cardsFiltersExpanded by remember { mutableStateOf(false) }
+            val hasActiveCardsFilter = state.cardsFilter != SetCardsFilter.ALL
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = VaultSurface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasActiveCardsFilter || cardsFiltersExpanded) TextPrimary else VaultBorder
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { cardsFiltersExpanded = !cardsFiltersExpanded }
+                        .testTag("set_cards_filters_toggle")
                 ) {
-                    SetCardsFilter.entries.forEach { filter ->
-                        val selected = state.cardsFilter == filter
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) TextPrimary else VaultSurface,
-                            border = BorderStroke(1.dp, if (selected) TextPrimary else VaultBorder),
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSelectFilter(filter) }
-                                .testTag("set_cards_filter_${filter.name.lowercase()}")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 10.dp)
-                            ) {
-                                Text(
-                                    text = filter.label,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                    ),
-                                    color = if (selected) ObsidianBg else TextSecondary,
-                                    maxLines = 1
-                                )
-                            }
-                        }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (hasActiveCardsFilter) "Filtry · ${state.cardsFilter.label}" else "Filtry",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (hasActiveCardsFilter) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = if (cardsFiltersExpanded) VaultIcons.ExpandLess else VaultIcons.ExpandMore,
+                            contentDescription = if (cardsFiltersExpanded) "Zwiń filtry" else "Rozwiń filtry",
+                            tint = if (hasActiveCardsFilter || cardsFiltersExpanded) TextPrimary else TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
 
                 var sortMenuExpanded by remember { mutableStateOf(false) }
-                val isCustomSort = state.cardsSort != SetCardsSort.NUMBER
+                val isCustomSort = state.cardsSort != state.defaultSetCardsSort
                 Box {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isCustomSort) CyanAccent.copy(alpha = 0.16f) else VaultSurface,
-                        border = BorderStroke(1.dp, if (isCustomSort) CyanAccent else VaultBorder),
+                        color = VaultSurface,
+                        border = BorderStroke(1.dp, if (isCustomSort) TextPrimary else VaultBorder),
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .height(36.dp)
+                            .height(38.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { sortMenuExpanded = true }
                             .testTag("set_cards_sort_button")
@@ -1280,7 +1330,7 @@ private fun SetDetailBody(
                             Text(
                                 text = if (isCustomSort) state.cardsSort.shortLabel else "Sortuj",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (isCustomSort) CyanAccent else TextPrimary,
+                                color = TextPrimary,
                                 maxLines = 1
                             )
                         }
@@ -1289,6 +1339,7 @@ private fun SetDetailBody(
                     DropdownMenu(
                         expanded = sortMenuExpanded,
                         onDismissRequest = { sortMenuExpanded = false },
+                        offset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
                         containerColor = VaultSurfaceElevated
                     ) {
                         SetCardsSort.entries.forEach { sortOption ->
@@ -1314,7 +1365,59 @@ private fun SetDetailBody(
                 }
             }
 
-            if (state.setCards.isEmpty()) {
+            AnimatedVisibility(
+                visible = cardsFiltersExpanded,
+                enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(180)),
+                exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(animationSpec = tween(140))
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = VaultSurface,
+                    border = BorderStroke(1.dp, VaultBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SetCardsFilter.entries.forEach { filter ->
+                            val selected = state.cardsFilter == filter
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) TextPrimary else ObsidianBg.copy(alpha = 0.35f),
+                                border = BorderStroke(1.dp, if (selected) TextPrimary else VaultBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        onSelectFilter(filter)
+                                    }
+                                    .testTag("set_cards_filter_${filter.name.lowercase()}")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                ) {
+                                    Text(
+                                        text = filter.label,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) ObsidianBg else TextPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (filteredSetCards.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -1323,10 +1426,14 @@ private fun SetDetailBody(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = when (state.cardsFilter) {
-                            SetCardsFilter.MISSING -> "Wszystkie karty z tego setu zostały zebrane!"
-                            SetCardsFilter.COLLECTED -> "Nie masz jeszcze żadnych kart z tego setu."
-                            SetCardsFilter.ALL -> "Brak kart w tym secie w lokalnej bazie."
+                        text = if (trimmedQuery.isNotEmpty()) {
+                            "Brak kart pasujących do wyszukiwania."
+                        } else {
+                            when (state.cardsFilter) {
+                                SetCardsFilter.MISSING -> "Wszystkie karty z tego setu zostały zebrane!"
+                                SetCardsFilter.COLLECTED -> "Nie masz jeszcze żadnych kart z tego setu."
+                                SetCardsFilter.ALL -> "Brak kart w tym secie w lokalnej bazie."
+                            }
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
@@ -1334,7 +1441,11 @@ private fun SetDetailBody(
                 }
             } else {
                 val cardsGridState = rememberLazyGridState()
-                LaunchedEffect(state.cardsSort, state.cardsFilter, selectedSet.set.setId) {
+                ReportLazyGridScrollCollapse(
+                    gridState = cardsGridState,
+                    onCollapsedChanged = onScrollCollapsedChanged
+                )
+                LaunchedEffect(state.cardsSort, state.cardsFilter, selectedSet.set.setId, trimmedQuery) {
                     cardsGridState.scrollToItem(0)
                 }
                 LazyVerticalGrid(
@@ -1345,7 +1456,7 @@ private fun SetDetailBody(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    items(state.setCards, key = { it.card.cardId }) { item ->
+                    items(filteredSetCards, key = { it.card.cardId }) { item ->
                         SetChecklistCardItem(
                             item = item,
                             eurPlnRate = state.eurPlnRate,
@@ -1356,54 +1467,61 @@ private fun SetDetailBody(
                 }
             }
         } else {
+            var sealedFiltersExpanded by remember { mutableStateOf(false) }
+            val hasActiveSealedFilter = state.sealedFilter != SetCardsFilter.ALL
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = VaultSurface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasActiveSealedFilter || sealedFiltersExpanded) TextPrimary else VaultBorder
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { sealedFiltersExpanded = !sealedFiltersExpanded }
+                        .testTag("set_sealed_filters_toggle")
                 ) {
-                    SetCardsFilter.entries.forEach { filter ->
-                        val selected = state.sealedFilter == filter
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) TextPrimary else VaultSurface,
-                            border = BorderStroke(1.dp, if (selected) TextPrimary else VaultBorder),
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSelectSealedFilter(filter) }
-                                .testTag("set_sealed_filter_${filter.name.lowercase()}")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 10.dp)
-                            ) {
-                                Text(
-                                    text = filter.label,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                    ),
-                                    color = if (selected) ObsidianBg else TextSecondary,
-                                    maxLines = 1
-                                )
-                            }
-                        }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (hasActiveSealedFilter) "Filtry · ${state.sealedFilter.label}" else "Filtry",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (hasActiveSealedFilter) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = if (sealedFiltersExpanded) VaultIcons.ExpandLess else VaultIcons.ExpandMore,
+                            contentDescription = if (sealedFiltersExpanded) "Zwiń filtry" else "Rozwiń filtry",
+                            tint = if (hasActiveSealedFilter || sealedFiltersExpanded) TextPrimary else TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
                 var sealedSortExpanded by remember { mutableStateOf(false) }
-                val isCustomSealedSort = state.sealedSort != SetSealedSort.DEFAULT
+                val isCustomSealedSort = state.sealedSort != state.defaultSetSealedSort
                 Box {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isCustomSealedSort) CyanAccent.copy(alpha = 0.16f) else VaultSurface,
-                        border = BorderStroke(1.dp, if (isCustomSealedSort) CyanAccent else VaultBorder),
+                        color = VaultSurface,
+                        border = BorderStroke(1.dp, if (isCustomSealedSort) TextPrimary else VaultBorder),
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .height(36.dp)
+                            .height(38.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { sealedSortExpanded = true }
                             .testTag("set_sealed_sort_button")
@@ -1415,7 +1533,7 @@ private fun SetDetailBody(
                             Text(
                                 text = if (isCustomSealedSort) state.sealedSort.shortLabel else "Sortuj",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (isCustomSealedSort) CyanAccent else TextPrimary,
+                                color = TextPrimary,
                                 maxLines = 1
                             )
                         }
@@ -1424,6 +1542,7 @@ private fun SetDetailBody(
                     DropdownMenu(
                         expanded = sealedSortExpanded,
                         onDismissRequest = { sealedSortExpanded = false },
+                        offset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
                         containerColor = VaultSurfaceElevated
                     ) {
                         SetSealedSort.entries.forEach { sortOption ->
@@ -1449,7 +1568,59 @@ private fun SetDetailBody(
                 }
             }
 
-            if (state.setSealedProducts.isEmpty()) {
+            AnimatedVisibility(
+                visible = sealedFiltersExpanded,
+                enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(180)),
+                exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(animationSpec = tween(140))
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = VaultSurface,
+                    border = BorderStroke(1.dp, VaultBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SetCardsFilter.entries.forEach { filter ->
+                            val selected = state.sealedFilter == filter
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) TextPrimary else ObsidianBg.copy(alpha = 0.35f),
+                                border = BorderStroke(1.dp, if (selected) TextPrimary else VaultBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        onSelectSealedFilter(filter)
+                                    }
+                                    .testTag("set_sealed_filter_${filter.name.lowercase()}")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                ) {
+                                    Text(
+                                        text = filter.label,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) ObsidianBg else TextPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (filteredSetSealed.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -1458,7 +1629,11 @@ private fun SetDetailBody(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Brak produktów Sealed w tym secie w lokalnej bazie.",
+                        text = if (trimmedQuery.isNotEmpty()) {
+                            "Brak produktów pasujących do wyszukiwania."
+                        } else {
+                            "Brak produktów w tym secie w lokalnej bazie."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
                         textAlign = TextAlign.Center
@@ -1466,7 +1641,11 @@ private fun SetDetailBody(
                 }
             } else {
                 val sealedGridState = rememberLazyGridState()
-                LaunchedEffect(state.sealedSort, state.sealedFilter, selectedSet.set.setId) {
+                ReportLazyGridScrollCollapse(
+                    gridState = sealedGridState,
+                    onCollapsedChanged = onScrollCollapsedChanged
+                )
+                LaunchedEffect(state.sealedSort, state.sealedFilter, selectedSet.set.setId, trimmedQuery) {
                     sealedGridState.scrollToItem(0)
                 }
                 LazyVerticalGrid(
@@ -1477,7 +1656,7 @@ private fun SetDetailBody(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    items(state.setSealedProducts, key = { it.sealedId }) { sealed ->
+                    items(filteredSetSealed, key = { it.sealedId }) { sealed ->
                         val ownedQty = state.ownedSealedById[sealed.sealedId]?.totalQuantity ?: 0
                         SetSealedGridItem(
                             sealed = sealed,
@@ -1500,66 +1679,45 @@ private fun SetDetailCategorySwitcher(
     sealedCount: Int,
     onSelectCategory: (SetDetailCategory) -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = AmoledBlack,
-        border = BorderStroke(1.dp, VaultBorder),
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val tabs = listOf(
-                SetDetailCategory.CARDS to "Karty ($cardsCount)",
-                SetDetailCategory.SEALED to "Sealed ($sealedCount)"
-            )
-            tabs.forEach { (category, label) ->
-                val selected = selectedCategory == category
+        val tabs = listOf(
+            SetDetailCategory.CARDS to "Karty ($cardsCount)",
+            SetDetailCategory.SEALED to "Produkty ($sealedCount)"
+        )
+        tabs.forEach { (category, label) ->
+            val selected = selectedCategory == category
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (selected) TextPrimary else VaultSurface,
+                border = BorderStroke(1.dp, if (selected) TextPrimary else VaultBorder),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onSelectCategory(category) }
+                    .testTag("set_category_${category.name.lowercase()}")
+            ) {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onSelectCategory(category) }
-                        .testTag("set_category_${category.name.lowercase()}"),
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) VaultSurfaceHighest else Color.Transparent,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (selected) TextPrimary.copy(alpha = 0.42f) else Color.Transparent
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                         ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .height(40.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                ),
-                                color = if (selected) TextPrimary else TextSecondary,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                        color = if (selected) ObsidianBg else TextPrimary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -1696,7 +1854,7 @@ private fun SetSealedGridItem(
     sealed: SealedProductEntity,
     ownedQuantity: Int = 0,
     eurPlnRate: Double = 4.30,
-    priceType: CardmarketPriceType = CardmarketPriceType.TREND,
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG,
     onClick: () -> Unit
 ) {
     val isOwned = ownedQuantity > 0
@@ -1764,7 +1922,7 @@ private fun SetSealedGridItem(
                     maxLines = 1
                 )
                 Text(
-                    text = if (pricePln != null) Formatters.formatPln(pricePln) else "SEALED",
+                    text = if (pricePln != null) Formatters.formatPln(pricePln) else "PRODUKT",
                     style = TabularNumberStyle.copy(
                         fontSize = if (pricePln != null) 11.sp else 9.sp,
                         fontWeight = if (pricePln != null) FontWeight.SemiBold else FontWeight.Normal
@@ -1781,7 +1939,7 @@ private fun SetSealedGridItem(
 private fun SetChecklistCardItem(
     item: SetCardChecklistItem,
     eurPlnRate: Double = 4.30,
-    priceType: CardmarketPriceType = CardmarketPriceType.TREND,
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG,
     onClick: () -> Unit
 ) {
     val card = item.card

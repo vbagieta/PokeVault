@@ -6,6 +6,10 @@ import androidx.room.withTransaction
 import com.example.data.local.CardCatalogDao
 import com.example.data.local.CardCatalogEntity
 import com.example.data.local.CardVisualHashDao
+import com.example.data.local.CardVisualHashEntity
+import com.example.scanner.CardVisualHasher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.example.data.local.CollectionDao
 import com.example.data.local.CollectionItemEntity
 import com.example.data.local.CollectionItemWithCard
@@ -14,8 +18,10 @@ import com.example.data.local.PortfolioSnapshotEntity
 import com.example.data.local.SealedCollectionDao
 import com.example.data.local.SealedCollectionItemEntity
 import com.example.data.local.SealedCollectionItemWithProduct
+import com.example.data.local.CustomSetEntry
 import com.example.data.local.SealedProductDao
 import com.example.data.local.SealedProductEntity
+import com.example.data.local.SetCatalogCountTuple
 import com.example.data.local.SetDao
 import com.example.data.local.SetEntity
 import com.example.data.local.SetOwnedCountTuple
@@ -88,6 +94,7 @@ class PokeVaultRepository(
     private val database: PokeVaultDatabase? = null
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val hashIndexMutex = Mutex()
 
     private val _emptySpotlightCard = MutableStateFlow<CardCatalogEntity?>(null)
     val emptySpotlightCard: StateFlow<CardCatalogEntity?> = _emptySpotlightCard.asStateFlow()
@@ -127,19 +134,22 @@ class PokeVaultRepository(
             repoScope.launch {
                 syncCollectionPricesAndRecordSnapshot(forceAll = true)
             }
+            repoScope.launch {
+                ensureVisualHashesIndexed()
+            }
         }
         return result
     }
 
     suspend fun importModuleZip(
         context: Context,
-        uri: Uri
+        uri: Uri,
+        sha256: String = ""
     ): Result<com.example.data.source.ModuleImportStats> {
         val prevMap = preferences.getSnapshot().installedModules
             .associate { it.moduleId to it.setIds }
         val result = zipImporter.importModuleFromUri(context, uri, prevMap)
         result.onSuccess { stats ->
-            cardVisualHashDao?.clearHashes()
             preferences.upsertInstalledModule(
                 com.example.data.local.InstalledModuleMeta(
                     moduleId = stats.moduleId,
@@ -150,7 +160,8 @@ class PokeVaultRepository(
                     cardsCount = stats.cardsCount,
                     sealedCount = stats.sealedCount,
                     setIds = stats.setIds,
-                    importedAtMillis = stats.importedAtMillis
+                    importedAtMillis = stats.importedAtMillis,
+                    sha256 = sha256
                 )
             )
             _emptySpotlightCard.value = null
@@ -160,8 +171,66 @@ class PokeVaultRepository(
             repoScope.launch {
                 syncCollectionPricesAndRecordSnapshot(forceAll = true)
             }
+            repoScope.launch {
+                ensureVisualHashesIndexed()
+            }
         }
         return result
+    }
+
+    suspend fun ensureVisualHashesIndexed(
+        onProgress: ((done: Int, total: Int) -> Unit)? = null
+    ): Int = withContext(Dispatchers.IO) {
+        val dao = cardVisualHashDao ?: return@withContext 0
+        hashIndexMutex.withLock {
+            val missing = cardCatalogDao.getCardsMissingVisualHashesOnce()
+            if (missing.isEmpty()) return@withLock 0
+            val total = missing.size
+            var indexed = 0
+            val batch = ArrayList<CardVisualHashEntity>(100)
+            for (card in missing) {
+                val fp = CardVisualHasher.hashLocalImageFile(card.imageUrl)
+                if (fp != null) {
+                    batch.add(
+                        CardVisualHashEntity(
+                            cardId = card.cardId,
+                            language = card.language,
+                            artDHash = fp.artDHash,
+                            fullDHash = fp.fullDHash,
+                            colorSignature = fp.colorSignature
+                        )
+                    )
+                }
+                indexed++
+                if (batch.size >= 100) {
+                    dao.upsertHashes(batch.toList())
+                    batch.clear()
+                    onProgress?.invoke(indexed, total)
+                }
+            }
+            if (batch.isNotEmpty()) {
+                dao.upsertHashes(batch)
+            }
+            onProgress?.invoke(total, total)
+            indexed
+        }
+    }
+
+    suspend fun getCardsForScanner(): List<CardCatalogEntity> = withContext(Dispatchers.IO) {
+        val prefs = preferences.getSnapshot()
+        val langs = prefs.enabledApiLanguages
+        val cards = cardCatalogDao.getCardsByLanguagesOnce(langs)
+        if (prefs.hideUnmappedSealed) {
+            cards.filter { it.cardmarketProductId != null && it.cardmarketProductId > 0L }
+        } else {
+            cards
+        }
+    }
+
+    suspend fun getVisualHashesForScanner(): List<CardVisualHashEntity> = withContext(Dispatchers.IO) {
+        val dao = cardVisualHashDao ?: return@withContext emptyList()
+        val prefs = preferences.getSnapshot()
+        dao.getHashesByLanguagesOnce(prefs.enabledApiLanguages)
     }
 
     suspend fun deleteModule(context: Context, moduleId: String) {
@@ -233,7 +302,11 @@ class PokeVaultRepository(
         sets.filter { PhysicalSetFilter.isPhysicalSet(it) && !it.language.lowercase().startsWith("zh") }
     }
 
-    fun observeSetOwnedCounts(): Flow<List<SetOwnedCountTuple>> = collectionDao.observeSetOwnedCounts()
+    fun observeSetOwnedCounts(hideUnmapped: Boolean = false): Flow<List<SetOwnedCountTuple>> =
+        collectionDao.observeSetOwnedCounts(hideUnmapped)
+
+    fun observeSetCatalogCounts(hideUnmapped: Boolean = false): Flow<List<SetCatalogCountTuple>> =
+        cardCatalogDao.observeSetCatalogCounts(hideUnmapped)
 
     fun observeCardsInSet(setId: String): Flow<List<CardCatalogEntity>> = cardCatalogDao.observeCardsBySetId(setId)
 
@@ -284,14 +357,22 @@ class PokeVaultRepository(
 
     fun observeGroupedCollection(): Flow<List<GroupedCollectionCard>> {
         return collectionDao.observeCollectionWithCards().map { items ->
-            buildGroupedCards(items.filterNot { it.card.language.lowercase().startsWith("zh") })
+            buildGroupedCards(
+                items.filterNot {
+                    !it.card.cardId.startsWith("custom_") && it.card.language.lowercase().startsWith("zh")
+                }
+            )
         }
     }
 
     fun observeGroupedSealedCollection(): Flow<List<GroupedCollectionSealed>> {
         val dao = sealedCollectionDao ?: return flowOf(emptyList())
         return dao.observeSealedCollectionWithProducts().map { items ->
-            buildGroupedSealed(items.filterNot { it.sealed.language.lowercase().startsWith("zh") })
+            buildGroupedSealed(
+                items.filterNot {
+                    !it.sealed.sealedId.startsWith("custom_sealed_") && it.sealed.language.lowercase().startsWith("zh")
+                }
+            )
         }
     }
 
@@ -303,10 +384,14 @@ class PokeVaultRepository(
             preferences.prefsFlow.map { it.eurPlnRate to it.priceMetricMode }.distinctUntilChanged()
         ) { cardItems, sealedItems, (eurPlnRate, priceMetricMode) ->
             val priceType = runCatching { CardmarketPriceType.valueOf(priceMetricMode) }
-                .getOrDefault(CardmarketPriceType.TREND)
+                .getOrDefault(CardmarketPriceType.AVG)
             buildPortfolioSummary(
-                items = cardItems.filterNot { it.card.language.lowercase().startsWith("zh") },
-                sealedItems = sealedItems.filterNot { it.sealed.language.lowercase().startsWith("zh") },
+                items = cardItems.filterNot {
+                    !it.card.cardId.startsWith("custom_") && it.card.language.lowercase().startsWith("zh")
+                },
+                sealedItems = sealedItems.filterNot {
+                    !it.sealed.sealedId.startsWith("custom_sealed_") && it.sealed.language.lowercase().startsWith("zh")
+                },
                 eurPlnRate = eurPlnRate,
                 priceType = priceType
             )
@@ -552,9 +637,22 @@ class PokeVaultRepository(
             val prefs = preferences.getSnapshot()
             if (!prefs.databaseImported) return
             healOwnedCardsMetadataFromCatalog()
+
+            val zone = java.time.ZoneId.systemDefault()
+            val nowZdt = java.time.ZonedDateTime.now(zone)
             val now = System.currentTimeMillis()
-            val minIntervalMs = 6L * 60L * 60L * 1000L
-            if (prefs.lastPriceSyncAtMillis > 0L && (now - prefs.lastPriceSyncAtMillis) < minIntervalMs) {
+
+            // Determine current twice-daily window (morning: 06:00-17:59, evening: 18:00-05:59)
+            val isEveningWindow = nowZdt.hour >= 18 || nowZdt.hour < 6
+            val windowDate = if (nowZdt.hour < 6) nowZdt.toLocalDate().minusDays(1) else nowZdt.toLocalDate()
+            val windowStart = windowDate
+                .atTime(if (isEveningWindow) 18 else 6, 0)
+                .atZone(zone)
+                .toInstant()
+                .toEpochMilli()
+
+            // If we already synced inside the current morning/evening window, skip.
+            if (prefs.lastPriceSyncAtMillis >= windowStart) {
                 return
             }
             syncCollectionPricesAndRecordSnapshot(forceAll = false)
@@ -682,8 +780,35 @@ class PokeVaultRepository(
         preferences.setDefaultCollectionSort(sortName)
     }
 
+    suspend fun setDefaultCollectionSealedSort(sortName: String) {
+        preferences.setDefaultCollectionSealedSort(sortName)
+    }
+
+    suspend fun setDefaultSetCardsSort(sortName: String) {
+        preferences.setDefaultSetCardsSort(sortName)
+    }
+
+    suspend fun setDefaultSetSealedSort(sortName: String) {
+        preferences.setDefaultSetSealedSort(sortName)
+    }
+
+    suspend fun setHideUnmappedSealed(hide: Boolean) {
+        preferences.setHideUnmappedSealed(hide)
+    }
+
+    suspend fun addCustomSet(name: String, language: String = "en") {
+        preferences.addCustomSet(name, language)
+    }
+
+    suspend fun removeCustomSet(name: String) {
+        preferences.removeCustomSet(name)
+    }
+
     suspend fun setPriceMetricMode(modeName: String) {
         preferences.setPriceMetricMode(modeName)
+        withContext(Dispatchers.IO) {
+            recordTodaySnapshot()
+        }
     }
 
     fun observeDistinctRarities(): Flow<List<String>> = cardCatalogDao.observeDistinctRarities()
@@ -809,6 +934,286 @@ class PokeVaultRepository(
         }
     }
 
+    suspend fun addCustomCardToCollection(
+        context: Context,
+        name: String,
+        setName: String,
+        number: String,
+        imageUri: Uri?,
+        cardmarketId: Long?,
+        manualPricePln: Double?,
+        purchasePricePln: Double?,
+        language: String = "en",
+        variant: CardVariant = CardVariant.NORMAL,
+        rarity: String = "Custom"
+    ): Result<CardCatalogEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanName = name.trim()
+            require(cleanName.isNotEmpty()) { "Podaj nazwę karty." }
+            val cleanSetName = setName.trim().ifEmpty { "Custom" }
+            val cleanNumber = number.trim()
+            val cleanLang = when (language.trim().lowercase()) {
+                "jp", "ja", "japanese" -> "ja"
+                "zh", "cn", "chinese" -> "zh"
+                else -> "en"
+            }
+            val cleanRarity = rarity.trim().ifEmpty { "Custom" }
+
+            val cardId = "custom_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}"
+            val savedImagePath = imageUri?.let { uri ->
+                saveCustomCardImage(context, cardId, uri)
+            }
+
+            val numberParts = DatabaseZipImporter.parseCardNumber(cleanNumber, 0)
+            val entity = CardCatalogEntity(
+                cardId = cardId,
+                setId = "CUSTOM",
+                setName = cleanSetName,
+                localId = numberParts.localId,
+                setCardCount = numberParts.setCardCount,
+                displayNumber = numberParts.displayNumber,
+                name = cleanName,
+                rarity = cleanRarity,
+                category = "Pokemon",
+                imageUrl = savedImagePath,
+                hasNormal = true,
+                hasHolo = true,
+                hasReverse = true,
+                hasFirstEdition = false,
+                manualPricePln = manualPricePln?.takeIf { it > 0.0 },
+                language = cleanLang,
+                apiCardId = cardId,
+                cardmarketProductId = cardmarketId?.takeIf { it > 0L }
+            )
+
+            cardCatalogDao.upsertCards(listOf(entity))
+            collectionDao.insertItem(
+                CollectionItemEntity(
+                    cardId = entity.cardId,
+                    variant = variant.name,
+                    condition = CardCondition.NM.name,
+                    quantity = 1,
+                    purchasePricePln = (purchasePricePln ?: 0.0).coerceAtLeast(0.0),
+                    addedAt = System.currentTimeMillis()
+                )
+            )
+
+            val finalEntity = if (entity.cardmarketProductId != null) {
+                runCatching { refreshPriceForCard(entity, force = true) }.getOrDefault(entity)
+            } else {
+                entity
+            }
+            recordTodaySnapshot()
+            finalEntity
+        }
+    }
+
+    suspend fun addCustomProductToCollection(
+        context: Context,
+        name: String,
+        setName: String,
+        imageUri: Uri?,
+        cardmarketId: Long?,
+        manualPricePln: Double?,
+        purchasePricePln: Double?,
+        language: String = "en"
+    ): Result<SealedProductEntity> = withContext(Dispatchers.IO) {
+        val dao = sealedCollectionDao ?: return@withContext Result.failure(
+            IllegalStateException("Brak dostępu do bazy produktów.")
+        )
+        runCatching {
+            val cleanName = name.trim()
+            require(cleanName.isNotEmpty()) { "Podaj nazwę produktu." }
+            val cleanSetName = setName.trim().ifEmpty { "Custom" }
+            val cleanLang = when (language.trim().lowercase()) {
+                "jp", "ja", "japanese" -> "ja"
+                "zh", "cn", "chinese" -> "zh"
+                else -> "en"
+            }
+
+            val sealedId = "custom_sealed_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}"
+            val savedImagePath = imageUri?.let { uri ->
+                saveCustomCardImage(context, sealedId, uri)
+            }
+
+            val entity = SealedProductEntity(
+                sealedId = sealedId,
+                setId = "CUSTOM",
+                setName = cleanSetName,
+                setCode = "CUSTOM",
+                name = cleanName,
+                imageUrl = savedImagePath,
+                language = cleanLang,
+                cardmarketProductId = cardmarketId?.takeIf { it > 0L },
+                manualPricePln = manualPricePln?.takeIf { it > 0.0 }
+            )
+
+            sealedProductDao.upsertSealedProduct(entity)
+            dao.insertItem(
+                SealedCollectionItemEntity(
+                    sealedId = entity.sealedId,
+                    quantity = 1,
+                    purchasePricePln = (purchasePricePln ?: 0.0).coerceAtLeast(0.0),
+                    addedAt = System.currentTimeMillis()
+                )
+            )
+
+            val finalEntity = if (entity.cardmarketProductId != null) {
+                runCatching { refreshPriceForSealed(entity, force = true) }.getOrDefault(entity)
+            } else {
+                entity
+            }
+            recordTodaySnapshot()
+            finalEntity
+        }
+    }
+
+    suspend fun updateCustomCard(
+        context: Context,
+        existingCard: CardCatalogEntity,
+        name: String,
+        setName: String,
+        number: String,
+        imageUri: Uri?,
+        cardmarketId: Long?,
+        manualPricePln: Double?,
+        language: String,
+        rarity: String
+    ): Result<CardCatalogEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanName = name.trim()
+            require(cleanName.isNotEmpty()) { "Podaj nazwę karty." }
+            val cleanSetName = setName.trim().ifEmpty { "Custom" }
+            val cleanNumber = number.trim()
+            val cleanLang = when (language.trim().lowercase()) {
+                "jp", "ja", "japanese" -> "ja"
+                "zh", "cn", "chinese" -> "zh"
+                else -> "en"
+            }
+            val cleanRarity = rarity.trim().ifEmpty { "Custom" }
+            val savedImagePath = imageUri?.let { uri ->
+                saveCustomCardImage(context, existingCard.cardId, uri)
+            } ?: existingCard.imageUrl
+            val numberParts = DatabaseZipImporter.parseCardNumber(cleanNumber, 0)
+
+            val updated = existingCard.copy(
+                name = cleanName,
+                setName = cleanSetName,
+                localId = numberParts.localId,
+                setCardCount = numberParts.setCardCount,
+                displayNumber = numberParts.displayNumber,
+                rarity = cleanRarity,
+                imageUrl = savedImagePath,
+                language = cleanLang,
+                cardmarketProductId = cardmarketId?.takeIf { it > 0L },
+                manualPricePln = manualPricePln?.takeIf { it > 0.0 }
+            )
+            cardCatalogDao.upsertCards(listOf(updated))
+            val finalEntity = if (updated.cardmarketProductId != null && updated.cardmarketProductId != existingCard.cardmarketProductId) {
+                runCatching { refreshPriceForCard(updated, force = true) }.getOrDefault(updated)
+            } else {
+                updated
+            }
+            recordTodaySnapshot()
+            finalEntity
+        }
+    }
+
+    suspend fun updateCustomProduct(
+        context: Context,
+        existingSealed: SealedProductEntity,
+        name: String,
+        setName: String,
+        imageUri: Uri?,
+        cardmarketId: Long?,
+        manualPricePln: Double?,
+        language: String
+    ): Result<SealedProductEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanName = name.trim()
+            require(cleanName.isNotEmpty()) { "Podaj nazwę produktu." }
+            val cleanSetName = setName.trim().ifEmpty { "Custom" }
+            val cleanLang = when (language.trim().lowercase()) {
+                "jp", "ja", "japanese" -> "ja"
+                "zh", "cn", "chinese" -> "zh"
+                else -> "en"
+            }
+            val savedImagePath = imageUri?.let { uri ->
+                saveCustomCardImage(context, existingSealed.sealedId, uri)
+            } ?: existingSealed.imageUrl
+
+            val updated = existingSealed.copy(
+                name = cleanName,
+                setName = cleanSetName,
+                imageUrl = savedImagePath,
+                language = cleanLang,
+                cardmarketProductId = cardmarketId?.takeIf { it > 0L },
+                manualPricePln = manualPricePln?.takeIf { it > 0.0 }
+            )
+            sealedProductDao.upsertSealedProduct(updated)
+            val finalEntity = if (updated.cardmarketProductId != null && updated.cardmarketProductId != existingSealed.cardmarketProductId) {
+                runCatching { refreshPriceForSealed(updated, force = true) }.getOrDefault(updated)
+            } else {
+                updated
+            }
+            recordTodaySnapshot()
+            finalEntity
+        }
+    }
+
+    suspend fun updateCustomSet(
+        oldName: String,
+        newName: String,
+        newLanguage: String
+    ) = withContext(Dispatchers.IO) {
+        val cleanOld = oldName.trim()
+        val cleanNew = newName.trim()
+        if (cleanOld.isEmpty() || cleanNew.isEmpty()) return@withContext
+        val cleanLang = when (newLanguage.trim().lowercase()) {
+            "jp", "ja", "japanese" -> "ja"
+            "zh", "cn", "chinese" -> "zh"
+            else -> "en"
+        }
+        preferences.updateCustomSet(cleanOld, cleanNew, cleanLang)
+        cardCatalogDao.updateCustomCardsSetMeta(cleanOld, cleanNew, cleanLang)
+        sealedProductDao.updateCustomSealedSetMeta(cleanOld, cleanNew, cleanLang)
+    }
+
+    suspend fun deleteSnapshot(dateKey: String) = withContext(Dispatchers.IO) {
+        snapshotDao.deleteSnapshotByDateKey(dateKey)
+    }
+
+    private fun saveCustomCardImage(context: Context, cardId: String, uri: Uri): String? {
+        return runCatching {
+            val dir = java.io.File(context.filesDir, "custom_cards").apply { mkdirs() }
+            val outFile = java.io.File(dir, "$cardId.jpg")
+            val rawBitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+                android.graphics.BitmapFactory.decodeStream(stream)
+            } ?: return@runCatching null
+
+            val maxDim = 1200
+            val scaled = if (rawBitmap.width > maxDim || rawBitmap.height > maxDim) {
+                val ratio = minOf(maxDim.toFloat() / rawBitmap.width, maxDim.toFloat() / rawBitmap.height)
+                val w = (rawBitmap.width * ratio).toInt().coerceAtLeast(1)
+                val h = (rawBitmap.height * ratio).toInt().coerceAtLeast(1)
+                val s = android.graphics.Bitmap.createScaledBitmap(rawBitmap, w, h, true)
+                if (s !== rawBitmap) rawBitmap.recycle()
+                s
+            } else {
+                rawBitmap
+            }
+
+            try {
+                outFile.outputStream().use { fos ->
+                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, fos)
+                }
+            } finally {
+                scaled.recycle()
+            }
+            outFile.absolutePath
+        }.getOrNull()
+    }
+
     suspend fun clearCollection() {
         withContext(Dispatchers.IO) {
             collectionDao.clearCollection()
@@ -819,29 +1224,21 @@ class PokeVaultRepository(
         }
     }
 
-    suspend fun deleteLocalDatabase(context: Context) {
-        withContext(Dispatchers.IO) {
-            setDao.clearSets()
-            cardCatalogDao.clearCatalog()
-            sealedProductDao?.clearSealedProducts()
-            cardVisualHashDao?.clearHashes()
-            zipImporter.clearImportedMedia(context)
-            _emptySpotlightCard.value = null
-            preferences.clearDatabaseImported()
-        }
-    }
-
     suspend fun exportBackupToUri(context: Context, uri: Uri): Result<Int> {
         return withContext(Dispatchers.IO) {
             val prefs = preferences.getSnapshot()
             val items = collectionDao.getCollectionWithCardsOnce()
-                .filterNot { it.card.language.lowercase().startsWith("zh") }
+                .filterNot {
+                !it.card.cardId.startsWith("custom_") && it.card.language.lowercase().startsWith("zh")
+            }
             val sealedItems = sealedCollectionDao?.getSealedCollectionWithProductsOnce()
                 .orEmpty()
-                .filterNot { it.sealed.language.lowercase().startsWith("zh") }
+                .filterNot {
+                    !it.sealed.sealedId.startsWith("custom_sealed_") && it.sealed.language.lowercase().startsWith("zh")
+                }
             val snapshots = snapshotDao.getAllSnapshotsOnce()
             val payload = BackupPayloadDto(
-                schemaVersion = 3,
+                schemaVersion = 4,
                 exportedAt = System.currentTimeMillis(),
                 eurPlnRate = prefs.eurPlnRate,
                 items = items.map { pair ->
@@ -855,7 +1252,7 @@ class PokeVaultRepository(
                         name = pair.card.name,
                         rarity = pair.card.rarity,
                         category = pair.card.category,
-                        imageUrl = pair.card.imageUrl,
+                        imageUrl = null,
                         hasNormal = pair.card.hasNormal,
                         hasHolo = pair.card.hasHolo,
                         hasReverse = pair.card.hasReverse,
@@ -883,7 +1280,7 @@ class PokeVaultRepository(
                         setName = pair.sealed.setName,
                         setCode = pair.sealed.setCode,
                         name = pair.sealed.name,
-                        imageUrl = pair.sealed.imageUrl,
+                        imageUrl = null,
                         trendEur = pair.sealed.trendEur,
                         avg7Eur = pair.sealed.avg7Eur,
                         lowEur = pair.sealed.lowEur,
@@ -906,7 +1303,23 @@ class PokeVaultRepository(
                         totalCardsCount = s.totalCardsCount,
                         recordedAt = s.recordedAt
                     )
-                }
+                },
+                customSets = prefs.customSets.map { cs ->
+                    BackupCustomSetDto(name = cs.name, language = cs.language)
+                },
+                preferences = BackupPreferencesDto(
+                    enabledLanguages = prefs.enabledLanguages.map { it.name },
+                    eurPlnRate = prefs.eurPlnRate,
+                    dailyPriceSnapshotsEnabled = prefs.dailyPriceSnapshotsEnabled,
+                    hiddenSetIds = prefs.hiddenSetIds.toList(),
+                    customRarityOrder = prefs.customRarityOrder,
+                    defaultCollectionSort = prefs.defaultCollectionSort,
+                    defaultCollectionSealedSort = prefs.defaultCollectionSealedSort,
+                    defaultSetCardsSort = prefs.defaultSetCardsSort,
+                    defaultSetSealedSort = prefs.defaultSetSealedSort,
+                    hideUnmappedSealed = prefs.hideUnmappedSealed,
+                    priceMetricMode = prefs.priceMetricMode
+                )
             )
             val json = backupManager.serialize(payload)
             backupManager.writeToUri(context, uri, json).map { items.size + sealedItems.size }
@@ -923,22 +1336,143 @@ class PokeVaultRepository(
                 sealedCollectionDao?.clearSealedCollection()
                 snapshotDao.clearSnapshots()
             }
-            val validItems = parsed.items.filterNot { it.language.lowercase().startsWith("zh") }
-            val catalogCards = validItems.map { it.toCatalogEntity() }.distinctBy { it.cardId }
-            if (catalogCards.isNotEmpty()) {
-                cardCatalogDao.upsertCards(catalogCards)
+            val validItems = parsed.items.filterNot {
+                !it.cardId.startsWith("custom_") && it.language.lowercase().startsWith("zh")
             }
-            val collectionItems = validItems.map { it.toCollectionEntity() }
+            val existingCardsById = if (validItems.isNotEmpty()) {
+                cardCatalogDao.getCardsByIdsOnce(validItems.map { it.cardId }.distinct())
+                    .associateBy { it.cardId }
+            } else {
+                emptyMap()
+            }
+            val catalogCardsWithPid = if (validItems.any { !it.cardId.startsWith("custom_") }) {
+                cardCatalogDao.getAllCardsWithProductIdOnce()
+            } else {
+                emptyList()
+            }
+            val catalogByPid = catalogCardsWithPid
+                .filter { it.cardmarketProductId != null }
+                .groupBy { it.cardmarketProductId!! }
+            val catalogByLangApiName = catalogCardsWithPid.groupBy {
+                "${it.language.lowercase()}|${it.effectiveApiCardId().lowercase()}|${it.name.trim().lowercase()}"
+            }
+            val catalogByLangSetNumName = catalogCardsWithPid.groupBy {
+                "${it.language.lowercase()}|${it.setName.trim().lowercase()}|${it.localId.trim().trimStart('0').lowercase()}|${it.name.trim().lowercase()}"
+            }
+
+            val resolvedCardIds = HashMap<String, String>()
+            val catalogCardsToUpsert = LinkedHashMap<String, CardCatalogEntity>()
+            for (dto in validItems) {
+                val isCustom = dto.cardId.startsWith("custom_")
+                val exact = existingCardsById[dto.cardId]
+                val matchedCatalog: CardCatalogEntity? = if (isCustom) {
+                    exact
+                } else if (exact != null && !exact.imageUrl.isNullOrBlank()) {
+                    exact
+                } else {
+                    val lang = dto.language.ifBlank { "en" }.lowercase()
+                    val apiId = dto.apiCardId.ifBlank { dto.cardId }.lowercase()
+                    val nameKey = dto.name.trim().lowercase()
+                    val setKey = dto.setName.trim().lowercase()
+                    val numKey = dto.localId.trim().trimStart('0').lowercase()
+                    val byPid = dto.cardmarketProductId?.takeIf { it > 0L }?.let { pid ->
+                        catalogByPid[pid]?.firstOrNull {
+                            it.language.equals(lang, ignoreCase = true) && !it.imageUrl.isNullOrBlank()
+                        } ?: catalogByPid[pid]?.firstOrNull { !it.imageUrl.isNullOrBlank() }
+                    }
+                    byPid
+                        ?: catalogByLangApiName["$lang|$apiId|$nameKey"]?.firstOrNull { !it.imageUrl.isNullOrBlank() }
+                        ?: catalogByLangSetNumName["$lang|$setKey|$numKey|$nameKey"]?.firstOrNull { !it.imageUrl.isNullOrBlank() }
+                        ?: exact
+                }
+
+                if (matchedCatalog != null && !isCustom) {
+                    resolvedCardIds[dto.cardId] = matchedCatalog.cardId
+                    val backupManualPrice = dto.manualPricePln?.takeIf { it > 0.0 }
+                    if (backupManualPrice != null && matchedCatalog.manualPricePln != backupManualPrice) {
+                        catalogCardsToUpsert[matchedCatalog.cardId] = matchedCatalog.copy(manualPricePln = backupManualPrice)
+                    } else if (!catalogCardsToUpsert.containsKey(matchedCatalog.cardId)) {
+                        // Already present in catalog with its real imageUrl — skip re-inserting a ghost copy.
+                    }
+                } else {
+                    val entity = dto.toCatalogEntity()
+                    val keptImage = exact?.imageUrl?.takeIf { it.isNotBlank() } ?: entity.imageUrl
+                    catalogCardsToUpsert[entity.cardId] = entity.copy(imageUrl = keptImage)
+                    resolvedCardIds[dto.cardId] = entity.cardId
+                }
+            }
+            if (catalogCardsToUpsert.isNotEmpty()) {
+                cardCatalogDao.upsertCards(catalogCardsToUpsert.values.toList())
+            }
+            val collectionItems = validItems.map { dto ->
+                val targetId = resolvedCardIds[dto.cardId] ?: dto.cardId
+                dto.toCollectionEntity().copy(cardId = targetId)
+            }.distinctBy { Triple(it.cardId, it.variant, it.addedAt) }
             if (collectionItems.isNotEmpty()) {
                 collectionDao.insertItems(collectionItems)
             }
 
-            val validSealed = parsed.sealedItems.filterNot { it.language.lowercase().startsWith("zh") }
-            val sealedCatalog = validSealed.map { it.toSealedProductEntity() }.distinctBy { it.sealedId }
-            if (sealedCatalog.isNotEmpty()) {
-                sealedProductDao.upsertSealedProducts(sealedCatalog)
+            val validSealed = parsed.sealedItems.filterNot {
+                !it.sealedId.startsWith("custom_sealed_") && it.language.lowercase().startsWith("zh")
             }
-            val sealedCollectionItems = validSealed.map { it.toSealedCollectionEntity() }
+            val existingSealedById = if (validSealed.isNotEmpty()) {
+                sealedProductDao.getSealedByIdsOnce(validSealed.map { it.sealedId }.distinct())
+                    .associateBy { it.sealedId }
+            } else {
+                emptyMap()
+            }
+            val catalogSealedWithPid = if (validSealed.any { !it.sealedId.startsWith("custom_sealed_") }) {
+                sealedProductDao.getAllSealedWithProductIdOnce()
+            } else {
+                emptyList()
+            }
+            val sealedByPid = catalogSealedWithPid
+                .filter { it.cardmarketProductId != null }
+                .groupBy { it.cardmarketProductId!! }
+            val sealedByLangSetName = catalogSealedWithPid.groupBy {
+                "${it.language.lowercase()}|${it.setName.trim().lowercase()}|${it.name.trim().lowercase()}"
+            }
+
+            val resolvedSealedIds = HashMap<String, String>()
+            val sealedCatalogToUpsert = LinkedHashMap<String, SealedProductEntity>()
+            for (dto in validSealed) {
+                val isCustom = dto.sealedId.startsWith("custom_sealed_")
+                val exact = existingSealedById[dto.sealedId]
+                val matchedSealed: SealedProductEntity? = if (isCustom) {
+                    exact
+                } else if (exact != null && !exact.imageUrl.isNullOrBlank()) {
+                    exact
+                } else {
+                    val lang = dto.language.ifBlank { "en" }.lowercase()
+                    val byPid = dto.cardmarketProductId?.takeIf { it > 0L }?.let { pid ->
+                        sealedByPid[pid]?.firstOrNull { !it.imageUrl.isNullOrBlank() }
+                    }
+                    byPid
+                        ?: sealedByLangSetName["$lang|${dto.setName.trim().lowercase()}|${dto.name.trim().lowercase()}"]
+                            ?.firstOrNull { !it.imageUrl.isNullOrBlank() }
+                        ?: exact
+                }
+
+                if (matchedSealed != null && !isCustom) {
+                    resolvedSealedIds[dto.sealedId] = matchedSealed.sealedId
+                    val backupManualPrice = dto.manualPricePln?.takeIf { it > 0.0 }
+                    if (backupManualPrice != null && matchedSealed.manualPricePln != backupManualPrice) {
+                        sealedCatalogToUpsert[matchedSealed.sealedId] = matchedSealed.copy(manualPricePln = backupManualPrice)
+                    }
+                } else {
+                    val entity = dto.toSealedProductEntity()
+                    val keptImage = exact?.imageUrl?.takeIf { it.isNotBlank() } ?: entity.imageUrl
+                    sealedCatalogToUpsert[entity.sealedId] = entity.copy(imageUrl = keptImage)
+                    resolvedSealedIds[dto.sealedId] = entity.sealedId
+                }
+            }
+            if (sealedCatalogToUpsert.isNotEmpty()) {
+                sealedProductDao.upsertSealedProducts(sealedCatalogToUpsert.values.toList())
+            }
+            val sealedCollectionItems = validSealed.map { dto ->
+                val targetId = resolvedSealedIds[dto.sealedId] ?: dto.sealedId
+                dto.toSealedCollectionEntity().copy(sealedId = targetId)
+            }.distinctBy { Triple(it.sealedId, it.condition, it.addedAt) }
             if (sealedCollectionItems.isNotEmpty() && sealedCollectionDao != null) {
                 sealedCollectionItems.forEach { item ->
                     sealedCollectionDao.insertItem(item)
@@ -948,6 +1482,33 @@ class PokeVaultRepository(
             val snapshots = parsed.snapshots.map { it.toEntity() }
             if (snapshots.isNotEmpty()) {
                 snapshotDao.upsertSnapshots(snapshots)
+            }
+
+            val backupPrefs = parsed.preferences
+            val restoredLangs = backupPrefs?.enabledLanguages
+                ?.mapNotNull { token -> runCatching { CardLanguage.valueOf(token.trim()) }.getOrNull() }
+                ?.toSet()
+                ?.takeIf { it.isNotEmpty() }
+            val restoredCustomSets = parsed.customSets.mapNotNull { cs ->
+                val cleanName = cs.name.trim()
+                if (cleanName.isEmpty()) null else CustomSetEntry(cleanName, cs.language)
+            }
+            if (backupPrefs != null || restoredCustomSets.isNotEmpty()) {
+                preferences.restoreFromBackup(
+                    enabledLanguages = restoredLangs,
+                    eurPlnRate = backupPrefs?.eurPlnRate ?: parsed.eurPlnRate,
+                    dailyPriceSnapshotsEnabled = backupPrefs?.dailyPriceSnapshotsEnabled,
+                    hiddenSetIds = backupPrefs?.hiddenSetIds?.toSet(),
+                    customRarityOrder = backupPrefs?.customRarityOrder,
+                    defaultCollectionSort = backupPrefs?.defaultCollectionSort,
+                    defaultCollectionSealedSort = backupPrefs?.defaultCollectionSealedSort,
+                    defaultSetCardsSort = backupPrefs?.defaultSetCardsSort,
+                    defaultSetSealedSort = backupPrefs?.defaultSetSealedSort,
+                    hideUnmappedSealed = backupPrefs?.hideUnmappedSealed,
+                    priceMetricMode = backupPrefs?.priceMetricMode,
+                    customSets = restoredCustomSets,
+                    replaceExisting = replaceExisting
+                )
             }
             healOwnedCardsMetadataFromCatalog()
             recordTodaySnapshot()
@@ -965,17 +1526,24 @@ class PokeVaultRepository(
 
     suspend fun recordTodaySnapshot(overrideRate: Double? = null) {
         val items = collectionDao.getCollectionWithCardsOnce()
-            .filterNot { it.card.language.lowercase().startsWith("zh") }
+            .filterNot {
+                !it.card.cardId.startsWith("custom_") && it.card.language.lowercase().startsWith("zh")
+            }
         val sealedItems = sealedCollectionDao?.getSealedCollectionWithProductsOnce()
-            ?.filterNot { it.sealed.language.lowercase().startsWith("zh") }
+            ?.filterNot {
+                !it.sealed.sealedId.startsWith("custom_sealed_") && it.sealed.language.lowercase().startsWith("zh")
+            }
             .orEmpty()
         if (items.isEmpty() && sealedItems.isEmpty() && snapshotDao.getAllSnapshotsOnce().isEmpty()) {
             return
         }
+        val prefs = preferences.getSnapshot()
         val eurPlnRate = overrideRate
-            ?: preferences.getSnapshot().eurPlnRate.takeIf { it in 2.5..8.0 }
+            ?: prefs.eurPlnRate.takeIf { it in 2.5..8.0 }
             ?: 4.30
-        val summary = buildPortfolioSummary(items, sealedItems, eurPlnRate)
+        val priceType = runCatching { CardmarketPriceType.valueOf(prefs.priceMetricMode) }
+            .getOrDefault(CardmarketPriceType.AVG)
+        val summary = buildPortfolioSummary(items, sealedItems, eurPlnRate, priceType)
         val todayKey = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
         snapshotDao.upsertSnapshot(
             PortfolioSnapshotEntity(
@@ -1030,7 +1598,7 @@ class PokeVaultRepository(
         items: List<CollectionItemWithCard>,
         sealedItems: List<SealedCollectionItemWithProduct> = emptyList(),
         eurPlnRate: Double = 4.30,
-        priceType: CardmarketPriceType = CardmarketPriceType.TREND
+        priceType: CardmarketPriceType = CardmarketPriceType.AVG
     ): PortfolioSummary {
         var totalCopies = 0
         var totalValuePln = 0.0

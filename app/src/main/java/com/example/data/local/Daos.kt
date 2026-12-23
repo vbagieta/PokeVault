@@ -107,6 +107,27 @@ interface CardCatalogDao {
     @Query("SELECT * FROM cards_catalog WHERE cardId = :cardId LIMIT 1")
     suspend fun getCardById(cardId: String): CardCatalogEntity?
 
+    @Query(
+        """
+        SELECT setId AS setId,
+               COUNT(DISTINCT CASE
+                   WHEN displayNumber != '' AND displayNumber != '—' THEN LOWER(TRIM(displayNumber))
+                   WHEN localId != '' THEN LOWER(TRIM(localId))
+                   ELSE cardId
+               END) AS totalCount
+        FROM cards_catalog
+        WHERE :hideUnmapped = 0 OR (cardmarketProductId IS NOT NULL AND cardmarketProductId > 0)
+        GROUP BY setId
+        """
+    )
+    fun observeSetCatalogCounts(hideUnmapped: Boolean = false): Flow<List<SetCatalogCountTuple>>
+
+    @Query("SELECT * FROM cards_catalog WHERE language IN (:languages)")
+    suspend fun getCardsByLanguagesOnce(languages: List<String>): List<CardCatalogEntity>
+
+    @Query("UPDATE cards_catalog SET setName = :newSetName, language = :newLanguage WHERE setId = 'CUSTOM' AND LOWER(setName) = LOWER(:oldSetName)")
+    suspend fun updateCustomCardsSetMeta(oldSetName: String, newSetName: String, newLanguage: String)
+
     @Query("SELECT * FROM cards_catalog WHERE setId = :setId")
     suspend fun getCardsBySetIdOnce(setId: String): List<CardCatalogEntity>
 
@@ -251,6 +272,11 @@ interface CardCatalogDao {
     )
 }
 
+data class SetCatalogCountTuple(
+    val setId: String,
+    val totalCount: Int
+)
+
 data class SetOwnedCountTuple(
     val setId: String,
     val uniqueOwnedCount: Int,
@@ -274,15 +300,17 @@ interface CollectionDao {
         SELECT c.setId AS setId,
                COUNT(DISTINCT CASE
                    WHEN c.displayNumber != '' AND c.displayNumber != '—' THEN LOWER(TRIM(c.displayNumber))
-                   ELSE LOWER(TRIM(c.localId))
+                   WHEN c.localId != '' THEN LOWER(TRIM(c.localId))
+                   ELSE c.cardId
                END) AS uniqueOwnedCount,
                COALESCE(SUM(ci.quantity), 0) AS totalCopies
         FROM collection_items ci
         INNER JOIN cards_catalog c ON c.cardId = ci.cardId
+        WHERE :hideUnmapped = 0 OR (c.cardmarketProductId IS NOT NULL AND c.cardmarketProductId > 0)
         GROUP BY c.setId
         """
     )
-    fun observeSetOwnedCounts(): Flow<List<SetOwnedCountTuple>>
+    fun observeSetOwnedCounts(hideUnmapped: Boolean = false): Flow<List<SetOwnedCountTuple>>
 
     @Transaction
     @Query("SELECT * FROM collection_items")
@@ -324,12 +352,18 @@ interface SnapshotDao {
     @Upsert
     suspend fun upsertSnapshots(snapshots: List<PortfolioSnapshotEntity>)
 
+    @Query("DELETE FROM portfolio_snapshots WHERE dateKey = :dateKey")
+    suspend fun deleteSnapshotByDateKey(dateKey: String)
+
     @Query("DELETE FROM portfolio_snapshots")
     suspend fun clearSnapshots()
 }
 
 @Dao
 interface SealedProductDao {
+    @Query("UPDATE sealed_products SET setName = :newSetName, language = :newLanguage WHERE setId = 'CUSTOM' AND LOWER(setName) = LOWER(:oldSetName)")
+    suspend fun updateCustomSealedSetMeta(oldSetName: String, newSetName: String, newLanguage: String)
+
     @Query("SELECT * FROM sealed_products WHERE setId = :setId ORDER BY name ASC")
     fun observeSealedBySetId(setId: String): Flow<List<SealedProductEntity>>
 

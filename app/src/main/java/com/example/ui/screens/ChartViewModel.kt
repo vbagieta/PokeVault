@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -65,6 +66,14 @@ class ChartViewModel(
 
     fun selectPoint(index: Int?) {
         selectedIndexFlow.value = index
+    }
+
+    fun deleteSnapshot(dateKey: String) {
+        if (dateKey == LocalDate.now().toString()) return
+        viewModelScope.launch {
+            repository.deleteSnapshot(dateKey)
+            selectedIndexFlow.value = null
+        }
     }
 
     private fun filterByRange(points: List<ChartPoint>, range: ChartRange): List<ChartPoint> {

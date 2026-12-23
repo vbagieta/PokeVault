@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.SetEntity
+import com.example.data.remote.RemoteCatalogManager
+import com.example.data.remote.RemoteEraDto
 import com.example.data.repository.PokeVaultRepository
 import com.example.domain.model.CardLanguage
 import com.example.domain.model.CardmarketPriceType
@@ -34,20 +36,42 @@ data class SettingsUiState(
     val rarityHierarchy: List<String> = emptyList(),
     val hasCustomRarityOrder: Boolean = false,
     val defaultCollectionSort: CollectionCardsSort = CollectionCardsSort.DEFAULT,
-    val priceMetricMode: CardmarketPriceType = CardmarketPriceType.TREND,
+    val defaultCollectionSealedSort: CollectionSealedSort = CollectionSealedSort.DEFAULT,
+    val defaultSetCardsSort: SetCardsSort = SetCardsSort.NUMBER,
+    val defaultSetSealedSort: SetSealedSort = SetSealedSort.DEFAULT,
+    val hideUnmappedSealed: Boolean = true,
+    val customSets: List<com.example.data.local.CustomSetEntry> = emptyList(),
+    val priceMetricMode: CardmarketPriceType = CardmarketPriceType.AVG,
     val dailyPriceSnapshotsEnabled: Boolean = true,
     val eurPlnRate: Double = 4.30,
     val lastPriceSyncAtMillis: Long = 0L,
     val statusMessage: String? = null,
-    val isBusy: Boolean = false
+    val isBusy: Boolean = false,
+    val remoteEras: List<RemoteEraDto> = emptyList(),
+    val isLoadingRemoteCatalog: Boolean = false,
+    val remoteCatalogError: String? = null,
+    val downloadingEraId: String? = null,
+    val downloadProgress: Float = 0f,
+    val downloadStatusText: String? = null
+)
+
+private data class RemoteCatalogSlice(
+    val eras: List<RemoteEraDto> = emptyList(),
+    val isLoading: Boolean = false,
+    val error: String? = null,
+    val downloadingEraId: String? = null,
+    val downloadProgress: Float = 0f,
+    val downloadStatusText: String? = null
 )
 
 class SettingsViewModel(
-    private val repository: PokeVaultRepository
+    private val repository: PokeVaultRepository,
+    private val remoteCatalogManager: RemoteCatalogManager? = null
 ) : ViewModel() {
 
     private val statusMessageFlow = MutableStateFlow<String?>(null)
     private val busyFlow = MutableStateFlow(false)
+    private val remoteSliceFlow = MutableStateFlow(RemoteCatalogSlice())
 
     val uiState: StateFlow<SettingsUiState> = combine(
         repository.observePortfolioSummary(),
@@ -55,7 +79,8 @@ class SettingsViewModel(
         repository.observeSets(),
         repository.observeDistinctRarities(),
         statusMessageFlow,
-        busyFlow
+        busyFlow,
+        remoteSliceFlow
     ) { values ->
         val summary = values[0] as PortfolioSummary
         val prefs = values[1] as com.example.data.local.VaultPrefsSnapshot
@@ -65,6 +90,7 @@ class SettingsViewModel(
         val dbRarities = values[3] as List<String>
         val statusMsg = values[4] as String?
         val isBusy = values[5] as Boolean
+        val remoteSlice = values[6] as RemoteCatalogSlice
 
         val orderedRarities = if (prefs.customRarityOrder.isNotEmpty()) {
             val customIndex = prefs.customRarityOrder.withIndex().associate { it.value.lowercase() to it.index }
@@ -98,14 +124,31 @@ class SettingsViewModel(
             defaultCollectionSort = runCatching {
                 CollectionCardsSort.valueOf(prefs.defaultCollectionSort)
             }.getOrDefault(CollectionCardsSort.DEFAULT),
+            defaultCollectionSealedSort = runCatching {
+                CollectionSealedSort.valueOf(prefs.defaultCollectionSealedSort)
+            }.getOrDefault(CollectionSealedSort.DEFAULT),
+            defaultSetCardsSort = runCatching {
+                SetCardsSort.valueOf(prefs.defaultSetCardsSort)
+            }.getOrDefault(SetCardsSort.NUMBER),
+            defaultSetSealedSort = runCatching {
+                SetSealedSort.valueOf(prefs.defaultSetSealedSort)
+            }.getOrDefault(SetSealedSort.DEFAULT),
+            hideUnmappedSealed = prefs.hideUnmappedSealed,
+            customSets = prefs.customSets,
             priceMetricMode = runCatching {
                 CardmarketPriceType.valueOf(prefs.priceMetricMode)
-            }.getOrDefault(CardmarketPriceType.TREND),
+            }.getOrDefault(CardmarketPriceType.AVG),
             dailyPriceSnapshotsEnabled = prefs.dailyPriceSnapshotsEnabled,
             eurPlnRate = prefs.eurPlnRate,
             lastPriceSyncAtMillis = prefs.lastPriceSyncAtMillis,
             statusMessage = statusMsg,
-            isBusy = isBusy
+            isBusy = isBusy,
+            remoteEras = remoteSlice.eras,
+            isLoadingRemoteCatalog = remoteSlice.isLoading,
+            remoteCatalogError = remoteSlice.error,
+            downloadingEraId = remoteSlice.downloadingEraId,
+            downloadProgress = remoteSlice.downloadProgress,
+            downloadStatusText = remoteSlice.downloadStatusText
         )
     }.stateIn(
         scope = viewModelScope,
@@ -160,6 +203,42 @@ class SettingsViewModel(
         }
     }
 
+    fun setDefaultCollectionSealedSort(sort: CollectionSealedSort) {
+        viewModelScope.launch {
+            repository.setDefaultCollectionSealedSort(sort.name)
+        }
+    }
+
+    fun setDefaultSetCardsSort(sort: SetCardsSort) {
+        viewModelScope.launch {
+            repository.setDefaultSetCardsSort(sort.name)
+        }
+    }
+
+    fun setDefaultSetSealedSort(sort: SetSealedSort) {
+        viewModelScope.launch {
+            repository.setDefaultSetSealedSort(sort.name)
+        }
+    }
+
+    fun setHideUnmappedSealed(hide: Boolean) {
+        viewModelScope.launch {
+            repository.setHideUnmappedSealed(hide)
+        }
+    }
+
+    fun addCustomSet(name: String, language: String = "en") {
+        viewModelScope.launch {
+            repository.addCustomSet(name, language)
+        }
+    }
+
+    fun removeCustomSet(name: String) {
+        viewModelScope.launch {
+            repository.removeCustomSet(name)
+        }
+    }
+
     fun setPriceMetricMode(mode: CardmarketPriceType) {
         viewModelScope.launch {
             repository.setPriceMetricMode(mode.name)
@@ -195,16 +274,52 @@ class SettingsViewModel(
     }
 
     fun importModuleZip(context: Context, uri: Uri) {
+        importModuleZips(context, listOf(uri))
+    }
+
+    fun importModuleZips(context: Context, uris: List<Uri>) {
+        if (uris.isEmpty()) return
         viewModelScope.launch {
             busyFlow.value = true
-            repository.importModuleZip(context, uri)
-                .onSuccess { stats ->
-                    statusMessageFlow.value =
-                        "Zaimportowano moduł ${stats.moduleId} (${stats.eraLabel}): ${stats.setsCount} setów, ${stats.cardsCount} kart."
+            if (uris.size == 1) {
+                repository.importModuleZip(context, uris.first())
+                    .onSuccess { stats ->
+                        statusMessageFlow.value =
+                            "Zaimportowano moduł ${stats.moduleId} (${stats.eraLabel}): ${stats.setsCount} setów, ${stats.cardsCount} kart."
+                    }
+                    .onFailure { err ->
+                        statusMessageFlow.value = "Błąd importu modułu: ${err.localizedMessage ?: "nieznany błąd"}"
+                    }
+            } else {
+                var successCount = 0
+                var failureCount = 0
+                var totalSets = 0
+                var totalCards = 0
+                var lastError: String? = null
+                uris.forEachIndexed { index, uri ->
+                    statusMessageFlow.value = "Importowanie modułu ${index + 1}/${uris.size}…"
+                    repository.importModuleZip(context, uri)
+                        .onSuccess { stats ->
+                            successCount++
+                            totalSets += stats.setsCount
+                            totalCards += stats.cardsCount
+                        }
+                        .onFailure { err ->
+                            failureCount++
+                            if (lastError == null) {
+                                lastError = err.localizedMessage ?: "nieznany błąd"
+                            }
+                        }
                 }
-                .onFailure { err ->
-                    statusMessageFlow.value = "Błąd importu modułu: ${err.localizedMessage ?: "nieznany błąd"}"
+                statusMessageFlow.value = when {
+                    failureCount == 0 ->
+                        "Zaimportowano $successCount modułów: $totalSets setów, $totalCards kart."
+                    successCount == 0 ->
+                        "Błąd importu modułów ($failureCount): ${lastError ?: "nieznany błąd"}"
+                    else ->
+                        "Zaimportowano $successCount/${uris.size} modułów ($totalSets setów, $totalCards kart). Błędów: $failureCount."
                 }
+            }
             busyFlow.value = false
         }
     }
@@ -269,23 +384,147 @@ class SettingsViewModel(
         }
     }
 
-    fun deleteDatabase(context: Context) {
-        viewModelScope.launch {
-            busyFlow.value = true
-            repository.deleteLocalDatabase(context)
-            statusMessageFlow.value = "Baza danych została usunięta."
-            busyFlow.value = false
-        }
-    }
-
     fun clearStatusMessage() {
         statusMessageFlow.value = null
     }
 
-    class Factory(private val repository: PokeVaultRepository) : ViewModelProvider.Factory {
+    fun updateCustomSet(oldName: String, newName: String, newLanguage: String) {
+        viewModelScope.launch {
+            repository.updateCustomSet(oldName, newName, newLanguage)
+        }
+    }
+
+    fun loadRemoteCatalog() {
+        val manager = remoteCatalogManager ?: return
+        if (remoteSliceFlow.value.isLoading) return
+        viewModelScope.launch {
+            remoteSliceFlow.value = remoteSliceFlow.value.copy(isLoading = true, error = null)
+            manager.fetchCatalog()
+                .onSuccess { catalog ->
+                    remoteSliceFlow.value = remoteSliceFlow.value.copy(
+                        eras = catalog.eras,
+                        isLoading = false,
+                        error = null
+                    )
+                }
+                .onFailure { err ->
+                    remoteSliceFlow.value = remoteSliceFlow.value.copy(
+                        isLoading = false,
+                        error = err.localizedMessage ?: "Nie udało się pobrać katalogu z GitHub."
+                    )
+                }
+        }
+    }
+
+    fun downloadAndInstallEra(context: Context, era: RemoteEraDto) {
+        val manager = remoteCatalogManager ?: return
+        if (remoteSliceFlow.value.downloadingEraId != null || busyFlow.value) return
+        viewModelScope.launch {
+            val installedById = uiState.value.installedModules.associateBy { it.moduleId.uppercase() }
+            val pendingParts = era.parts.filter { part ->
+                val local = installedById[part.id.uppercase()]
+                if (local == null) {
+                    true
+                } else {
+                    local.sha256.isNotEmpty() &&
+                        part.sha256.isNotEmpty() &&
+                        !local.sha256.equals(part.sha256, ignoreCase = true)
+                }
+            }
+            if (pendingParts.isEmpty()) return@launch
+
+            busyFlow.value = true
+            val totalDownloadBytes = pendingParts.sumOf { it.sizeBytes }.coerceAtLeast(1L)
+            var completedBytes = 0L
+            var installedCount = 0
+            var failedError: String? = null
+
+            for ((idx, part) in pendingParts.withIndex()) {
+                val partNum = idx + 1
+                val partCount = pendingParts.size
+                val partLabel = if (partCount > 1) " ($partNum/$partCount)" else ""
+                remoteSliceFlow.value = remoteSliceFlow.value.copy(
+                    downloadingEraId = era.id,
+                    downloadProgress = (completedBytes.toFloat() / totalDownloadBytes.toFloat()).coerceIn(0f, 1f),
+                    downloadStatusText = "Pobieranie$partLabel…",
+                    error = null
+                )
+
+                val dlResult = manager.downloadPartToCache(
+                    context = context,
+                    part = part,
+                    onProgress = { downloaded, _ ->
+                        val overall = ((completedBytes + downloaded).toFloat() / totalDownloadBytes.toFloat())
+                            .coerceIn(0f, 0.98f)
+                        val pct = (overall * 100).toInt()
+                        remoteSliceFlow.value = remoteSliceFlow.value.copy(
+                            downloadProgress = overall,
+                            downloadStatusText = "Pobieranie$partLabel… $pct%"
+                        )
+                    }
+                )
+
+                val zipFile = dlResult.getOrNull()
+                if (zipFile == null) {
+                    failedError = dlResult.exceptionOrNull()?.localizedMessage ?: "Błąd pobierania ${part.file}"
+                    break
+                }
+
+                try {
+                    remoteSliceFlow.value = remoteSliceFlow.value.copy(
+                        downloadProgress = ((completedBytes + part.sizeBytes).toFloat() / totalDownloadBytes.toFloat())
+                            .coerceIn(0f, 0.99f),
+                        downloadStatusText = "Importowanie$partLabel…"
+                    )
+                    val importResult = repository.importModuleZip(context, Uri.fromFile(zipFile), sha256 = part.sha256)
+                    if (importResult.isFailure) {
+                        failedError = importResult.exceptionOrNull()?.localizedMessage
+                            ?: "Błąd importu ${part.file}"
+                        break
+                    }
+                    completedBytes += part.sizeBytes
+                    installedCount++
+                } finally {
+                    zipFile.delete()
+                }
+            }
+
+            remoteSliceFlow.value = remoteSliceFlow.value.copy(
+                downloadingEraId = null,
+                downloadProgress = 0f,
+                downloadStatusText = null,
+                error = failedError
+            )
+            statusMessageFlow.value = if (failedError == null) {
+                "Zainstalowano erę ${era.name} ($installedCount/${pendingParts.size} części)."
+            } else {
+                "Błąd instalacji ${era.name}: $failedError"
+            }
+            busyFlow.value = false
+        }
+    }
+
+    fun deleteEra(context: Context, era: RemoteEraDto) {
+        if (remoteSliceFlow.value.downloadingEraId != null || busyFlow.value) return
+        viewModelScope.launch {
+            busyFlow.value = true
+            val installedIds = uiState.value.installedModules.map { it.moduleId.uppercase() }.toSet()
+            val toDelete = era.parts.filter { it.id.uppercase() in installedIds }
+            toDelete.forEach { part ->
+                repository.deleteModule(context, part.id)
+            }
+            statusMessageFlow.value = "Usunięto erę ${era.name}."
+            busyFlow.value = false
+        }
+    }
+
+    class Factory(
+        private val repository: PokeVaultRepository,
+        private val remoteCatalogManager: RemoteCatalogManager? = null
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SettingsViewModel(repository) as T
+            return SettingsViewModel(repository, remoteCatalogManager) as T
         }
     }
 }

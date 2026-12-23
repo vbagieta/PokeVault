@@ -17,6 +17,18 @@ import kotlinx.coroutines.flow.map
 
 private val Context.vaultDataStore: DataStore<Preferences> by preferencesDataStore(name = "pokevault_prefs")
 
+data class CustomSetEntry(
+    val name: String,
+    val language: String = "en"
+) {
+    val badge: String
+        get() = when (language.lowercase()) {
+            "ja", "jp" -> "JP"
+            "zh", "cn" -> "ZH"
+            else -> "EN"
+        }
+}
+
 data class VaultPrefsSnapshot(
     val enabledLanguages: Set<CardLanguage> = CardLanguage.entries.toSet(),
     val databaseImported: Boolean = false,
@@ -32,7 +44,12 @@ data class VaultPrefsSnapshot(
     val hiddenSetIds: Set<String> = emptySet(),
     val customRarityOrder: List<String> = emptyList(),
     val defaultCollectionSort: String = "DEFAULT",
-    val priceMetricMode: String = "TREND",
+    val defaultCollectionSealedSort: String = "DEFAULT",
+    val defaultSetCardsSort: String = "NUMBER",
+    val defaultSetSealedSort: String = "DEFAULT",
+    val hideUnmappedSealed: Boolean = true,
+    val customSets: List<CustomSetEntry> = emptyList(),
+    val priceMetricMode: String = "AVG",
     val installedModules: List<InstalledModuleMeta> = emptyList()
 ) {
     fun orderedEnabledLanguages(): List<CardLanguage> =
@@ -62,6 +79,11 @@ class VaultPreferences(private val context: Context) {
         val HIDDEN_SET_IDS = stringPreferencesKey("hidden_set_ids")
         val CUSTOM_RARITY_ORDER = stringPreferencesKey("custom_rarity_order")
         val DEFAULT_COLLECTION_SORT = stringPreferencesKey("default_collection_sort")
+        val DEFAULT_COLLECTION_SEALED_SORT = stringPreferencesKey("default_collection_sealed_sort")
+        val DEFAULT_SET_CARDS_SORT = stringPreferencesKey("default_set_cards_sort")
+        val DEFAULT_SET_SEALED_SORT = stringPreferencesKey("default_set_sealed_sort")
+        val HIDE_UNMAPPED_SEALED = booleanPreferencesKey("hide_unmapped_sealed")
+        val CUSTOM_SETS = stringPreferencesKey("custom_sets")
         val PRICE_METRIC_MODE = stringPreferencesKey("price_metric_mode")
         val INSTALLED_MODULES = stringPreferencesKey("installed_modules")
     }
@@ -105,7 +127,14 @@ class VaultPreferences(private val context: Context) {
             hiddenSetIds = parsedHiddenSets,
             customRarityOrder = parsedRarityOrder,
             defaultCollectionSort = prefs[Keys.DEFAULT_COLLECTION_SORT] ?: "DEFAULT",
-            priceMetricMode = prefs[Keys.PRICE_METRIC_MODE] ?: "TREND",
+            defaultCollectionSealedSort = prefs[Keys.DEFAULT_COLLECTION_SEALED_SORT] ?: "DEFAULT",
+            defaultSetCardsSort = prefs[Keys.DEFAULT_SET_CARDS_SORT] ?: "NUMBER",
+            defaultSetSealedSort = prefs[Keys.DEFAULT_SET_SEALED_SORT] ?: "DEFAULT",
+            hideUnmappedSealed = prefs[Keys.HIDE_UNMAPPED_SEALED] ?: true,
+            customSets = parseCustomSets(prefs[Keys.CUSTOM_SETS]),
+            priceMetricMode = (prefs[Keys.PRICE_METRIC_MODE] ?: "AVG").let {
+                if (it.equals("TREND", ignoreCase = true) || it.isBlank()) "AVG" else it
+            },
             installedModules = parseInstalledModules(prefs[Keys.INSTALLED_MODULES])
         )
     }
@@ -229,9 +258,160 @@ class VaultPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setDefaultCollectionSealedSort(sortName: String) {
+        context.vaultDataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_COLLECTION_SEALED_SORT] = sortName.trim().ifEmpty { "DEFAULT" }
+        }
+    }
+
+    suspend fun setDefaultSetCardsSort(sortName: String) {
+        context.vaultDataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_SET_CARDS_SORT] = sortName.trim().ifEmpty { "NUMBER" }
+        }
+    }
+
+    suspend fun setDefaultSetSealedSort(sortName: String) {
+        context.vaultDataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_SET_SEALED_SORT] = sortName.trim().ifEmpty { "DEFAULT" }
+        }
+    }
+
+    suspend fun setHideUnmappedSealed(hide: Boolean) {
+        context.vaultDataStore.edit { prefs ->
+            prefs[Keys.HIDE_UNMAPPED_SEALED] = hide
+        }
+    }
+
+    private fun parseCustomSets(raw: String?): List<CustomSetEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.split('|')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { token ->
+                val parts = token.split("::", limit = 2)
+                val name = parts[0].trim()
+                val lang = parts.getOrNull(1)?.trim()?.lowercase().orEmpty().ifEmpty { "en" }
+                CustomSetEntry(name = name, language = lang)
+            }
+            .filter { it.name.isNotEmpty() }
+    }
+
+    suspend fun addCustomSet(name: String, language: String = "en") {
+        val clean = name.trim().replace("|", " ").replace("::", " ")
+        if (clean.isEmpty()) return
+        val cleanLang = when (language.trim().lowercase()) {
+            "jp", "ja", "japanese" -> "ja"
+            "zh", "cn", "chinese" -> "zh"
+            else -> "en"
+        }
+        context.vaultDataStore.edit { prefs ->
+            val current = parseCustomSets(prefs[Keys.CUSTOM_SETS])
+            if (current.none { it.name.equals(clean, ignoreCase = true) }) {
+                prefs[Keys.CUSTOM_SETS] = (current + CustomSetEntry(clean, cleanLang))
+                    .joinToString("|") { "${it.name}::${it.language}" }
+            }
+        }
+    }
+
+    suspend fun removeCustomSet(name: String) {
+        val clean = name.trim()
+        context.vaultDataStore.edit { prefs ->
+            val current = parseCustomSets(prefs[Keys.CUSTOM_SETS])
+                .filterNot { it.name.equals(clean, ignoreCase = true) }
+            prefs[Keys.CUSTOM_SETS] = current.joinToString("|") { "${it.name}::${it.language}" }
+        }
+    }
+
+    suspend fun updateCustomSet(oldName: String, newName: String, newLanguage: String) {
+        val cleanOld = oldName.trim()
+        val cleanNew = newName.trim().replace("|", " ").replace("::", " ")
+        if (cleanNew.isEmpty()) return
+        val cleanLang = when (newLanguage.trim().lowercase()) {
+            "jp", "ja", "japanese" -> "ja"
+            "zh", "cn", "chinese" -> "zh"
+            else -> "en"
+        }
+        context.vaultDataStore.edit { prefs ->
+            val current = parseCustomSets(prefs[Keys.CUSTOM_SETS])
+            val updated = current.map { entry ->
+                if (entry.name.equals(cleanOld, ignoreCase = true)) {
+                    CustomSetEntry(cleanNew, cleanLang)
+                } else {
+                    entry
+                }
+            }
+            prefs[Keys.CUSTOM_SETS] = updated.joinToString("|") { "${it.name}::${it.language}" }
+        }
+    }
+
     suspend fun setPriceMetricMode(modeName: String) {
         context.vaultDataStore.edit { prefs ->
-            prefs[Keys.PRICE_METRIC_MODE] = modeName.trim().ifEmpty { "TREND" }
+            prefs[Keys.PRICE_METRIC_MODE] = modeName.trim().let {
+                if (it.isEmpty() || it.equals("TREND", ignoreCase = true)) "AVG" else it
+            }
+        }
+    }
+
+    suspend fun restoreFromBackup(
+        enabledLanguages: Set<CardLanguage>?,
+        eurPlnRate: Double?,
+        dailyPriceSnapshotsEnabled: Boolean?,
+        hiddenSetIds: Set<String>?,
+        customRarityOrder: List<String>?,
+        defaultCollectionSort: String?,
+        defaultCollectionSealedSort: String?,
+        defaultSetCardsSort: String?,
+        defaultSetSealedSort: String?,
+        hideUnmappedSealed: Boolean?,
+        priceMetricMode: String?,
+        customSets: List<CustomSetEntry>,
+        replaceExisting: Boolean
+    ) {
+        context.vaultDataStore.edit { prefs ->
+            if (!enabledLanguages.isNullOrEmpty()) {
+                prefs[Keys.ENABLED_CARD_LANGUAGES] = enabledLanguages.joinToString(",") { it.name }
+            }
+            if (eurPlnRate != null && eurPlnRate in 2.5..8.0) {
+                prefs[Keys.EUR_PLN_RATE] = eurPlnRate
+            }
+            if (dailyPriceSnapshotsEnabled != null) {
+                prefs[Keys.DAILY_PRICE_SNAPSHOTS_ENABLED] = dailyPriceSnapshotsEnabled
+            }
+            if (hiddenSetIds != null) {
+                prefs[Keys.HIDDEN_SET_IDS] = hiddenSetIds.joinToString(",")
+            }
+            if (customRarityOrder != null) {
+                prefs[Keys.CUSTOM_RARITY_ORDER] = customRarityOrder.joinToString("|")
+            }
+            if (!defaultCollectionSort.isNullOrBlank()) {
+                prefs[Keys.DEFAULT_COLLECTION_SORT] = defaultCollectionSort
+            }
+            if (!defaultCollectionSealedSort.isNullOrBlank()) {
+                prefs[Keys.DEFAULT_COLLECTION_SEALED_SORT] = defaultCollectionSealedSort
+            }
+            if (!defaultSetCardsSort.isNullOrBlank()) {
+                prefs[Keys.DEFAULT_SET_CARDS_SORT] = defaultSetCardsSort
+            }
+            if (!defaultSetSealedSort.isNullOrBlank()) {
+                prefs[Keys.DEFAULT_SET_SEALED_SORT] = defaultSetSealedSort
+            }
+            if (hideUnmappedSealed != null) {
+                prefs[Keys.HIDE_UNMAPPED_SEALED] = hideUnmappedSealed
+            }
+            if (!priceMetricMode.isNullOrBlank()) {
+                prefs[Keys.PRICE_METRIC_MODE] = priceMetricMode
+            }
+            if (customSets.isNotEmpty() || replaceExisting) {
+                val merged = if (replaceExisting) {
+                    customSets
+                } else {
+                    val existing = parseCustomSets(prefs[Keys.CUSTOM_SETS])
+                    (existing + customSets).distinctBy { it.name.lowercase() }
+                }
+                prefs[Keys.CUSTOM_SETS] = merged.joinToString("|") {
+                    "${it.name.trim().replace("|", " ").replace("::", " ")}::${it.language.lowercase()}"
+                }
+            }
         }
     }
 
@@ -263,7 +443,8 @@ class VaultPreferences(private val context: Context) {
                             cardsCount = obj.optInt("cardsCount", 0),
                             sealedCount = obj.optInt("sealedCount", 0),
                             setIds = setIds,
-                            importedAtMillis = obj.optLong("importedAtMillis", 0L)
+                            importedAtMillis = obj.optLong("importedAtMillis", 0L),
+                            sha256 = obj.optString("sha256", "")
                         )
                     )
                 }
@@ -286,6 +467,7 @@ class VaultPreferences(private val context: Context) {
                 put("sealedCount", mod.sealedCount)
                 put("setIds", setIdsArr)
                 put("importedAtMillis", mod.importedAtMillis)
+                put("sha256", mod.sha256)
             }
             array.put(obj)
         }
@@ -302,5 +484,6 @@ data class InstalledModuleMeta(
     val cardsCount: Int,
     val sealedCount: Int,
     val setIds: List<String>,
-    val importedAtMillis: Long
+    val importedAtMillis: Long,
+    val sha256: String = ""
 )

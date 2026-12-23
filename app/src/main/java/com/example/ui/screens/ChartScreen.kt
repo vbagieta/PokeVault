@@ -30,16 +30,26 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,12 +90,19 @@ import com.example.ui.theme.VaultSurface
 import com.example.ui.util.Formatters
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChartScreen(
     viewModel: ChartViewModel,
-    onNavigateToSettings: () -> Unit
+    onNavigateToSettings: () -> Unit,
+    onScrollCollapsedChanged: (Boolean) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val scrollState = rememberScrollState()
+    com.example.ui.components.ReportScrollStateCollapse(
+        scrollState = scrollState,
+        onCollapsedChanged = onScrollCollapsedChanged
+    )
     val selectedPoint = state.selectedPointIndex?.let { idx ->
         state.points.getOrNull(idx)
     }
@@ -113,16 +130,18 @@ fun ChartScreen(
                 .weight(1f)
                 .widthIn(max = 720.dp)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Selected Day Inspection Card
-            SelectedPointCard(
-                point = selectedPoint,
-                metric = state.selectedMetric
-            )
+            if (state.points.isNotEmpty()) {
+                SelectedPointCard(
+                    point = selectedPoint,
+                    metric = state.selectedMetric
+                )
+            }
 
             // Interactive Line / Area Chart Canvas
             Surface(
@@ -169,35 +188,76 @@ fun ChartScreen(
             ) {
                 items(ChartRange.entries) { range ->
                     val selected = state.selectedRange == range
-                    FilterChip(
-                        selected = selected,
-                        onClick = { viewModel.selectRange(range) },
-                        label = {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) TextPrimary else VaultSurface,
+                        border = BorderStroke(1.dp, if (selected) TextPrimary else VaultBorder),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { viewModel.selectRange(range) }
+                            .testTag("chart_range_${range.name.lowercase()}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
                             Text(
                                 text = range.label,
-                                style = MaterialTheme.typography.labelMedium
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = if (selected) ObsidianBg else TextPrimary,
+                                maxLines = 1
                             )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = CyanAccent.copy(alpha = 0.18f),
-                            selectedLabelColor = CyanAccent,
-                            containerColor = VaultSurface,
-                            labelColor = TextSecondary
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = selected,
-                            borderColor = VaultBorder,
-                            selectedBorderColor = CyanAccent
-                        ),
-                        modifier = Modifier.testTag("chart_range_${range.name.lowercase()}")
-                    )
+                        }
+                    }
                 }
             }
 
             // Collapsible snapshot list breakdown (collapsed by default)
             if (state.points.isNotEmpty()) {
                 var snapshotsExpanded by rememberSaveable { mutableStateOf(false) }
+                var snapshotToDelete by remember { mutableStateOf<ChartPoint?>(null) }
+
+                snapshotToDelete?.let { pt ->
+                    AlertDialog(
+                        onDismissRequest = { snapshotToDelete = null },
+                        containerColor = VaultSurface,
+                        title = {
+                            Text(
+                                text = "Usuń snapshot?",
+                                color = TextPrimary
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = "Usunąć zapis z dnia ${pt.displayDate}?",
+                                color = TextSecondary
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    viewModel.deleteSnapshot(pt.dateKey)
+                                    snapshotToDelete = null
+                                },
+                                border = BorderStroke(1.dp, LossCoral.copy(alpha = 0.55f)),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.Transparent,
+                                    contentColor = LossCoral
+                                )
+                            ) {
+                                Text("Usuń")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { snapshotToDelete = null }) {
+                                Text("Anuluj", color = TextSecondary)
+                            }
+                        }
+                    )
+                }
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -243,36 +303,83 @@ fun ChartScreen(
                     Column(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val todayKey = remember { java.time.LocalDate.now().toString() }
                         state.points.asReversed().take(10).forEach { pt ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = VaultSurface,
-                                border = BorderStroke(1.dp, VaultBorder),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = pt.displayDate,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = TextPrimary
+                            val isToday = pt.dateKey == todayKey
+                            androidx.compose.runtime.key(pt.dateKey) {
+                                val snapshotCard: @Composable () -> Unit = {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = VaultSurface,
+                                        border = BorderStroke(1.dp, VaultBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = pt.displayDate,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = TextPrimary
+                                            )
+                                            Text(
+                                                text = if (pt.totalValuePln > 0.0) {
+                                                    Formatters.formatPln(pt.totalValuePln)
+                                                } else {
+                                                    "—"
+                                                },
+                                                style = TabularNumberStyle.copy(
+                                                    fontSize = MaterialTheme.typography.labelLarge.fontSize,
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                color = if (pt.totalValuePln > 0.0) TextPrimary else TextMuted
+                                            )
+                                        }
+                                    }
+                                }
+                                if (isToday) {
+                                    // Completely disable horizontal drag/swipe on today's snapshot
+                                    snapshotCard()
+                                } else {
+                                    val dismissState = rememberSwipeToDismissBoxState(
+                                        confirmValueChange = { value ->
+                                            if (value == SwipeToDismissBoxValue.EndToStart) {
+                                                snapshotToDelete = pt
+                                            }
+                                            false
+                                        }
                                     )
-                                    Text(
-                                        text = if (pt.totalValuePln > 0.0) {
-                                            "${Formatters.formatPln(pt.totalValuePln)} · ${pt.totalCardsCount} szt."
-                                        } else {
-                                            "${pt.totalCardsCount} szt."
+                                    SwipeToDismissBox(
+                                        state = dismissState,
+                                        enableDismissFromStartToEnd = false,
+                                        enableDismissFromEndToStart = true,
+                                        backgroundContent = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(
+                                                        if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) {
+                                                            LossCoral.copy(alpha = 0.22f)
+                                                        } else {
+                                                            LossCoral.copy(alpha = 0.08f)
+                                                        }
+                                                    )
+                                                    .padding(horizontal = 18.dp),
+                                                contentAlignment = Alignment.CenterEnd
+                                            ) {
+                                                Text(
+                                                    text = "Usuń",
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = LossCoral
+                                                )
+                                            }
                                         },
-                                        style = TabularNumberStyle.copy(
-                                            fontSize = MaterialTheme.typography.labelLarge.fontSize,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = if (pt.totalValuePln > 0.0) ProfitEmerald else CyanAccent
+                                        content = { snapshotCard() }
                                     )
                                 }
                             }
@@ -295,39 +402,19 @@ private fun SelectedPointCard(
     val isLoss = point?.isLoss == true
     val pnl = point?.profitLossPln ?: 0.0
     val pnlPct = point?.profitLossPercent
-    val glowColor = when {
-        isValueMode && isProfit -> ProfitEmerald
-        isValueMode && isLoss -> LossCoral
-        isValueMode -> Color.White
-        else -> CyanAccent
-    }
-    val hasAccent = point != null && (point.totalCardsCount > 0 || point.totalValuePln > 0.0)
-    val animatedGlow by animateColorAsState(
-        targetValue = glowColor,
-        animationSpec = tween(durationMillis = 320),
-        label = "chart_summary_tile_glow"
-    )
-    val borderColor = when {
-        isValueMode && isProfit -> ProfitEmerald.copy(alpha = 0.42f)
-        isValueMode && isLoss -> LossCoral.copy(alpha = 0.42f)
-        isValueMode -> Color.White.copy(alpha = 0.24f)
-        else -> CyanAccent.copy(alpha = 0.35f)
+    val pctTagColor = when {
+        isProfit -> ProfitEmerald
+        isLoss -> LossCoral
+        else -> TextPrimary
     }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = AmoledBlack,
-        border = BorderStroke(1.dp, borderColor),
+        color = VaultSurface,
+        border = BorderStroke(1.dp, VaultBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .amoledTileGradient(
-                    glowColor = animatedGlow,
-                    hasAccent = hasAccent
-                )
-        ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
             if (point == null) {
                 Text(
                     text = "Dotknij punktu na wykresie, aby podejrzeć szczegóły dnia.",
@@ -341,47 +428,54 @@ private fun SelectedPointCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Snapshot: ${point.displayDate}",
+                        text = point.displayDate,
                         style = MaterialTheme.typography.labelMedium,
-                        color = when {
-                            isValueMode && isProfit -> ProfitEmerald
-                            isValueMode && isLoss -> LossCoral
-                            else -> TextSecondary
+                        color = TextSecondary
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = if (isValueMode) {
+                                Formatters.formatPln(point.totalValuePln)
+                            } else {
+                                "${point.totalCardsCount} szt."
+                            },
+                            style = MaterialTheme.typography.headlineMedium.merge(TabularNumberStyle),
+                            color = TextPrimary,
+                            modifier = Modifier.testTag("chart_selected_value")
+                        )
+                        if (isValueMode && pnlPct != null) {
+                            val pSign = if (pnlPct > 0.0) "+" else ""
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = pctTagColor.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, pctTagColor.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = "$pSign${String.format(java.util.Locale.US, "%.1f", pnlPct).replace('.', ',')}%",
+                                    style = TabularNumberStyle.copy(
+                                        fontSize = MaterialTheme.typography.labelSmall.fontSize,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = pctTagColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                         }
-                    )
-                    Text(
-                        text = if (isValueMode) {
-                            Formatters.formatPln(point.totalValuePln)
-                        } else {
-                            "${point.totalCardsCount} szt."
-                        },
-                        style = MaterialTheme.typography.headlineMedium.merge(TabularNumberStyle),
-                        color = when {
-                            isValueMode && isProfit -> ProfitEmerald
-                            isValueMode && isLoss -> LossCoral
-                            else -> TextPrimary
-                        },
-                        modifier = Modifier.testTag("chart_selected_value")
-                    )
+                    }
                     if (isValueMode && (hasCost || isProfit)) {
                         val sign = if (pnl > 0.005) "+" else ""
-                        val pctText = pnlPct?.let {
-                            val pSign = if (it > 0.0) "+" else ""
-                            " ($pSign${String.format(java.util.Locale.US, "%.1f", it)}%)"
-                        }.orEmpty()
                         val costPart = if (hasCost) " · Koszt: ${Formatters.formatPln(point.totalCostPln)}" else ""
                         val pnlLabel = if (isLoss) "Strata" else "Zysk"
                         Text(
-                            text = "$pnlLabel: $sign${Formatters.formatPln(pnl)}$pctText$costPart",
+                            text = "$pnlLabel: $sign${Formatters.formatPln(pnl)}$costPart",
                             style = TabularNumberStyle.copy(
                                 fontSize = MaterialTheme.typography.labelMedium.fontSize,
                                 fontWeight = FontWeight.SemiBold
                             ),
-                            color = when {
-                                isProfit -> ProfitEmerald
-                                isLoss -> LossCoral
-                                else -> TextPrimary
-                            }
+                            color = pctTagColor
                         )
                     }
                     if (!isValueMode) {
@@ -408,8 +502,30 @@ private fun CollectionHistoryCanvas(
 ) {
     val isValueMode = metric == ChartMetric.VALUE_PLN
     val values = points.map { if (isValueMode) it.totalValuePln else it.totalCardsCount.toDouble() }
-    val minVal = values.minOrNull() ?: 0.0
-    val maxVal = values.maxOrNull() ?: 0.0
+    val rawMin = values.minOrNull() ?: 0.0
+    val rawMax = values.maxOrNull() ?: 0.0
+    val rawSpan = rawMax - rawMin
+    val meanVal = if (values.isNotEmpty()) values.average() else 0.0
+    val hasRawRange = rawSpan > 0.001
+
+    // Realistic Y-axis domain:
+    // - If variation is < 5% of mean (with mean > 0), expand to ±2.5% around the mean.
+    // - Otherwise add 15% breathing margin above max and below min.
+    val (minVal, maxVal) = when {
+        values.isEmpty() -> 0.0 to 1.0
+        meanVal > 0.0 && rawSpan < meanVal * 0.05 -> {
+            val lo = (meanVal * 0.975).coerceAtLeast(0.0)
+            val hi = meanVal * 1.025
+            lo to hi
+        }
+        hasRawRange -> {
+            val margin = rawSpan * 0.15
+            (rawMin - margin).coerceAtLeast(0.0) to (rawMax + margin)
+        }
+        else -> {
+            (rawMin - 1.0).coerceAtLeast(0.0) to (rawMax + 1.0)
+        }
+    }
     val hasRange = (maxVal - minVal) > 0.001
 
     val lineColor = if (isValueMode) valueAccentColor else CyanAccent
@@ -420,13 +536,13 @@ private fun CollectionHistoryCanvas(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = if (isValueMode) Formatters.formatPln(maxVal) else "${maxVal.roundToInt()} szt.",
+                text = if (isValueMode) Formatters.formatPln(rawMax) else "${rawMax.roundToInt()} szt.",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextMuted
             )
-            if (hasRange) {
+            if (hasRawRange) {
                 Text(
-                    text = if (isValueMode) "min: ${Formatters.formatPln(minVal)}" else "min: ${minVal.roundToInt()} szt.",
+                    text = if (isValueMode) "min: ${Formatters.formatPln(rawMin)}" else "min: ${rawMin.roundToInt()} szt.",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextMuted
                 )

@@ -110,6 +110,7 @@ data class ModuleCardInfoDto(
     val name: String = "",
     val number: String? = null,
     val rarity: String? = null,
+    val printings: List<String>? = null,
     val cardmarketId: Long? = null,
     val imagePath: String = ""
 )
@@ -238,29 +239,35 @@ class DatabaseZipImporter(
             }
             backupModuleDir.deleteRecursively()
 
+            val otherModuleSetIds = previousSetIdsByModuleId.entries
+                .filterNot { it.key.equals(parsed.moduleId, ignoreCase = true) }
+                .flatMap { it.value }
+                .toHashSet()
+            val resolvedParsed = resolveModuleIdConflicts(parsed, otherModuleSetIds)
+
             val now = System.currentTimeMillis()
-            val importedSetIds = parsed.sets.map { it.setId }.toHashSet()
-            val importedCardIds = parsed.cards.map { it.cardId }.toHashSet()
-            val importedSealedIds = parsed.sealedProducts.map { it.sealedId }.toHashSet()
+            val importedSetIds = resolvedParsed.sets.map { it.setId }.toHashSet()
+            val importedCardIds = resolvedParsed.cards.map { it.cardId }.toHashSet()
+            val importedSealedIds = resolvedParsed.sealedProducts.map { it.sealedId }.toHashSet()
 
             val prevSetIds = previousSetIdsByModuleId.entries
-                .firstOrNull { it.key.equals(parsed.moduleId, ignoreCase = true) }
+                .firstOrNull { it.key.equals(resolvedParsed.moduleId, ignoreCase = true) }
                 ?.value
                 .orEmpty()
 
             database.withTransaction {
                 // Preserve existing prices & manual overrides for cards and sealed products in this module
-                val existingCardsById = parsed.cards.map { it.cardId }
+                val existingCardsById = resolvedParsed.cards.map { it.cardId }
                     .chunked(SQLITE_BATCH_SIZE)
                     .flatMap { chunk -> cardCatalogDao.getCardsByIdsOnce(chunk) }
                     .associateBy { it.cardId }
 
-                val existingSealedById = parsed.sealedProducts.map { it.sealedId }
+                val existingSealedById = resolvedParsed.sealedProducts.map { it.sealedId }
                     .chunked(SQLITE_BATCH_SIZE)
                     .flatMap { chunk -> sealedProductDao.getSealedByIdsOnce(chunk) }
                     .associateBy { it.sealedId }
 
-                val mergedCards = parsed.cards.map { fresh ->
+                val mergedCards = resolvedParsed.cards.map { fresh ->
                     val old = existingCardsById[fresh.cardId]
                     if (old != null) {
                         fresh.copy(
@@ -278,7 +285,7 @@ class DatabaseZipImporter(
                     }
                 }
 
-                val mergedSealed = parsed.sealedProducts.map { fresh ->
+                val mergedSealed = resolvedParsed.sealedProducts.map { fresh ->
                     val old = existingSealedById[fresh.sealedId]
                     if (old != null) {
                         fresh.copy(
@@ -294,14 +301,16 @@ class DatabaseZipImporter(
                 }
 
                 // Clean up stale entries from the previous version of THIS module only
+                // Never delete a setId that is owned by another module!
                 if (prevSetIds.isNotEmpty()) {
-                    val staleSetIds = prevSetIds.filterNot { it in importedSetIds }
+                    val staleSetIds = prevSetIds.filterNot { it in importedSetIds || it in otherModuleSetIds }
                     if (staleSetIds.isNotEmpty()) {
                         staleSetIds.chunked(SQLITE_BATCH_SIZE).forEach { chunk ->
                             setDao.deleteSetsByIds(chunk)
                         }
                     }
-                    val prevCardIds = prevSetIds.chunked(SQLITE_BATCH_SIZE).flatMap { chunk ->
+                    val safePrevSetIds = prevSetIds.filterNot { it in otherModuleSetIds }
+                    val prevCardIds = safePrevSetIds.chunked(SQLITE_BATCH_SIZE).flatMap { chunk ->
                         cardCatalogDao.getCardIdsBySetIdsOnce(chunk)
                     }
                     val staleCardIds = prevCardIds.filterNot { it in importedCardIds }
@@ -310,7 +319,7 @@ class DatabaseZipImporter(
                             cardCatalogDao.deleteUnownedCardsByIds(chunk)
                         }
                     }
-                    val prevSealedIds = prevSetIds.chunked(SQLITE_BATCH_SIZE).flatMap { chunk ->
+                    val prevSealedIds = safePrevSetIds.chunked(SQLITE_BATCH_SIZE).flatMap { chunk ->
                         sealedProductDao.getSealedIdsBySetIdsOnce(chunk)
                     }
                     val staleSealedIds = prevSealedIds.filterNot { it in importedSealedIds }
@@ -321,7 +330,7 @@ class DatabaseZipImporter(
                     }
                 }
 
-                parsed.sets.chunked(SQLITE_BATCH_SIZE).forEach { chunk ->
+                resolvedParsed.sets.chunked(SQLITE_BATCH_SIZE).forEach { chunk ->
                     setDao.upsertSets(chunk)
                 }
                 mergedCards.chunked(SQLITE_BATCH_SIZE).forEach { chunk ->
@@ -333,15 +342,15 @@ class DatabaseZipImporter(
             }
 
             ModuleImportStats(
-                moduleId = parsed.moduleId,
-                eraLabel = parsed.eraLabel,
-                builtAt = parsed.builtAt,
-                schemaVersion = parsed.schemaVersion,
-                setsCount = parsed.sets.size,
-                cardsCount = parsed.cards.size,
-                sealedCount = parsed.sealedProducts.size,
-                setIds = parsed.sets.map { it.setId },
-                extractedImagesCount = parsed.extractedImagesCount,
+                moduleId = resolvedParsed.moduleId,
+                eraLabel = resolvedParsed.eraLabel,
+                builtAt = resolvedParsed.builtAt,
+                schemaVersion = resolvedParsed.schemaVersion,
+                setsCount = resolvedParsed.sets.size,
+                cardsCount = resolvedParsed.cards.size,
+                sealedCount = resolvedParsed.sealedProducts.size,
+                setIds = resolvedParsed.sets.map { it.setId },
+                extractedImagesCount = resolvedParsed.extractedImagesCount,
                 importedAtMillis = now
             )
         }
@@ -475,6 +484,65 @@ class DatabaseZipImporter(
                 .replace(NON_SLUG_REGEX, "_")
                 .trim('_')
                 .ifEmpty { "module" }
+        }
+
+        /**
+         * Resolves primary-key collisions when two different modules define the same setId
+         * (e.g. SV.zip -> SV10 Destined Rivals vs SV_JP.zip -> SV10 The Glory of Team Rocket).
+         * Keeps the display set code (apiSetId) untouched while scoping conflicting IDs by moduleId.
+         */
+        internal fun resolveModuleIdConflicts(
+            parsed: ParsedModuleCatalog,
+            otherModuleSetIds: Set<String>
+        ): ParsedModuleCatalog {
+            val moduleTag = sanitizeModuleDirName(parsed.moduleId).uppercase()
+            val setIdRemap = HashMap<String, String>()
+            val occupied = HashSet<String>(otherModuleSetIds)
+
+            val resolvedSets = parsed.sets.map { set ->
+                val isNonEnglish = !set.language.equals("en", ignoreCase = true)
+                val needsNamespace = (isNonEnglish && !set.setId.startsWith("${moduleTag}_", ignoreCase = true)) ||
+                    set.setId in occupied
+                if (needsNamespace) {
+                    var candidate = "${moduleTag}_${set.setId}"
+                    var suffix = 2
+                    while (candidate in occupied) {
+                        candidate = "${moduleTag}_${set.setId}_$suffix"
+                        suffix++
+                    }
+                    setIdRemap[set.setId] = candidate
+                    occupied.add(candidate)
+                    set.copy(setId = candidate)
+                } else {
+                    occupied.add(set.setId)
+                    set
+                }
+            }
+
+            if (setIdRemap.isEmpty()) return parsed
+
+            val resolvedCards = parsed.cards.map { card ->
+                val newSetId = setIdRemap[card.setId] ?: return@map card
+                card.copy(
+                    cardId = "${newSetId}__${card.cardId}",
+                    setId = newSetId,
+                    apiCardId = card.apiCardId.ifEmpty { card.cardId }
+                )
+            }
+
+            val resolvedSealed = parsed.sealedProducts.map { sealed ->
+                val newSetId = setIdRemap[sealed.setId] ?: return@map sealed
+                sealed.copy(
+                    sealedId = "${newSetId}__${sealed.sealedId}",
+                    setId = newSetId
+                )
+            }
+
+            return parsed.copy(
+                sets = resolvedSets,
+                cards = resolvedCards,
+                sealedProducts = resolvedSealed
+            )
         }
 
         internal fun parseModuleArchiveStream(
@@ -644,6 +712,13 @@ class DatabaseZipImporter(
                     )
                 }
 
+                val cardRarity = cardDto.rarity?.trim().orEmpty()
+                val variants = resolveCardVariants(
+                    explicitVariants = cardDto.printings,
+                    rarity = cardRarity,
+                    cardType = ""
+                )
+
                 parsedCards.add(
                     CardCatalogEntity(
                         cardId = cardId,
@@ -653,13 +728,13 @@ class DatabaseZipImporter(
                         setCardCount = numberParts.setCardCount,
                         displayNumber = numberParts.displayNumber,
                         name = cardDto.name.trim().ifEmpty { cardId },
-                        rarity = cardDto.rarity?.trim().orEmpty(),
+                        rarity = cardRarity,
                         category = "Pokemon",
                         imageUrl = resolveImageFile(cardDto.imagePath),
-                        hasNormal = true,
-                        hasHolo = true,
-                        hasReverse = true,
-                        hasFirstEdition = false,
+                        hasNormal = variants.hasNormal,
+                        hasHolo = variants.hasHolo,
+                        hasReverse = variants.hasReverse,
+                        hasFirstEdition = variants.hasFirstEdition,
                         language = setEntity.language,
                         apiCardId = cardId,
                         cardmarketProductId = cardDto.cardmarketId?.takeIf { it > 0L }

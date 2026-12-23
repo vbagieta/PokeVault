@@ -34,12 +34,17 @@ enum class CardLanguage(
     val apiLanguages: List<String>
 ) {
     ENGLISH("Angielskie", "EN", listOf("en")),
-    JAPANESE("Japońskie", "JP", listOf("ja"));
+    JAPANESE("Japońskie", "JP", listOf("ja")),
+    CHINESE("Chińskie", "ZH", listOf("zh"));
 
     companion object {
         fun fromApiLanguage(lang: String?): CardLanguage {
             val clean = lang?.trim()?.lowercase().orEmpty()
-            return if (clean == "ja") JAPANESE else ENGLISH
+            return when {
+                clean == "ja" || clean == "jp" -> JAPANESE
+                clean.startsWith("zh") || clean == "cn" -> CHINESE
+                else -> ENGLISH
+            }
         }
     }
 }
@@ -71,7 +76,8 @@ fun CardCatalogEntity.effectiveApiSetId(): String =
 fun CardCatalogEntity.cardLanguage(): CardLanguage = CardLanguage.fromApiLanguage(language)
 
 fun CardCatalogEntity.languageBadgeLabel(): String? = when (language.lowercase()) {
-    "ja" -> "JP"
+    "ja", "jp" -> "JP"
+    "zh", "cn" -> "ZH"
     else -> null
 }
 
@@ -269,29 +275,16 @@ data class ChartPoint(
 }
 
 enum class CardmarketPriceType(val label: String) {
-    TREND("Trend"),
     AVG("Avg"),
     LOW("Low")
 }
 
 fun CardCatalogEntity.effectiveMarketPriceEur(
     variant: CardVariant = CardVariant.NORMAL,
-    priceType: CardmarketPriceType = CardmarketPriceType.TREND
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG
 ): Double? {
     val isHolo = variant == CardVariant.HOLO || variant == CardVariant.FIRST_EDITION || variant == CardVariant.REVERSE_HOLO
     return when (priceType) {
-        CardmarketPriceType.TREND -> if (isHolo) {
-            trendHoloEur?.takeIf { it > 0.0 }
-                ?: trendEur?.takeIf { it > 0.0 }
-                ?: avg7Eur?.takeIf { it > 0.0 }
-                ?: lowHoloEur?.takeIf { it > 0.0 }
-                ?: lowEur?.takeIf { it > 0.0 }
-        } else {
-            trendEur?.takeIf { it > 0.0 }
-                ?: avg7Eur?.takeIf { it > 0.0 }
-                ?: lowEur?.takeIf { it > 0.0 }
-                ?: trendHoloEur?.takeIf { it > 0.0 }
-        }
         CardmarketPriceType.AVG -> if (isHolo) {
             avg7Eur?.takeIf { it > 0.0 }
                 ?: trendHoloEur?.takeIf { it > 0.0 }
@@ -322,7 +315,7 @@ fun CardCatalogEntity.effectiveMarketPriceEur(
 fun CardCatalogEntity.effectiveUnitPricePln(
     variant: CardVariant = CardVariant.NORMAL,
     eurPlnRate: Double = 4.30,
-    priceType: CardmarketPriceType = CardmarketPriceType.TREND
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG
 ): Double? {
     manualPricePln?.takeIf { it > 0.0 }?.let { return it }
     val eur = effectiveMarketPriceEur(variant, priceType) ?: return null
@@ -338,7 +331,7 @@ fun CardCatalogEntity.effectiveUnitPricePlnWithFallback(
     variant: CardVariant = CardVariant.NORMAL,
     eurPlnRate: Double = 4.30,
     siblingVariants: List<CardCatalogEntity> = emptyList(),
-    priceType: CardmarketPriceType = CardmarketPriceType.TREND
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG
 ): Pair<Double?, Boolean> {
     effectiveUnitPricePln(variant, eurPlnRate, priceType)?.let { return it to false }
     val orderedSiblings = siblingVariants
@@ -357,10 +350,8 @@ fun CardCatalogEntity.effectiveUnitPricePlnWithFallback(
 fun CardCatalogEntity.hasManualPriceOverride(): Boolean = (manualPricePln ?: 0.0) > 0.0
 
 fun SealedProductEntity.effectiveMarketPriceEur(
-    priceType: CardmarketPriceType = CardmarketPriceType.TREND
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG
 ): Double? = when (priceType) {
-    CardmarketPriceType.TREND ->
-        trendEur?.takeIf { it > 0.0 } ?: avg7Eur?.takeIf { it > 0.0 } ?: lowEur?.takeIf { it > 0.0 }
     CardmarketPriceType.AVG ->
         avg7Eur?.takeIf { it > 0.0 } ?: trendEur?.takeIf { it > 0.0 } ?: lowEur?.takeIf { it > 0.0 }
     CardmarketPriceType.LOW ->
@@ -369,7 +360,7 @@ fun SealedProductEntity.effectiveMarketPriceEur(
 
 fun SealedProductEntity.effectiveUnitPricePln(
     eurPlnRate: Double = 4.30,
-    priceType: CardmarketPriceType = CardmarketPriceType.TREND
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG
 ): Double? {
     manualPricePln?.takeIf { it > 0.0 }?.let { return it }
     val eur = effectiveMarketPriceEur(priceType) ?: return null

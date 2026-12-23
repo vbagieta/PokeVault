@@ -43,16 +43,18 @@ class CardmarketPriceSyncJobService : JobService() {
     companion object {
         private const val JOB_ID = 6401
         private const val TWICE_DAILY_INTERVAL_MS = 12L * 60L * 60L * 1000L
+        private const val FLEX_INTERVAL_MS = 3L * 60L * 60L * 1000L
 
         fun schedule(context: Context) {
             val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
-            if (scheduler.getPendingJob(JOB_ID) != null) return
+            val existing = scheduler.getPendingJob(JOB_ID)
+            if (existing != null && existing.isPersisted) return
 
             val component = ComponentName(context, CardmarketPriceSyncJobService::class.java)
             val jobInfo = JobInfo.Builder(JOB_ID, component)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPeriodic(TWICE_DAILY_INTERVAL_MS)
-                .setPersisted(false)
+                .setPeriodic(TWICE_DAILY_INTERVAL_MS, FLEX_INTERVAL_MS)
+                .setPersisted(true)
                 .build()
             scheduler.schedule(jobInfo)
         }

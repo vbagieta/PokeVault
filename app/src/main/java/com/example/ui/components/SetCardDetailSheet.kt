@@ -61,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -114,13 +115,14 @@ fun SetCardDetailSheet(
     variantCards: List<CardCatalogEntity> = listOf(card),
     ownedGroup: GroupedCollectionCard?,
     eurPlnRate: Double = 4.30,
-    priceType: CardmarketPriceType = CardmarketPriceType.TREND,
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG,
     showLanguageRow: Boolean = true,
     onDismiss: () -> Unit,
     onConfirmAdd: (card: CardCatalogEntity, variant: CardVariant, condition: CardCondition, quantity: Int, purchasePricePln: Double) -> Unit,
     onConfirmEdit: (entryId: Long, variant: CardVariant, condition: CardCondition, quantity: Int, purchasePricePln: Double) -> Unit,
     onRefreshPrice: ((CardCatalogEntity) -> Unit)? = null,
     onSetManualPrice: ((cardId: String, pricePln: Double?) -> Unit)? = null,
+    onEditCustom: (() -> Unit)? = null,
     onDeleteEntry: (Long) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -299,10 +301,7 @@ fun SetCardDetailSheet(
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = VaultSurface,
-                border = BorderStroke(
-                    1.dp,
-                    if (isManualOverride) AmberNotice.copy(alpha = 0.55f) else VaultBorder
-                ),
+                border = BorderStroke(1.dp, VaultBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -310,7 +309,9 @@ fun SetCardDetailSheet(
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -333,27 +334,12 @@ fun SetCardDetailSheet(
                         )
                     }
 
-                    if (!isManualOverride && (normalEur != null || holoEur != null || activeCard.avg7Eur != null || activeCard.lowEur != null)) {
-                        val detailParts = buildList {
-                            activeCard.trendEur?.takeIf { it > 0.0 }?.let { add("Trend: ${Formatters.formatEur(it)}") }
-                            activeCard.avg7Eur?.takeIf { it > 0.0 }?.let { add("Avg: ${Formatters.formatEur(it)}") }
-                            activeCard.lowEur?.takeIf { it > 0.0 }?.let { add("Low: ${Formatters.formatEur(it)}") }
-                            if (holoEur != null && holoEur != normalEur) {
-                                add("Holo: ${Formatters.formatEur(holoEur)}")
-                            }
-                        }
-                        if (detailParts.isNotEmpty()) {
-                            Text(
-                                text = detailParts.joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
-                        }
-                    } else if (isManualOverride && normalEur != null) {
+                    if (isManualOverride && normalEur != null) {
                         Text(
-                            text = "Rynkowa Cardmarket: ${Formatters.formatPln(normalEur * eurPlnRate)} (${Formatters.formatEur(normalEur)})",
+                            text = "Rynkowa Cardmarket: ${Formatters.formatPln(normalEur * eurPlnRate)}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextMuted
+                            color = TextMuted,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
                         )
                     }
 
@@ -371,30 +357,27 @@ fun SetCardDetailSheet(
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                     }
                                 },
-                                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.5f)),
+                                border = BorderStroke(1.dp, VaultBorder),
                                 shape = RoundedCornerShape(9.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(36.dp)
                                     .testTag("card_open_cardmarket_button")
                             ) {
                                 Text(
-                                    text = "Sprawdź na Cardmarket",
+                                    text = "Cardmarket",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                                     color = CyanAccent,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false
                                 )
                             }
                         }
                         if (onSetManualPrice != null) {
                             OutlinedButton(
                                 onClick = { showManualPriceDialog = true },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isManualOverride) AmberNotice.copy(alpha = 0.6f) else VaultBorder
-                                ),
+                                border = BorderStroke(1.dp, VaultBorder),
                                 shape = RoundedCornerShape(9.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                                 modifier = Modifier
@@ -405,15 +388,42 @@ fun SetCardDetailSheet(
                                 Icon(
                                     imageVector = Icons.Filled.Edit,
                                     contentDescription = null,
-                                    tint = if (isManualOverride) AmberNotice else TextPrimary,
+                                    tint = TextPrimary,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = if (isManualOverride) "Zmień cenę" else "Nadpisz cenę",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isManualOverride) AmberNotice else TextPrimary,
-                                    maxLines = 1
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (onEditCustom != null) {
+                            OutlinedButton(
+                                onClick = onEditCustom,
+                                border = BorderStroke(1.dp, VaultBorder),
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = null,
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Edytuj",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -436,7 +446,9 @@ fun SetCardDetailSheet(
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -856,13 +868,14 @@ fun SetSealedDetailSheet(
     sealed: SealedProductEntity,
     ownedGroup: GroupedCollectionSealed?,
     eurPlnRate: Double = 4.30,
-    priceType: CardmarketPriceType = CardmarketPriceType.TREND,
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG,
     showLanguageRow: Boolean = true,
     onDismiss: () -> Unit,
     onConfirmAdd: (condition: CardCondition, quantity: Int, purchasePricePln: Double) -> Unit,
     onConfirmEdit: (entryId: Long, condition: CardCondition, quantity: Int, purchasePricePln: Double) -> Unit,
     onRefreshPrice: ((SealedProductEntity) -> Unit)? = null,
     onSetManualPrice: ((sealedId: String, pricePln: Double?) -> Unit)? = null,
+    onEditCustom: (() -> Unit)? = null,
     onDeleteEntry: (Long) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -968,7 +981,9 @@ fun SetSealedDetailSheet(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         CardMetaRow(label = "Set", value = sealed.setName)
-                        CardMetaRow(label = "Kod setu", value = sealed.setCode)
+                        if (!sealed.sealedId.startsWith("custom_sealed_") && !sealed.setCode.equals("CUSTOM", ignoreCase = true)) {
+                            CardMetaRow(label = "Kod setu", value = sealed.setCode)
+                        }
                         if (showLanguageRow) {
                             CardMetaRow(
                                 label = "Język",
@@ -986,10 +1001,7 @@ fun SetSealedDetailSheet(
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = VaultSurface,
-                border = BorderStroke(
-                    1.dp,
-                    if (isManualOverride) AmberNotice.copy(alpha = 0.55f) else VaultBorder
-                ),
+                border = BorderStroke(1.dp, VaultBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -997,7 +1009,9 @@ fun SetSealedDetailSheet(
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1016,17 +1030,12 @@ fun SetSealedDetailSheet(
                         )
                     }
 
-                    if (!isManualOverride && marketEur != null) {
+                    if (isManualOverride && marketEur != null) {
                         Text(
-                            text = "Trend: ${Formatters.formatEur(marketEur)}",
+                            text = "Rynkowa Cardmarket: ${Formatters.formatPln(marketEur * eurPlnRate)}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                    } else if (isManualOverride && marketEur != null) {
-                        Text(
-                            text = "Rynkowa Cardmarket: ${Formatters.formatPln(marketEur * eurPlnRate)} (${Formatters.formatEur(marketEur)})",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextMuted
+                            color = TextMuted,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
                         )
                     }
 
@@ -1044,30 +1053,27 @@ fun SetSealedDetailSheet(
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                     }
                                 },
-                                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.5f)),
+                                border = BorderStroke(1.dp, VaultBorder),
                                 shape = RoundedCornerShape(9.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(36.dp)
                                     .testTag("sealed_open_cardmarket_button")
                             ) {
                                 Text(
-                                    text = "Sprawdź na Cardmarket",
+                                    text = "Cardmarket",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                                     color = CyanAccent,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false
                                 )
                             }
                         }
                         if (onSetManualPrice != null) {
                             OutlinedButton(
                                 onClick = { showManualPriceDialog = true },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isManualOverride) AmberNotice.copy(alpha = 0.6f) else VaultBorder
-                                ),
+                                border = BorderStroke(1.dp, VaultBorder),
                                 shape = RoundedCornerShape(9.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                                 modifier = Modifier
@@ -1078,15 +1084,42 @@ fun SetSealedDetailSheet(
                                 Icon(
                                     imageVector = Icons.Filled.Edit,
                                     contentDescription = null,
-                                    tint = if (isManualOverride) AmberNotice else TextPrimary,
+                                    tint = TextPrimary,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = if (isManualOverride) "Zmień cenę" else "Nadpisz cenę",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isManualOverride) AmberNotice else TextPrimary,
-                                    maxLines = 1
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (onEditCustom != null) {
+                            OutlinedButton(
+                                onClick = onEditCustom,
+                                border = BorderStroke(1.dp, VaultBorder),
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = null,
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Edytuj",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -1109,12 +1142,14 @@ fun SetSealedDetailSheet(
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (editingEntry != null) "Edytuj sztukę Sealed" else "Dodaj do kolekcji",
+                            text = if (editingEntry != null) "Edytuj produkt" else "Dodaj do kolekcji",
                             style = MaterialTheme.typography.labelLarge,
                             color = if (editingEntry != null) CyanAccent else TextPrimary
                         )
@@ -1331,7 +1366,7 @@ fun SetSealedDetailSheet(
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = "Sealed · ${entry.condition} · ×${entry.quantity}",
+                                    text = "Produkt · ${entry.condition} · ×${entry.quantity}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = CyanAccent
                                 )
@@ -1367,7 +1402,7 @@ fun SetSealedDetailSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Edit,
-                                        contentDescription = "Edytuj produkt Sealed",
+                                        contentDescription = "Edytuj produkt",
                                         tint = CyanAccent,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -1385,7 +1420,7 @@ fun SetSealedDetailSheet(
                                 ) {
                                     Icon(
                                         imageVector = com.example.ui.theme.VaultIcons.DeleteOutlined,
-                                        contentDescription = "Usuń produkt Sealed",
+                                        contentDescription = "Usuń produkt",
                                         tint = LossCoral,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -1428,7 +1463,7 @@ private fun ManualPriceOverrideDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = ObsidianBg,
+        containerColor = VaultSurface,
         title = {
             Text(
                 text = "Nadpisz cenę",
@@ -1478,7 +1513,7 @@ private fun ManualPriceOverrideDialog(
                 },
                 border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.55f)),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = CyanAccent.copy(alpha = 0.14f),
+                    containerColor = Color.Transparent,
                     contentColor = CyanAccent
                 )
             ) {
@@ -1488,8 +1523,16 @@ private fun ManualPriceOverrideDialog(
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if ((currentManualPln ?: 0.0) > 0.0) {
-                    TextButton(onClick = { onSave(null) }) {
-                        Text("Usuń nadpisanie", color = LossCoral)
+                    Button(
+                        onClick = { onSave(null) },
+                        border = BorderStroke(1.dp, LossCoral.copy(alpha = 0.55f)),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = LossCoral
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("Usuń nadpisanie")
                     }
                 }
                 TextButton(onClick = onDismiss) {
