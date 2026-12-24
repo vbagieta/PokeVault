@@ -1,0 +1,1792 @@
+package com.example.ui.components
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalOverscrollFactory
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.local.CardCatalogEntity
+import com.example.data.local.CollectionItemEntity
+import com.example.data.local.SealedCollectionItemEntity
+import com.example.data.local.SealedProductEntity
+import com.example.domain.model.CardCondition
+import com.example.domain.model.CardLanguage
+import com.example.domain.model.CardVariant
+import com.example.domain.model.CardmarketPriceType
+import com.example.domain.model.GroupedCollectionCard
+import com.example.domain.model.GroupedCollectionSealed
+import com.example.domain.model.availableVariants
+import com.example.domain.model.cardLanguage
+import com.example.domain.model.effectiveApiCardId
+import com.example.domain.model.effectiveApiSetId
+import com.example.domain.model.effectiveMarketPriceEur
+import com.example.domain.model.effectiveUnitPricePln
+import com.example.domain.model.effectiveUnitPricePlnWithFallback
+import com.example.domain.model.hasManualPriceOverride
+import com.example.domain.model.normalizedRarityBucket
+import com.example.domain.model.printVariantLabel
+import com.example.domain.model.sortedPrintVariants
+import com.example.ui.theme.AmberNotice
+import com.example.ui.theme.CyanAccent
+import com.example.ui.theme.LossCoral
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.ProfitEmerald
+import com.example.ui.theme.ProfitEmeraldBg
+import com.example.ui.theme.ReverseHoloViolet
+import com.example.ui.theme.TabularNumberStyle
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VaultBorder
+import com.example.ui.theme.VaultBorderSubtle
+import com.example.ui.theme.VaultSeparator
+import com.example.ui.theme.VaultSurface
+import com.example.ui.theme.VaultSurfaceElevated
+import com.example.ui.theme.VaultSurfaceHighest
+import com.example.ui.util.Formatters
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SetCardDetailSheet(
+    card: CardCatalogEntity,
+    variantCards: List<CardCatalogEntity> = listOf(card),
+    ownedGroup: GroupedCollectionCard?,
+    eurPlnRate: Double = 4.30,
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG,
+    showLanguageRow: Boolean = true,
+    onDismiss: () -> Unit,
+    onConfirmAdd: (card: CardCatalogEntity, variant: CardVariant, condition: CardCondition, quantity: Int, purchasePricePln: Double) -> Unit,
+    onConfirmEdit: (entryId: Long, variant: CardVariant, condition: CardCondition, quantity: Int, purchasePricePln: Double) -> Unit,
+    onRefreshPrice: ((CardCatalogEntity) -> Unit)? = null,
+    onSetManualPrice: ((cardId: String, pricePln: Double?) -> Unit)? = null,
+    onEditCustom: (() -> Unit)? = null,
+    onDeleteEntry: (Long) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val orderedPrintVariants = remember(card, variantCards) {
+        val pool = if (variantCards.any { it.cardId == card.cardId }) variantCards else (listOf(card) + variantCards)
+        pool.distinctBy { it.cardId }.sortedPrintVariants()
+    }
+    val basePrintName = orderedPrintVariants.firstOrNull()?.name ?: card.name
+    val printByCardId = remember(orderedPrintVariants) {
+        orderedPrintVariants.associateBy { it.cardId }
+    }
+    var activeCardId by remember(card.cardId) {
+        mutableStateOf(card.cardId)
+    }
+    val activeCard = printByCardId[activeCardId] ?: card
+    var showManualPriceDialog by remember { mutableStateOf(false) }
+
+    val normalizedRarity = activeCard.normalizedRarityBucket()
+    val variants = activeCard.availableVariants()
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var editingEntry by remember(card.cardId) { mutableStateOf<CollectionItemEntity?>(null) }
+    var entryToDelete by remember(card.cardId) { mutableStateOf<CollectionItemEntity?>(null) }
+    var selectedVariant by remember(activeCard.cardId) {
+        mutableStateOf(variants.firstOrNull() ?: CardVariant.NORMAL)
+    }
+    var selectedCondition by remember(card.cardId) {
+        mutableStateOf(CardCondition.NM)
+    }
+    var quantity by remember(card.cardId) { mutableIntStateOf(1) }
+    var purchasePriceInput by remember(card.cardId) { mutableStateOf("") }
+
+    LaunchedEffect(activeCard.cardId) {
+        if (editingEntry == null && selectedVariant !in variants) {
+            selectedVariant = variants.firstOrNull() ?: CardVariant.NORMAL
+        }
+    }
+
+    val predictiveBackProgress = remember { Animatable(0f) }
+    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).dp
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = VaultSheetShape,
+        dragHandle = { VaultDragHandle() },
+        tonalElevation = 0.dp,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
+        containerColor = VaultSurfaceElevated,
+        contentColor = TextPrimary,
+        modifier = Modifier.graphicsLayer {
+            translationY = predictiveBackProgress.value * size.height
+        }
+    ) {
+        PredictiveBackHandler { progressFlow ->
+            try {
+                progressFlow.collect { backEvent ->
+                    predictiveBackProgress.snapTo(backEvent.progress * 0.55f)
+                }
+                predictiveBackProgress.animateTo(1f, tween(130))
+                onDismiss()
+            } catch (_: CancellationException) {
+                predictiveBackProgress.animateTo(0f, tween(130))
+            }
+        }
+        CompositionLocalProvider(LocalOverscrollFactory provides null) {
+            val scrollGuard = rememberBottomSheetScrollGuard()
+            val scrollState = rememberScrollState()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxSheetHeight)
+                    .nestedScroll(scrollGuard)
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 18.dp)
+                    .padding(top = 12.dp)
+                    .navigationBarsPadding()
+                    .padding(bottom = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                CardArtwork(
+                    card = activeCard,
+                    highRes = true,
+                    modifier = Modifier.width(114.dp)
+                )
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(160.dp),
+                    verticalArrangement = Arrangement.Bottom
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(bottom = 10.dp)
+                    ) {
+                        Text(
+                            text = activeCard.name,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 19.sp,
+                                lineHeight = 22.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = activeCard.setName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = VaultSurface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(0.dp)
+                        ) {
+                            CardMetaRow(label = "Numer", value = activeCard.displayNumber)
+                            HorizontalDivider(color = VaultSeparator, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 5.dp))
+                            CardMetaRow(label = "Rzadkość", value = normalizedRarity)
+                            if (showLanguageRow) {
+                                HorizontalDivider(color = VaultSeparator, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 5.dp))
+                                val langText = activeCard.cardLanguage().shortBadge
+                                CardMetaRow(label = "Język", value = langText)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (orderedPrintVariants.size > 1 && editingEntry == null) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = "Rodzaj karty (${orderedPrintVariants.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        orderedPrintVariants.forEachIndexed { idx, printCard ->
+                            val selected = activeCard.cardId == printCard.cardId
+                            InlineOptionChip(
+                                label = printCard.printVariantLabel(basePrintName),
+                                selected = selected,
+                                onClick = { activeCardId = printCard.cardId },
+                                modifier = Modifier.testTag("detail_print_variant_$idx")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Pricing Card (Cardmarket + Manual Price Override + sibling variant fallback)
+            val normalEur = activeCard.effectiveMarketPriceEur(CardVariant.NORMAL, priceType)
+            val holoEur = activeCard.effectiveMarketPriceEur(CardVariant.HOLO, priceType)
+            val (effectivePln, isFallbackPrice) = activeCard.effectiveUnitPricePlnWithFallback(
+                variant = selectedVariant,
+                eurPlnRate = eurPlnRate,
+                siblingVariants = orderedPrintVariants,
+                priceType = priceType
+            )
+            val isManualOverride = activeCard.hasManualPriceOverride()
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = VaultSurface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = when {
+                                isManualOverride -> "Wycena (ręczna)"
+                                isFallbackPrice -> "Wycena (z wersji podstawowej)"
+                                else -> "Wycena Cardmarket"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isManualOverride) AmberNotice else TextSecondary
+                        )
+                        Text(
+                            text = if (effectivePln != null) Formatters.formatPln(effectivePln) else "Brak ceny",
+                            style = TabularNumberStyle.copy(
+                                fontSize = MaterialTheme.typography.titleMedium.fontSize,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = if (effectivePln != null) ProfitEmerald else TextMuted
+                        )
+                    }
+
+                    if (isManualOverride && normalEur != null) {
+                        Text(
+                            text = "Rynkowa Cardmarket: ${Formatters.formatPln(normalEur * eurPlnRate)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val cmProductId = activeCard.cardmarketProductId
+                        if (cmProductId != null && cmProductId > 0L) {
+                            val context = LocalContext.current
+                            OutlinedButton(
+                                onClick = {
+                                    val url = "https://www.cardmarket.com/en/Pokemon/Products?idProduct=$cmProductId"
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    }
+                                },
+                                border = null,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = VaultSurfaceHighest,
+                                    contentColor = Color.White
+                                ),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .testTag("card_open_cardmarket_button")
+                            ) {
+                                Text(
+                                    text = "Cardmarket",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        if (onSetManualPrice != null) {
+                            OutlinedButton(
+                                onClick = { showManualPriceDialog = true },
+                                border = null,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = VaultSurfaceHighest,
+                                    contentColor = TextPrimary
+                                ),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .testTag("card_override_price_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = null,
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = if (isManualOverride) "Zmień cenę" else "Nadpisz cenę",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (onEditCustom != null) {
+                            OutlinedButton(
+                                onClick = onEditCustom,
+                                border = null,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = VaultSurfaceHighest,
+                                    contentColor = TextPrimary
+                                ),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = null,
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Edytuj",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Inline Add / Edit Collection Form (unified inside the same sheet)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = VaultSurface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (editingEntry != null) "Edytuj egzemplarz" else "Dodaj do kolekcji",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (editingEntry != null) CyanAccent else TextPrimary
+                        )
+                        if (editingEntry != null) {
+                            Text(
+                                text = "Anuluj",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextMuted,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        editingEntry = null
+                                        selectedVariant = variants.firstOrNull() ?: CardVariant.NORMAL
+                                        selectedCondition = CardCondition.NM
+                                        quantity = 1
+                                        purchasePriceInput = ""
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    // Variant & Condition dropdown buttons in one compact row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        var variantMenuExpanded by remember { mutableStateOf(false) }
+                        val hasMultipleVariants = variants.size > 1
+                        Box(modifier = Modifier.weight(1f)) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = VaultSurfaceHighest,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .then(
+                                        if (hasMultipleVariants) Modifier.clickable { variantMenuExpanded = true } else Modifier
+                                    )
+                                    .testTag("variant_dropdown_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = selectedVariant.labelPl,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (selectedVariant == CardVariant.REVERSE_HOLO) ReverseHoloViolet else TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (hasMultipleVariants) {
+                                        Icon(
+                                            imageVector = Icons.Filled.KeyboardArrowDown,
+                                            contentDescription = "Wybierz wariant",
+                                            tint = TextSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (hasMultipleVariants) {
+                                LiquidDropdownMenu(
+                                    expanded = variantMenuExpanded,
+                                    onDismissRequest = { variantMenuExpanded = false }
+                                ) {
+                                    variants.forEachIndexed { idx, variant ->
+                                        val isChosen = selectedVariant == variant
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = variant.labelPl,
+                                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                                        fontWeight = if (isChosen) FontWeight.SemiBold else FontWeight.Normal
+                                                    ),
+                                                    color = when {
+                                                        isChosen && variant == CardVariant.REVERSE_HOLO -> ReverseHoloViolet
+                                                        isChosen -> Color.White
+                                                        else -> TextSecondary
+                                                    }
+                                                )
+                                            },
+                                            onClick = {
+                                                selectedVariant = variant
+                                                variantMenuExpanded = false
+                                            },
+                                            modifier = Modifier.testTag("variant_chip_${variant.name.lowercase()}")
+                                        )
+                                        if (idx < variants.lastIndex) VaultMenuDivider()
+                                    }
+                                }
+                            }
+                        }
+
+                        var conditionMenuExpanded by remember { mutableStateOf(false) }
+                        Box(modifier = Modifier.weight(1f)) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = VaultSurfaceHighest,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { conditionMenuExpanded = true }
+                                    .testTag("condition_dropdown_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = selectedCondition.label,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Filled.KeyboardArrowDown,
+                                        contentDescription = "Wybierz stan",
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            LiquidDropdownMenu(
+                                expanded = conditionMenuExpanded,
+                                onDismissRequest = { conditionMenuExpanded = false }
+                            ) {
+                                CardCondition.entries.forEachIndexed { idx, condition ->
+                                    val isChosen = selectedCondition == condition
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = condition.label,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontWeight = if (isChosen) FontWeight.SemiBold else FontWeight.Normal
+                                                ),
+                                                color = if (isChosen) Color.White else TextSecondary
+                                            )
+                                        },
+                                        onClick = {
+                                            selectedCondition = condition
+                                            conditionMenuExpanded = false
+                                        },
+                                        modifier = Modifier.testTag("condition_chip_${condition.name.lowercase()}")
+                                    )
+                                    if (idx < CardCondition.entries.lastIndex) VaultMenuDivider()
+                                }
+                            }
+                        }
+                    }
+
+                    // Quantity + Purchase Price in one compact row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = VaultSurfaceHighest,
+                            modifier = Modifier.height(52.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 2.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { if (quantity > 1) quantity-- },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Text(
+                                        text = "−",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = if (quantity > 1) TextPrimary else TextMuted
+                                    )
+                                }
+                                Text(
+                                    text = "$quantity",
+                                    style = TabularNumberStyle.copy(
+                                        fontSize = MaterialTheme.typography.titleMedium.fontSize,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = TextPrimary,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                )
+                                IconButton(
+                                    onClick = { if (quantity < 99) quantity++ },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Add,
+                                        contentDescription = "Zwiększ ilość",
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = purchasePriceInput,
+                            onValueChange = { raw ->
+                                val sanitized = raw.replace(',', '.')
+                                if (sanitized.isEmpty() || sanitized.matches(Regex("^\\d{0,7}(\\.\\d{0,2})?$"))) {
+                                    purchasePriceInput = sanitized
+                                }
+                            },
+                            placeholder = {
+                                Text(
+                                    text = "Zakup",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextMuted,
+                                    maxLines = 1
+                                )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.White.copy(alpha = 0.28f),
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedContainerColor = VaultSurfaceHighest,
+                                unfocusedContainerColor = VaultSurfaceHighest,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary,
+                                cursorColor = TextPrimary
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            val parsedPrice = purchasePriceInput.trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                            val currentEdit = editingEntry
+                            if (currentEdit != null) {
+                                onConfirmEdit(
+                                    currentEdit.id,
+                                    selectedVariant,
+                                    selectedCondition,
+                                    quantity,
+                                    parsedPrice
+                                )
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Zapisano zmiany (×$quantity)",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                                editingEntry = null
+                                quantity = 1
+                                purchasePriceInput = ""
+                            } else {
+                                onConfirmAdd(
+                                    activeCard,
+                                    selectedVariant,
+                                    selectedCondition,
+                                    quantity,
+                                    parsedPrice
+                                )
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Dodano do kolekcji (×$quantity)",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                                quantity = 1
+                                purchasePriceInput = ""
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = TextPrimary,
+                            contentColor = ObsidianBg
+                        ),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(vertical = 11.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("set_card_add_button")
+                    ) {
+                        Icon(
+                            imageVector = if (editingEntry != null) Icons.Filled.Edit else Icons.Filled.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (editingEntry != null) "Zapisz zmiany" else "Dodaj do kolekcji",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                    }
+                }
+            }
+
+            if (ownedGroup != null && ownedGroup.entries.isNotEmpty()) {
+                HorizontalDivider(color = VaultBorder)
+
+                Text(
+                    text = "Twoje egzemplarze (${ownedGroup.totalQuantity})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary
+                )
+
+                val cardPeekOffsetPx = rememberSwipeDeleteHintOffset(hasEntries = true)
+                ownedGroup.entries.forEachIndexed { entryIdx, detail ->
+                    val entry = detail.item
+                    val variant = runCatching { CardVariant.valueOf(entry.variant) }.getOrDefault(CardVariant.NORMAL)
+                    val entryPrintLabel = if (orderedPrintVariants.size > 1) {
+                        printByCardId[entry.cardId]?.printVariantLabel(basePrintName)
+                    } else {
+                        null
+                    }
+                    val entryTitle = buildString {
+                        if (!entryPrintLabel.isNullOrBlank()) {
+                            append(entryPrintLabel)
+                            append(" · ")
+                        }
+                        append("${variant.labelPl} · ${entry.condition} · ×${entry.quantity}")
+                    }
+                    val isBeingEdited = editingEntry?.id == entry.id
+                    val enterEditMode: () -> Unit = {
+                        editingEntry = entry
+                        activeCardId = entry.cardId
+                        selectedVariant = variant
+                        selectedCondition = runCatching { CardCondition.valueOf(entry.condition) }
+                            .getOrDefault(CardCondition.NM)
+                        quantity = entry.quantity.coerceIn(1, 99)
+                        purchasePriceInput = if (entry.purchasePricePln > 0.0) {
+                            String.format(java.util.Locale.US, "%.2f", entry.purchasePricePln)
+                        } else {
+                            ""
+                        }
+                    }
+                    val dismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { value ->
+                            if (value == SwipeToDismissBoxValue.EndToStart) {
+                                entryToDelete = entry
+                            }
+                            false
+                        }
+                    )
+                    SwipeToDismissBox(
+                        state = dismissState,
+                        enableDismissFromStartToEnd = false,
+                        enableDismissFromEndToStart = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp)),
+                        backgroundContent = {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .fillMaxHeight()
+                                    .background(
+                                        if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) {
+                                            LossCoral.copy(alpha = 0.24f)
+                                        } else {
+                                            LossCoral.copy(alpha = 0.12f)
+                                        }
+                                    )
+                                    .padding(horizontal = 18.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Text(
+                                    text = "Usuń",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = LossCoral
+                                )
+                            }
+                        },
+                        content = {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isBeingEdited) VaultSurfaceHighest else VaultSurface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        if (entryIdx == 0 && cardPeekOffsetPx != 0f) {
+                                            translationX = cardPeekOffsetPx
+                                        }
+                                    }
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable(onClick = enterEditMode)
+                                    .testTag("edit_entry_${entry.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = entryTitle,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (variant == CardVariant.REVERSE_HOLO) ReverseHoloViolet else CyanAccent
+                                    )
+                                    val metaSub = buildString {
+                                        if (entry.purchasePricePln > 0.0) {
+                                            append("Zakup: ${Formatters.formatPln(entry.purchasePricePln)} · ")
+                                        }
+                                        append("Dodano: ${Formatters.formatTimestamp(entry.addedAt)}")
+                                    }
+                                    Text(
+                                        text = metaSub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+            }
+        }
+    }
+
+    entryToDelete?.let { pending ->
+        val pendingVariant = runCatching { CardVariant.valueOf(pending.variant) }.getOrDefault(CardVariant.NORMAL)
+        AlertDialog(
+            onDismissRequest = { entryToDelete = null },
+            shape = VaultDialogShape,
+            containerColor = VaultSurfaceElevated,
+            tonalElevation = 0.dp,
+            title = {
+                Text(
+                    text = "Usuń egzemplarz?",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "Usunąć ${pendingVariant.labelPl} · ${pending.condition} · ×${pending.quantity} z kolekcji?",
+                    style = MaterialTheme.typography.bodyMedium.merge(TabularNumberStyle),
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                VaultDialogDestructiveButton(
+                    text = "Usuń",
+                    onClick = {
+                        if (editingEntry?.id == pending.id) {
+                            editingEntry = null
+                        }
+                        onDeleteEntry(pending.id)
+                        entryToDelete = null
+                    }
+                )
+            },
+            dismissButton = {
+                VaultDialogCancelButton(onClick = { entryToDelete = null })
+            }
+        )
+    }
+
+    if (showManualPriceDialog && onSetManualPrice != null) {
+        ManualPriceOverrideDialog(
+            itemTitle = activeCard.name,
+            currentManualPln = activeCard.manualPricePln,
+            onDismiss = { showManualPriceDialog = false },
+            onSave = { newPrice ->
+                onSetManualPrice(activeCard.cardId, newPrice)
+                showManualPriceDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun InlineOptionChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accentColor: androidx.compose.ui.graphics.Color = TextPrimary,
+    fillMaxWidth: Boolean = false
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (selected) accentColor else VaultSurfaceHighest,
+        modifier = modifier
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.5.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = if (selected) ObsidianBg else TextPrimary.copy(alpha = 0.85f),
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = if (fillMaxWidth) {
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 8.dp)
+            } else {
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            }
+        )
+    }
+}
+
+@Composable
+private fun CardMetaRow(label: String, value: String, maxLines: Int = 1) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = if (maxLines > 1) Alignment.Top else Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = TextMuted,
+            modifier = Modifier.padding(end = 8.dp)
+        )
+        Text(
+            text = value,
+            style = TabularNumberStyle.copy(
+                fontSize = MaterialTheme.typography.labelMedium.fontSize,
+                fontWeight = FontWeight.Medium
+            ),
+            color = TextPrimary,
+            textAlign = TextAlign.End,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SetSealedDetailSheet(
+    sealed: SealedProductEntity,
+    ownedGroup: GroupedCollectionSealed?,
+    eurPlnRate: Double = 4.30,
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG,
+    showLanguageRow: Boolean = true,
+    onDismiss: () -> Unit,
+    onConfirmAdd: (condition: CardCondition, quantity: Int, purchasePricePln: Double) -> Unit,
+    onConfirmEdit: (entryId: Long, condition: CardCondition, quantity: Int, purchasePricePln: Double) -> Unit,
+    onRefreshPrice: ((SealedProductEntity) -> Unit)? = null,
+    onSetManualPrice: ((sealedId: String, pricePln: Double?) -> Unit)? = null,
+    onEditCustom: (() -> Unit)? = null,
+    onDeleteEntry: (Long) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showManualPriceDialog by remember { mutableStateOf(false) }
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var editingEntry by remember(sealed.sealedId) { mutableStateOf<SealedCollectionItemEntity?>(null) }
+    var entryToDelete by remember(sealed.sealedId) { mutableStateOf<SealedCollectionItemEntity?>(null) }
+    var selectedCondition by remember(sealed.sealedId) { mutableStateOf(CardCondition.NM) }
+    var quantity by remember(sealed.sealedId) { mutableIntStateOf(1) }
+    var purchasePriceInput by remember(sealed.sealedId) { mutableStateOf("") }
+
+    val predictiveBackProgress = remember { Animatable(0f) }
+    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).dp
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = VaultSheetShape,
+        dragHandle = { VaultDragHandle() },
+        tonalElevation = 0.dp,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
+        containerColor = VaultSurfaceElevated,
+        contentColor = TextPrimary,
+        modifier = Modifier.graphicsLayer {
+            translationY = predictiveBackProgress.value * size.height
+        }
+    ) {
+        PredictiveBackHandler { progressFlow ->
+            try {
+                progressFlow.collect { backEvent ->
+                    predictiveBackProgress.snapTo(backEvent.progress * 0.55f)
+                }
+                predictiveBackProgress.animateTo(1f, tween(130))
+                onDismiss()
+            } catch (_: CancellationException) {
+                predictiveBackProgress.animateTo(0f, tween(130))
+            }
+        }
+        CompositionLocalProvider(LocalOverscrollFactory provides null) {
+            val scrollGuard = rememberBottomSheetScrollGuard()
+            val scrollState = rememberScrollState()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxSheetHeight)
+                    .nestedScroll(scrollGuard)
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 18.dp)
+                    .padding(top = 12.dp)
+                    .navigationBarsPadding()
+                    .padding(bottom = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                SealedArtwork(
+                    sealed = sealed,
+                    modifier = Modifier.width(114.dp)
+                )
+
+                val showSealedCode = !sealed.sealedId.startsWith("custom_sealed_") && !sealed.setCode.equals("CUSTOM", ignoreCase = true)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(114.dp),
+                    verticalArrangement = Arrangement.Bottom
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(bottom = 10.dp)
+                    ) {
+                        Text(
+                            text = sealed.name,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 17.sp,
+                                lineHeight = 21.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = sealed.setName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (showSealedCode || showLanguageRow) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = VaultSurface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(0.dp)
+                            ) {
+                                if (showSealedCode) {
+                                    CardMetaRow(label = "Kod setu", value = sealed.setCode)
+                                }
+                                if (showSealedCode && showLanguageRow) {
+                                    HorizontalDivider(color = VaultSeparator, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 5.dp))
+                                }
+                                if (showLanguageRow) {
+                                    CardMetaRow(
+                                        label = "Język",
+                                        value = sealed.cardLanguage().shortBadge
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Pricing Card (Cardmarket + Manual Price Override)
+            val marketEur = sealed.effectiveMarketPriceEur(priceType)
+            val effectivePln = sealed.effectiveUnitPricePln(eurPlnRate = eurPlnRate, priceType = priceType)
+            val isManualOverride = sealed.hasManualPriceOverride()
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = VaultSurface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isManualOverride) "Wycena (ręczna)" else "Wycena Cardmarket",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isManualOverride) AmberNotice else TextSecondary
+                        )
+                        Text(
+                            text = if (effectivePln != null) Formatters.formatPln(effectivePln) else "Brak ceny",
+                            style = TabularNumberStyle.copy(
+                                fontSize = MaterialTheme.typography.titleMedium.fontSize,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = if (effectivePln != null) ProfitEmerald else TextMuted
+                        )
+                    }
+
+                    if (isManualOverride && marketEur != null) {
+                        Text(
+                            text = "Rynkowa Cardmarket: ${Formatters.formatPln(marketEur * eurPlnRate)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val sealedCmId = sealed.cardmarketProductId
+                        if (sealedCmId != null && sealedCmId > 0L) {
+                            val context = LocalContext.current
+                            OutlinedButton(
+                                onClick = {
+                                    val url = "https://www.cardmarket.com/en/Pokemon/Products?idProduct=$sealedCmId"
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    }
+                                },
+                                border = null,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = VaultSurfaceHighest,
+                                    contentColor = Color.White
+                                ),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .testTag("sealed_open_cardmarket_button")
+                            ) {
+                                Text(
+                                    text = "Cardmarket",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        if (onSetManualPrice != null) {
+                            OutlinedButton(
+                                onClick = { showManualPriceDialog = true },
+                                border = null,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = VaultSurfaceHighest,
+                                    contentColor = TextPrimary
+                                ),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .testTag("sealed_override_price_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = null,
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = if (isManualOverride) "Zmień cenę" else "Nadpisz cenę",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (onEditCustom != null) {
+                            OutlinedButton(
+                                onClick = onEditCustom,
+                                border = null,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = VaultSurfaceHighest,
+                                    contentColor = TextPrimary
+                                ),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = null,
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Edytuj",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Inline Add / Edit Sealed Form
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = VaultSurface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (editingEntry != null) "Edytuj produkt" else "Dodaj do kolekcji",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (editingEntry != null) CyanAccent else TextPrimary
+                        )
+                        if (editingEntry != null) {
+                            Text(
+                                text = "Anuluj",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextMuted,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        editingEntry = null
+                                        selectedCondition = CardCondition.NM
+                                        quantity = 1
+                                        purchasePriceInput = ""
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CardCondition.entries.forEach { condition ->
+                            InlineOptionChip(
+                                label = condition.label,
+                                selected = selectedCondition == condition,
+                                onClick = { selectedCondition = condition },
+                                fillMaxWidth = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("sealed_condition_chip_${condition.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = VaultSurfaceHighest,
+                            modifier = Modifier.height(52.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 2.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { if (quantity > 1) quantity-- },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Text(
+                                        text = "−",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = if (quantity > 1) TextPrimary else TextMuted
+                                    )
+                                }
+                                Text(
+                                    text = "$quantity",
+                                    style = TabularNumberStyle.copy(
+                                        fontSize = MaterialTheme.typography.titleMedium.fontSize,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = TextPrimary,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                )
+                                IconButton(
+                                    onClick = { if (quantity < 99) quantity++ },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Add,
+                                        contentDescription = "Zwiększ ilość",
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = purchasePriceInput,
+                            onValueChange = { raw ->
+                                val sanitized = raw.replace(',', '.')
+                                if (sanitized.isEmpty() || sanitized.matches(Regex("^\\d{0,7}(\\.\\d{0,2})?$"))) {
+                                    purchasePriceInput = sanitized
+                                }
+                            },
+                            placeholder = {
+                                Text(
+                                    text = "Zakup",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextMuted,
+                                    maxLines = 1
+                                )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.White.copy(alpha = 0.28f),
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedContainerColor = VaultSurfaceHighest,
+                                unfocusedContainerColor = VaultSurfaceHighest,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary,
+                                cursorColor = TextPrimary
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            val parsedPrice = purchasePriceInput.trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                            val currentEdit = editingEntry
+                            if (currentEdit != null) {
+                                onConfirmEdit(currentEdit.id, selectedCondition, quantity, parsedPrice)
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Zapisano zmiany (×$quantity)",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                                editingEntry = null
+                                quantity = 1
+                                purchasePriceInput = ""
+                            } else {
+                                onConfirmAdd(selectedCondition, quantity, parsedPrice)
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Dodano do kolekcji (×$quantity)",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                                quantity = 1
+                                purchasePriceInput = ""
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = TextPrimary,
+                            contentColor = ObsidianBg
+                        ),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(vertical = 11.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("set_sealed_add_button")
+                    ) {
+                        Icon(
+                            imageVector = if (editingEntry != null) Icons.Filled.Edit else Icons.Filled.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (editingEntry != null) "Zapisz zmiany" else "Dodaj do kolekcji",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                    }
+                }
+            }
+
+            if (ownedGroup != null && ownedGroup.entries.isNotEmpty()) {
+                HorizontalDivider(color = VaultBorder)
+
+                Text(
+                    text = "Twoje sztuki (${ownedGroup.totalQuantity})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary
+                )
+
+                val sealedPeekOffsetPx = rememberSwipeDeleteHintOffset(hasEntries = true)
+                ownedGroup.entries.forEachIndexed { entryIdx, entry ->
+                    val isBeingEdited = editingEntry?.id == entry.id
+                    val enterEditMode: () -> Unit = {
+                        editingEntry = entry
+                        selectedCondition = runCatching { CardCondition.valueOf(entry.condition) }
+                            .getOrDefault(CardCondition.NM)
+                        quantity = entry.quantity.coerceIn(1, 99)
+                        purchasePriceInput = if (entry.purchasePricePln > 0.0) {
+                            String.format(java.util.Locale.US, "%.2f", entry.purchasePricePln)
+                        } else {
+                            ""
+                        }
+                    }
+                    val dismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { value ->
+                            if (value == SwipeToDismissBoxValue.EndToStart) {
+                                entryToDelete = entry
+                            }
+                            false
+                        }
+                    )
+                    SwipeToDismissBox(
+                        state = dismissState,
+                        enableDismissFromStartToEnd = false,
+                        enableDismissFromEndToStart = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp)),
+                        backgroundContent = {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .fillMaxHeight()
+                                    .background(
+                                        if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) {
+                                            LossCoral.copy(alpha = 0.24f)
+                                        } else {
+                                            LossCoral.copy(alpha = 0.12f)
+                                        }
+                                    )
+                                    .padding(horizontal = 18.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Text(
+                                    text = "Usuń",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = LossCoral
+                                )
+                            }
+                        },
+                        content = {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isBeingEdited) VaultSurfaceHighest else VaultSurface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        if (entryIdx == 0 && sealedPeekOffsetPx != 0f) {
+                                            translationX = sealedPeekOffsetPx
+                                        }
+                                    }
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable(onClick = enterEditMode)
+                                    .testTag("edit_sealed_entry_${entry.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Produkt · ${entry.condition} · ×${entry.quantity}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = CyanAccent
+                                    )
+                                    val metaSub = buildString {
+                                        if (entry.purchasePricePln > 0.0) {
+                                            append("Zakup: ${Formatters.formatPln(entry.purchasePricePln)} · ")
+                                        }
+                                        append("Dodano: ${Formatters.formatTimestamp(entry.addedAt)}")
+                                    }
+                                    Text(
+                                        text = metaSub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+            }
+        }
+    }
+
+    entryToDelete?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { entryToDelete = null },
+            shape = VaultDialogShape,
+            containerColor = VaultSurfaceElevated,
+            tonalElevation = 0.dp,
+            title = {
+                Text(
+                    text = "Usuń produkt?",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "Usunąć Produkt · ${pending.condition} · ×${pending.quantity} z kolekcji?",
+                    style = MaterialTheme.typography.bodyMedium.merge(TabularNumberStyle),
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                VaultDialogDestructiveButton(
+                    text = "Usuń",
+                    onClick = {
+                        if (editingEntry?.id == pending.id) {
+                            editingEntry = null
+                        }
+                        onDeleteEntry(pending.id)
+                        entryToDelete = null
+                    }
+                )
+            },
+            dismissButton = {
+                VaultDialogCancelButton(onClick = { entryToDelete = null })
+            }
+        )
+    }
+
+    if (showManualPriceDialog && onSetManualPrice != null) {
+        ManualPriceOverrideDialog(
+            itemTitle = sealed.name,
+            currentManualPln = sealed.manualPricePln,
+            onDismiss = { showManualPriceDialog = false },
+            onSave = { newPrice ->
+                onSetManualPrice(sealed.sealedId, newPrice)
+                showManualPriceDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun rememberSwipeDeleteHintOffset(hasEntries: Boolean): Float {
+    val context = LocalContext.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val offsetAnim = remember { Animatable(0f) }
+
+    LaunchedEffect(hasEntries) {
+        if (!hasEntries) return@LaunchedEffect
+        val prefs = context.getSharedPreferences("pokevault_hints", android.content.Context.MODE_PRIVATE)
+        if (prefs.getBoolean("swipe_delete_hint_shown", false)) return@LaunchedEffect
+        prefs.edit().putBoolean("swipe_delete_hint_shown", true).apply()
+
+        val targetPx = -with(density) { 78.dp.toPx() }
+        kotlinx.coroutines.delay(450L)
+        offsetAnim.animateTo(
+            targetValue = targetPx,
+            animationSpec = tween(
+                durationMillis = 380,
+                easing = androidx.compose.animation.core.FastOutSlowInEasing
+            )
+        )
+        kotlinx.coroutines.delay(550L)
+        offsetAnim.animateTo(
+            targetValue = 0f,
+            animationSpec = androidx.compose.animation.core.spring(
+                dampingRatio = 0.78f,
+                stiffness = 320f
+            )
+        )
+    }
+    return offsetAnim.value
+}
+
+@Composable
+private fun ManualPriceOverrideDialog(
+    itemTitle: String,
+    currentManualPln: Double?,
+    onDismiss: () -> Unit,
+    onSave: (Double?) -> Unit
+) {
+    var inputText by remember(currentManualPln) {
+        mutableStateOf(
+            currentManualPln?.takeIf { it > 0.0 }?.let {
+                String.format(java.util.Locale.US, "%.2f", it)
+            }.orEmpty()
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = VaultDialogShape,
+        containerColor = VaultSurfaceElevated,
+        tonalElevation = 0.dp,
+        title = {
+            Text(
+                text = "Nadpisz cenę",
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = itemTitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = { raw ->
+                        if (raw.all { it.isDigit() || it == '.' || it == ',' }) {
+                            inputText = raw
+                        }
+                    },
+                    label = { Text("Cena za 1 szt.") },
+                    placeholder = { Text("np. 49.99") },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.merge(TabularNumberStyle),
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.White.copy(alpha = 0.30f),
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedContainerColor = VaultSurfaceHighest,
+                        unfocusedContainerColor = VaultSurfaceHighest,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedLabelColor = TextSecondary,
+                        unfocusedLabelColor = TextMuted,
+                        cursorColor = TextPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("manual_price_input")
+                )
+            }
+        },
+        confirmButton = {
+            VaultDialogPrimaryButton(
+                text = "Zapisz",
+                onClick = {
+                    val parsed = inputText.trim().replace(',', '.').toDoubleOrNull()
+                    onSave(parsed?.takeIf { it > 0.0 })
+                }
+            )
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if ((currentManualPln ?: 0.0) > 0.0) {
+                    VaultDialogDestructiveButton(
+                        text = "Usuń",
+                        onClick = { onSave(null) }
+                    )
+                }
+                VaultDialogCancelButton(onClick = onDismiss)
+            }
+        }
+    )
+}
