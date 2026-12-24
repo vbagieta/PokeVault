@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#000000" />
+    <title>PokéVault</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #000000;
+        color: #fafafa;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      a {
+        color: #fafafa;
+      }
+    </style>
+    <script>
+      (function () {
+        var p = window.location.pathname;
+        var segs = p.split('/').filter(Boolean);
+        // Project page on github.io -> /<repo>/, custom domain -> /
+        var isGithubIo = /\.github\.io$/i.test(window.location.hostname);
+        var base = isGithubIo && segs.length > 0 ? '/' + segs[0] + '/' : '/';
+        if (p !== base) {
+          window.location.replace(window.location.origin + base);
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <p>Przekierowywanie do <a href="./">PokéVault</a>…</p>
+  </body>
+</html>
