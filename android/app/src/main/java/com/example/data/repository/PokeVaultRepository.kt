@@ -796,7 +796,8 @@ class PokeVaultRepository(
     }
 
     suspend fun syncCollectionPricesAndRecordSnapshot(
-        forceAll: Boolean = false
+        forceAll: Boolean = false,
+        context: Context? = null
     ): Result<PriceSyncStats> = withContext(Dispatchers.IO) {
         runCatching {
             val client = priceClient
@@ -880,6 +881,27 @@ class PokeVaultRepository(
             )
             recordTodaySnapshot(overrideRate = liveRate)
 
+            if (!guideResult.notModified && prefs.priceUpdateNotificationEnabled && context != null) {
+                val sortedSnaps = snapshotDao.getAllSnapshotsOnce().sortedByDescending { it.dateKey }
+                val latestSnap = sortedSnaps.firstOrNull()
+                if (latestSnap != null) {
+                    val useLow = prefs.priceMetricMode.equals("LOW", ignoreCase = true)
+                    val curVal = if (useLow) (latestSnap.totalValueLowPln ?: latestSnap.totalValuePln) else latestSnap.totalValuePln
+                    val prevSnap = sortedSnaps.firstOrNull { it.dateKey < latestSnap.dateKey }
+                    val prevVal = prevSnap?.let {
+                        if (useLow) (it.totalValueLowPln ?: it.totalValuePln) else it.totalValuePln
+                    }
+                    val deltaPln = if (prevVal != null) curVal - prevVal else null
+                    val deltaPct = if (prevVal != null && prevVal > 0.0) ((curVal - prevVal) / prevVal) * 100.0 else null
+                    com.example.data.remote.VaultNotifications.postPriceUpdateSilent(
+                        context = context.applicationContext,
+                        totalValuePln = curVal,
+                        deltaPln = deltaPln,
+                        deltaPct = deltaPct
+                    )
+                }
+            }
+
             PriceSyncStats(
                 checkedCount = allProductIds.size,
                 pricedCount = pricedCount,
@@ -888,8 +910,8 @@ class PokeVaultRepository(
         }
     }
 
-    suspend fun checkAndSyncCardmarketPricesIfDue() {
-        runCatching {
+    suspend fun checkAndSyncCardmarketPricesIfDue(context: Context? = null) {
+        val result = runCatching {
             val prefs = preferences.getSnapshot()
             if (!prefs.databaseImported) return
             healOwnedCardsMetadataFromCatalog()
@@ -911,7 +933,16 @@ class PokeVaultRepository(
             if (prefs.lastPriceSyncAtMillis >= windowStart) {
                 return
             }
-            syncCollectionPricesAndRecordSnapshot(forceAll = false)
+            syncCollectionPricesAndRecordSnapshot(forceAll = false, context = context).getOrThrow()
+        }
+        val err = result.exceptionOrNull()
+        if (err != null && context != null) {
+            com.example.data.remote.VaultNotifications.postError(
+                context = context.applicationContext,
+                title = "Błąd aktualizacji cen",
+                message = err.localizedMessage ?: err.javaClass.simpleName,
+                notificationId = com.example.data.remote.VaultNotifications.NOTIF_ID_SYNC_ERROR
+            )
         }
     }
 

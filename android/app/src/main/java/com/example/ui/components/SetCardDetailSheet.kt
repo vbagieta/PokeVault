@@ -81,6 +81,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
@@ -308,14 +309,12 @@ fun SetCardDetailSheet(
                     )
                     if (showFullscreenHiRes && previewImageUri != null) {
                         val scope = rememberCoroutineScope()
-                        val showHoloShimmer = activeCard.hasHolo ||
-                            activeCard.hasReverse ||
-                            com.example.domain.model.isSpecialRarityBucket(activeCard.normalizedRarityBucket()) ||
-                            activeCard.normalizedRarityBucket().equals("Double Rare", ignoreCase = true)
+                        val showHoloShimmer = true
                         FullscreenHiResImageDialog(
                             imageUri = previewImageUri,
                             contentDescription = activeCard.name,
                             isSealed = false,
+                            isJapanese = activeCard.cardLanguage() == CardLanguage.JAPANESE,
                             hasHoloEffect = showHoloShimmer,
                             onDeleteHiRes = if (activeHiResUri != null) {
                                 {
@@ -2036,6 +2035,7 @@ private fun FullscreenHiResImageDialog(
     imageUri: String,
     contentDescription: String,
     isSealed: Boolean,
+    isJapanese: Boolean = false,
     hasHoloEffect: Boolean = false,
     onDeleteHiRes: (() -> Unit)?,
     onDismiss: () -> Unit
@@ -2047,53 +2047,73 @@ private fun FullscreenHiResImageDialog(
 
     var tiltX by remember { androidx.compose.runtime.mutableFloatStateOf(0f) } // -1f..1f (pitch)
     var tiltY by remember { androidx.compose.runtime.mutableFloatStateOf(0f) } // -1f..1f (roll)
+    var isTouchTilting by remember { mutableStateOf(false) }
+    var recalibrateGyroOnResume by remember { mutableStateOf(false) }
 
     if (enableGyroTilt) {
         androidx.compose.runtime.DisposableEffect(context) {
+            // Always start the preview from a neutral (0, 0) transform.
+            tiltX = 0f
+            tiltY = 0f
             val sensorManager = context.getSystemService(android.content.Context.SENSOR_SERVICE) as? android.hardware.SensorManager
             val sensor = sensorManager?.getDefaultSensor(android.hardware.Sensor.TYPE_GAME_ROTATION_VECTOR)
                 ?: sensorManager?.getDefaultSensor(android.hardware.Sensor.TYPE_ROTATION_VECTOR)
                 ?: sensorManager?.getDefaultSensor(android.hardware.Sensor.TYPE_GRAVITY)
-            val rotMatrix = FloatArray(9)
+            val curMatrix = FloatArray(9)
+            val baseMatrix = FloatArray(9)
+            val relMatrix = FloatArray(9)
             val orient = FloatArray(3)
             var hasBaseline = false
-            var basePitch = 0f
-            var baseRoll = 0f
+            var baseGravX = 0f
+            var baseGravY = 0f
             var smoothX = 0f
             var smoothY = 0f
-            val fullTiltRad = 0.28f // ~16° tilt reaches full dramatic deflection
-
-            fun wrapAngleDiff(target: Float, base: Float): Float {
-                var d = target - base
-                val pi = Math.PI.toFloat()
-                while (d > pi) d -= 2f * pi
-                while (d < -pi) d += 2f * pi
-                return d
-            }
+            val fullTiltRad = 0.28f
 
             val listener = object : android.hardware.SensorEventListener {
                 override fun onSensorChanged(event: android.hardware.SensorEvent) {
-                    val rawPitch: Float
-                    val rawRoll: Float
+                    if (isTouchTilting) return
+                    val dPitchRad: Float
+                    val dRollRad: Float
                     if (event.sensor.type == android.hardware.Sensor.TYPE_GRAVITY) {
-                        rawRoll = (event.values[0] / 9.81f).coerceIn(-1f, 1f) * 0.55f
-                        rawPitch = (event.values[1] / 9.81f).coerceIn(-1f, 1f) * 0.55f
+                        val gx = (event.values[0] / 9.81f).coerceIn(-1f, 1f) * 0.55f
+                        val gy = (event.values[1] / 9.81f).coerceIn(-1f, 1f) * 0.55f
+                        if (!hasBaseline || recalibrateGyroOnResume) {
+                            baseGravX = gx
+                            baseGravY = gy
+                            hasBaseline = true
+                            recalibrateGyroOnResume = false
+                            smoothX = 0f
+                            smoothY = 0f
+                        }
+                        dRollRad = gx - baseGravX
+                        dPitchRad = gy - baseGravY
                     } else {
-                        android.hardware.SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
-                        android.hardware.SensorManager.getOrientation(rotMatrix, orient)
-                        rawPitch = orient[1]
-                        rawRoll = orient[2]
+                        android.hardware.SensorManager.getRotationMatrixFromVector(curMatrix, event.values)
+                        if (!hasBaseline || recalibrateGyroOnResume) {
+                            System.arraycopy(curMatrix, 0, baseMatrix, 0, 9)
+                            hasBaseline = true
+                            recalibrateGyroOnResume = false
+                            smoothX = 0f
+                            smoothY = 0f
+                        }
+                        for (i in 0..2) {
+                            for (j in 0..2) {
+                                var sum = 0f
+                                for (k in 0..2) {
+                                    sum += baseMatrix[k * 3 + i] * curMatrix[k * 3 + j]
+                                }
+                                relMatrix[i * 3 + j] = sum
+                            }
+                        }
+                        android.hardware.SensorManager.getOrientation(relMatrix, orient)
+                        dPitchRad = orient[1]
+                        dRollRad = orient[2]
                     }
-                    if (!hasBaseline) {
-                        basePitch = rawPitch
-                        baseRoll = rawRoll
-                        hasBaseline = true
-                    }
-                    val dPitch = (wrapAngleDiff(rawPitch, basePitch) / fullTiltRad).coerceIn(-1f, 1f)
-                    val dRoll = (wrapAngleDiff(rawRoll, baseRoll) / fullTiltRad).coerceIn(-1f, 1f)
-                    // Responsive smoothing: fast reaction to wrist movement without jitter
-                    smoothX += (dPitch - smoothX) * 0.36f
-                    smoothY += (dRoll - smoothY) * 0.36f
+                    val targetX = (dPitchRad / fullTiltRad).coerceIn(-1f, 1f)
+                    val targetY = (dRollRad / fullTiltRad).coerceIn(-1f, 1f)
+                    smoothX += (targetX - smoothX) * 0.36f
+                    smoothY += (targetY - smoothY) * 0.36f
                     tiltX = smoothX
                     tiltY = smoothY
                 }
@@ -2104,11 +2124,16 @@ private fun FullscreenHiResImageDialog(
             }
             onDispose {
                 sensorManager?.unregisterListener(listener)
+                hasBaseline = false
+                tiltX = 0f
+                tiltY = 0f
             }
         }
     }
 
     val appearAnim = remember { Animatable(0f) }
+    val flipAnim = remember { Animatable(0f) }
+    val flipScope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         appearAnim.animateTo(
             targetValue = 1f,
@@ -2129,11 +2154,12 @@ private fun FullscreenHiResImageDialog(
         LaunchedEffect(dialogWindow) {
             val w = dialogWindow ?: return@LaunchedEffect
             w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-            w.setDimAmount(if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) 0.42f else 0.78f)
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            w.setDimAmount(if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) 0.56f else 0.82f)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                 w.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                 val attrs = w.attributes
-                attrs.blurBehindRadius = 64
+                attrs.blurBehindRadius = 96
                 w.attributes = attrs
             }
         }
@@ -2166,6 +2192,62 @@ private fun FullscreenHiResImageDialog(
                     onClick = onDismiss
                 )
         ) {
+            val touchTiltModifier = if (enableGyroTilt) {
+                Modifier.pointerInput(Unit) {
+                    val flipThresholdPx = 42.dp.toPx()
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val down = event.changes.firstOrNull()
+                            if (down != null && down.pressed) {
+                                var startX = down.position.x
+                                var totalDx = 0f
+                                var didFlip = false
+                                isTouchTilting = true
+                                while (true) {
+                                    val nextEvent = awaitPointerEvent()
+                                    val cur = nextEvent.changes.firstOrNull { it.id == down.id }
+                                    if (cur == null || !cur.pressed) {
+                                        if (!didFlip && kotlin.math.abs(totalDx) >= flipThresholdPx) {
+                                            val direction = if (totalDx >= 0f) 180f else -180f
+                                            val nextTarget = (kotlin.math.round(flipAnim.value / 180f) * 180f) + direction
+                                            flipScope.launch {
+                                                flipAnim.animateTo(
+                                                    targetValue = nextTarget,
+                                                    animationSpec = androidx.compose.animation.core.spring(
+                                                        dampingRatio = 0.80f,
+                                                        stiffness = 380f
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        isTouchTilting = false
+                                        recalibrateGyroOnResume = true
+                                        tiltX = 0f
+                                        tiltY = 0f
+                                        break
+                                    }
+                                    totalDx = cur.position.x - startX
+                                    val cx = size.width / 2f
+                                    val cy = size.height / 2f
+                                    if (cx > 1f && cy > 1f) {
+                                        val nx = ((cur.position.x - cx) / cx).coerceIn(-1f, 1f)
+                                        val ny = ((cur.position.y - cy) / cy).coerceIn(-1f, 1f)
+                                        tiltY = nx
+                                        tiltX = ny
+                                    }
+                                    cur.consume()
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Modifier
+            }
+            val rawFlipAngle = flipAnim.value
+            val normFlipAngle = ((rawFlipAngle % 360f) + 360f) % 360f
+            val showingBack = !isSealed && normFlipAngle in 90f..270f
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -2177,9 +2259,9 @@ private fun FullscreenHiResImageDialog(
                         scaleX = s
                         scaleY = s
                         if (enableGyroTilt) {
-                            cameraDistance = 10.5f * density
+                            cameraDistance = 12f * density
                             rotationX = (-tiltX * 15f).coerceIn(-16f, 16f)
-                            rotationY = (tiltY * 17f).coerceIn(-18f, 18f)
+                            rotationY = rawFlipAngle + (tiltY * 17f).coerceIn(-18f, 18f)
                         }
                     }
                     .then(
@@ -2194,122 +2276,130 @@ private fun FullscreenHiResImageDialog(
                                 .aspectRatio(2.5f / 3.5f)
                                 .clip(RoundedCornerShape(18.dp))
                         }
-                    ),
+                    )
+                    .then(touchTiltModifier),
                 contentAlignment = Alignment.Center
             ) {
-                coil.compose.AsyncImage(
-                    model = request,
-                    contentDescription = contentDescription,
-                    contentScale = if (isSealed) androidx.compose.ui.layout.ContentScale.Fit else androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = if (isSealed) {
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.76f).dp)
-                    } else {
-                        Modifier.fillMaxSize()
-                    }
-                )
-                if (enableGyroTilt) {
+                if (showingBack) {
+                    androidx.compose.foundation.Image(
+                        painter = androidx.compose.ui.res.painterResource(
+                            id = if (isJapanese) com.example.R.drawable.card_back_jp else com.example.R.drawable.card_back_en
+                        ),
+                        contentDescription = contentDescription,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { scaleX = -1f }
+                    )
+                } else {
+                    coil.compose.AsyncImage(
+                        model = request,
+                        contentDescription = contentDescription,
+                        contentScale = if (isSealed) androidx.compose.ui.layout.ContentScale.Fit else androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = if (isSealed) {
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.76f).dp)
+                        } else {
+                            Modifier.fillMaxSize()
+                        }
+                    )
+                }
+                if (enableGyroTilt && !showingBack) {
                     androidx.compose.foundation.Canvas(
                         modifier = Modifier.matchParentSize()
                     ) {
                         val w = size.width
                         val h = size.height
                         val normShift = ((tiltY * 0.85f) + (-tiltX * 0.35f)).coerceIn(-1.15f, 1.15f)
-                        val tiltMag = kotlin.math.hypot(tiltX.toDouble(), tiltY.toDouble()).toFloat().coerceIn(0f, 1.2f)
-                        val activeStrength = (0.28f + tiltMag * 0.72f).coerceIn(0.28f, 1f)
+                        val tiltMag = kotlin.math.hypot(tiltX.toDouble(), tiltY.toDouble()).toFloat().coerceIn(0f, 1f)
+                        val strength = (0.38f + tiltMag * 0.62f).coerceIn(0.38f, 1f)
 
                         if (hasHoloEffect) {
-                            // 1. Subtle diagonal holographic foil micro-stripes across the card (Pokemon TCG prism texture)
-                            val stripeAlpha = (0.045f + tiltMag * 0.045f).coerceAtMost(0.09f)
-                            val stripeStep = 5.5.dp.toPx()
-                            var sx = -h
-                            while (sx < w + h) {
-                                drawLine(
-                                    color = Color.White.copy(alpha = stripeAlpha),
-                                    start = androidx.compose.ui.geometry.Offset(sx, 0f),
-                                    end = androidx.compose.ui.geometry.Offset(sx + h * 0.42f, h),
-                                    strokeWidth = 1.dp.toPx(),
-                                    blendMode = androidx.compose.ui.graphics.BlendMode.Screen
-                                )
-                                sx += stripeStep
-                            }
-
-                            // 2. Primary crisp diagonal rainbow prism ribbon (cyan -> soft white -> gold -> magenta -> blue)
-                            val bandCenter = w * (0.50f + normShift * 0.52f)
-                            val bandWidth = w * 0.62f
-                            val tiltAngleShift = h * (0.26f + tiltX * 0.08f)
-                            val prismAlpha = (0.24f * activeStrength).coerceIn(0.08f, 0.30f)
+                            // 1:1 Galarian Moltres prism rainbow ribbon (stronger, luminous, non-repeating TileMode.Clamp)
+                            val c1 = (0.48f + normShift * 0.24f).coerceIn(0.22f, 0.78f)
+                            val a1 = 0.38f * strength
                             drawRect(
                                 brush = androidx.compose.ui.graphics.Brush.linearGradient(
                                     colorStops = arrayOf(
                                         0.00f to Color.Transparent,
-                                        0.16f to Color(0xFF42E8FF).copy(alpha = prismAlpha * 0.85f),
-                                        0.30f to Color(0xFF6B9BFF).copy(alpha = prismAlpha * 0.72f),
-                                        0.42f to Color(0xFFFFFFFF).copy(alpha = prismAlpha * 0.92f),
-                                        0.52f to Color(0xFFFFE57F).copy(alpha = prismAlpha * 0.88f),
-                                        0.64f to Color(0xFFFF7BD5).copy(alpha = prismAlpha * 0.82f),
-                                        0.78f to Color(0xFF4DFFD0).copy(alpha = prismAlpha * 0.76f),
+                                        (c1 - 0.30f).coerceAtLeast(0.01f) to Color.Transparent,
+                                        (c1 - 0.18f).coerceIn(0.02f, 0.95f) to Color(0xFF2FE6FF).copy(alpha = a1 * 0.88f),
+                                        (c1 - 0.09f).coerceIn(0.03f, 0.96f) to Color(0xFF6B8BFF).copy(alpha = a1 * 0.80f),
+                                        c1 to Color.White.copy(alpha = a1 * 1.08f),
+                                        (c1 + 0.09f).coerceIn(0.04f, 0.97f) to Color(0xFFFFE46B).copy(alpha = a1 * 0.92f),
+                                        (c1 + 0.18f).coerceIn(0.05f, 0.98f) to Color(0xFFFF7ED1).copy(alpha = a1 * 0.78f),
+                                        (c1 + 0.25f).coerceIn(0.06f, 0.98f) to Color(0xFF4FFFC4).copy(alpha = a1 * 0.56f),
+                                        (c1 + 0.32f).coerceAtMost(0.99f) to Color.Transparent,
                                         1.00f to Color.Transparent
                                     ),
-                                    start = androidx.compose.ui.geometry.Offset(bandCenter - bandWidth, -tiltAngleShift * 0.25f),
-                                    end = androidx.compose.ui.geometry.Offset(bandCenter + bandWidth, h + tiltAngleShift * 0.25f)
+                                    start = androidx.compose.ui.geometry.Offset(-w * 0.12f, h * 0.14f),
+                                    end = androidx.compose.ui.geometry.Offset(w * 1.14f, h * 0.86f),
+                                    tileMode = androidx.compose.ui.graphics.TileMode.Clamp
                                 ),
                                 blendMode = androidx.compose.ui.graphics.BlendMode.Screen
                             )
 
-                            // 3. Secondary counter-moving soft cyan/gold prism beam (matches twin beams on tilted holo cards)
-                            val beam2Center = w * (0.50f - normShift * 0.38f)
-                            val beam2Width = w * 0.36f
-                            val beam2Alpha = (0.17f * activeStrength).coerceIn(0.05f, 0.22f)
+                            // Secondary counter-gliding prism beam (twin cyan/white/gold rays across foil)
+                            val c2 = (0.52f - normShift * 0.22f).coerceIn(0.22f, 0.78f)
+                            val a2 = 0.24f * strength
                             drawRect(
                                 brush = androidx.compose.ui.graphics.Brush.linearGradient(
                                     colorStops = arrayOf(
                                         0.00f to Color.Transparent,
-                                        0.28f to Color(0xFF56F0FF).copy(alpha = beam2Alpha),
-                                        0.48f to Color(0xFFFFFFFF).copy(alpha = beam2Alpha * 1.1f),
-                                        0.68f to Color(0xFFFFD86B).copy(alpha = beam2Alpha * 0.85f),
+                                        (c2 - 0.22f).coerceAtLeast(0.01f) to Color.Transparent,
+                                        (c2 - 0.09f).coerceIn(0.02f, 0.96f) to Color(0xFF4CEFFF).copy(alpha = a2 * 0.86f),
+                                        c2 to Color.White.copy(alpha = a2 * 1.05f),
+                                        (c2 + 0.10f).coerceIn(0.03f, 0.97f) to Color(0xFFFFDD6E).copy(alpha = a2 * 0.78f),
+                                        (c2 + 0.24f).coerceAtMost(0.99f) to Color.Transparent,
                                         1.00f to Color.Transparent
                                     ),
-                                    start = androidx.compose.ui.geometry.Offset(beam2Center - beam2Width, 0f),
-                                    end = androidx.compose.ui.geometry.Offset(beam2Center + beam2Width, h)
+                                    start = androidx.compose.ui.geometry.Offset(w * 0.04f, 0f),
+                                    end = androidx.compose.ui.geometry.Offset(w * 0.96f, h),
+                                    tileMode = androidx.compose.ui.graphics.TileMode.Clamp
                                 ),
                                 blendMode = androidx.compose.ui.graphics.BlendMode.Screen
                             )
                         } else {
-                            // Non-holo cards: gentle glossy light sweep with a whisper of rainbow prism edge
-                            val beamCenter = w * (0.50f + normShift * 0.56f)
-                            val beamWidth = w * 0.58f
-                            val sheenAlpha = (0.15f * activeStrength).coerceIn(0.05f, 0.19f)
+                            // Excluded rarities (common/uncommon/rare/double rare/none): subtle clean glossy sheen only
+                            val center = (0.5f + normShift * 0.18f).coerceIn(0.32f, 0.68f)
+                            val a = 0.09f * strength
                             drawRect(
                                 brush = androidx.compose.ui.graphics.Brush.linearGradient(
                                     colorStops = arrayOf(
-                                        0.00f to Color.Transparent,
-                                        0.30f to Color(0xFF7BE8FF).copy(alpha = sheenAlpha * 0.35f),
-                                        0.48f to Color.White.copy(alpha = sheenAlpha),
-                                        0.66f to Color(0xFFFFE59E).copy(alpha = sheenAlpha * 0.35f),
-                                        1.00f to Color.Transparent
+                                        0f to Color.Transparent,
+                                        (center - 0.26f) to Color.Transparent,
+                                        center to Color.White.copy(alpha = a),
+                                        (center + 0.26f) to Color.Transparent,
+                                        1f to Color.Transparent
                                     ),
-                                    start = androidx.compose.ui.geometry.Offset(beamCenter - beamWidth, 0f),
-                                    end = androidx.compose.ui.geometry.Offset(beamCenter + beamWidth, h)
+                                    start = androidx.compose.ui.geometry.Offset(0f, 0f),
+                                    end = androidx.compose.ui.geometry.Offset(w, h),
+                                    tileMode = androidx.compose.ui.graphics.TileMode.Clamp
                                 ),
                                 blendMode = androidx.compose.ui.graphics.BlendMode.Screen
                             )
                         }
 
-                        // 4. Crisp specular highlight & directional rim glow hugging the tilted card edge
-                        val rimColor = Color.White.copy(alpha = (0.12f + tiltMag * 0.18f).coerceAtMost(0.30f))
-                        val rimStartX = if (tiltY >= 0f) 0f else w
-                        val rimEndX = if (tiltY >= 0f) w else 0f
-                        drawRoundRect(
-                            brush = androidx.compose.ui.graphics.Brush.linearGradient(
-                                colors = listOf(rimColor, Color.Transparent, rimColor.copy(alpha = rimColor.alpha * 0.35f)),
-                                start = androidx.compose.ui.geometry.Offset(rimStartX, 0f),
-                                end = androidx.compose.ui.geometry.Offset(rimEndX, h)
-                            ),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(18.dp.toPx(), 18.dp.toPx()),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6.dp.toPx())
-                        )
+                        // Soft directional edge catchlight hugging the tilted card perimeter
+                        if (hasHoloEffect) {
+                            val rimAlpha = (0.14f + tiltMag * 0.18f).coerceAtMost(0.30f)
+                            val rimStartX = if (tiltY >= 0f) 0f else w
+                            val rimEndX = if (tiltY >= 0f) w else 0f
+                            drawRoundRect(
+                                brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(0xFFFFF6D6).copy(alpha = rimAlpha),
+                                        Color.Transparent,
+                                        Color(0xFF7BE8FF).copy(alpha = rimAlpha * 0.45f)
+                                    ),
+                                    start = androidx.compose.ui.geometry.Offset(rimStartX, 0f),
+                                    end = androidx.compose.ui.geometry.Offset(rimEndX, h)
+                                ),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(18.dp.toPx(), 18.dp.toPx()),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4.dp.toPx())
+                            )
+                        }
                     }
                 }
             }
@@ -2320,8 +2410,8 @@ private fun FullscreenHiResImageDialog(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .navigationBarsPadding()
-                        .padding(start = 22.dp, bottom = 14.dp)
-                        .size(64.dp)
+                        .padding(start = 22.dp, bottom = 18.dp)
+                        .size(42.dp)
                         .graphicsLayer {
                             val vis = appearAnim.value.coerceIn(0f, 1f)
                             alpha = vis
@@ -2334,18 +2424,18 @@ private fun FullscreenHiResImageDialog(
                             shape = { CircleShape },
                             effects = {
                                 vibrancy()
-                                blur(14f.dp.toPx())
+                                blur(10f.dp.toPx())
                                 lens(
-                                    refractionHeight = 16f.dp.toPx(),
-                                    refractionAmount = 20f.dp.toPx(),
+                                    refractionHeight = 8f.dp.toPx(),
+                                    refractionAmount = 10f.dp.toPx(),
                                     chromaticAberration = false
                                 )
                             },
-                            highlight = { Highlight.Default.copy(alpha = 0.78f) },
+                            highlight = { Highlight.Default.copy(alpha = 0.44f) },
                             shadow = {
                                 Shadow(
-                                    radius = 14f.dp,
-                                    color = Color.Black.copy(alpha = 0.34f)
+                                    radius = 6f.dp,
+                                    color = Color.Black.copy(alpha = 0.24f)
                                 )
                             },
                             onDrawSurface = {
@@ -2364,7 +2454,7 @@ private fun FullscreenHiResImageDialog(
                         imageVector = com.example.ui.theme.VaultIcons.DeleteOutlined,
                         contentDescription = "Usuń grafikę w wysokiej rozdzielczości",
                         tint = Color.White,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }

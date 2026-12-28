@@ -1896,8 +1896,8 @@ private fun SetSealedGridItem(
                 text = sealed.name,
                 style = MaterialTheme.typography.labelMedium,
                 color = TextPrimary,
-                minLines = 2,
-                maxLines = 2,
+                minLines = 1,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
 

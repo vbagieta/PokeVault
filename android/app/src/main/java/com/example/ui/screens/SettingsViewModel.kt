@@ -54,6 +54,7 @@ data class SettingsUiState(
     val isLoadingRemoteCatalog: Boolean = false,
     val remoteCatalogError: String? = null,
     val downloadingEraId: String? = null,
+    val queuedEraIds: Set<String> = emptySet(),
     val downloadProgress: Float = 0f,
     val downloadStatusText: String? = null,
     val developerModeEnabled: Boolean = false,
@@ -69,6 +70,7 @@ private data class RemoteCatalogSlice(
     val isLoading: Boolean = false,
     val error: String? = null,
     val downloadingEraId: String? = null,
+    val queuedEraIds: Set<String> = emptySet(),
     val downloadProgress: Float = 0f,
     val downloadStatusText: String? = null,
     val developerModeEnabled: Boolean = false,
@@ -91,6 +93,16 @@ class SettingsViewModel(
     init {
         viewModelScope.launch {
             repository.removeObsoletePreferences()
+        }
+        viewModelScope.launch {
+            com.example.data.remote.ModuleInstallQueueManager.state.collect { q ->
+                remoteSliceFlow.value = remoteSliceFlow.value.copy(
+                    downloadingEraId = q.activeEraId,
+                    downloadProgress = q.progress,
+                    downloadStatusText = q.statusText,
+                    error = q.lastError ?: remoteSliceFlow.value.error
+                )
+            }
         }
     }
 
@@ -175,6 +187,7 @@ class SettingsViewModel(
             isLoadingRemoteCatalog = remoteSlice.isLoading,
             remoteCatalogError = remoteSlice.error,
             downloadingEraId = remoteSlice.downloadingEraId,
+            queuedEraIds = com.example.data.remote.ModuleInstallQueueManager.state.value.queuedEraIds,
             downloadProgress = remoteSlice.downloadProgress,
             downloadStatusText = remoteSlice.downloadStatusText,
             developerModeEnabled = prefs.developerModeEnabled,
@@ -474,13 +487,6 @@ class SettingsViewModel(
         }
     }
 
-    fun deleteSnapshot(dateKey: String) {
-        viewModelScope.launch {
-            repository.deleteSnapshot(dateKey)
-            statusMessageFlow.value = "Usunięto snapshot: ${com.example.ui.util.Formatters.formatDateKeyNatural(dateKey)}."
-        }
-    }
-
     fun clearPriceHistory() {
         viewModelScope.launch {
             busyFlow.value = true
@@ -543,94 +549,29 @@ class SettingsViewModel(
 
     fun downloadAndInstallEra(context: Context, era: RemoteEraDto) {
         val manager = remoteCatalogManager ?: return
-        if (remoteSliceFlow.value.downloadingEraId != null || busyFlow.value) return
-        viewModelScope.launch {
-            val installedById = uiState.value.installedModules.associateBy { it.moduleId.uppercase() }
-            val pendingParts = era.parts.filter { part ->
-                val local = installedById[part.id.uppercase()]
-                if (local == null) {
-                    true
-                } else {
-                    local.sha256.isNotEmpty() &&
-                        part.sha256.isNotEmpty() &&
-                        !local.sha256.equals(part.sha256, ignoreCase = true)
-                }
-            }
-            if (pendingParts.isEmpty()) return@launch
-
-            busyFlow.value = true
-            val totalDownloadBytes = pendingParts.sumOf { it.sizeBytes }.coerceAtLeast(1L)
-            var completedBytes = 0L
-            var installedCount = 0
-            var failedError: String? = null
-
-            for ((idx, part) in pendingParts.withIndex()) {
-                val partNum = idx + 1
-                val partCount = pendingParts.size
-                val partLabel = if (partCount > 1) " ($partNum/$partCount)" else ""
-                remoteSliceFlow.value = remoteSliceFlow.value.copy(
-                    downloadingEraId = era.id,
-                    downloadProgress = (completedBytes.toFloat() / totalDownloadBytes.toFloat()).coerceIn(0f, 1f),
-                    downloadStatusText = "Pobieranie$partLabel…",
-                    error = null
-                )
-
-                val dlResult = manager.downloadPartToCache(
-                    context = context,
-                    part = part,
-                    onProgress = { downloaded, _ ->
-                        val overall = ((completedBytes + downloaded).toFloat() / totalDownloadBytes.toFloat())
-                            .coerceIn(0f, 0.98f)
-                        val pct = (overall * 100).toInt()
-                        remoteSliceFlow.value = remoteSliceFlow.value.copy(
-                            downloadProgress = overall,
-                            downloadStatusText = "Pobieranie$partLabel… $pct%"
-                        )
-                    }
-                )
-
-                val zipFile = dlResult.getOrNull()
-                if (zipFile == null) {
-                    failedError = dlResult.exceptionOrNull()?.localizedMessage ?: "Błąd pobierania ${part.file}"
-                    break
-                }
-
-                try {
-                    remoteSliceFlow.value = remoteSliceFlow.value.copy(
-                        downloadProgress = ((completedBytes + part.sizeBytes).toFloat() / totalDownloadBytes.toFloat())
-                            .coerceIn(0f, 0.99f),
-                        downloadStatusText = "Importowanie$partLabel…"
-                    )
-                    val importResult = repository.importModuleZip(context, Uri.fromFile(zipFile), sha256 = part.sha256)
-                    if (importResult.isFailure) {
-                        failedError = importResult.exceptionOrNull()?.localizedMessage
-                            ?: "Błąd importu ${part.file}"
-                        break
-                    }
-                    completedBytes += part.sizeBytes
-                    installedCount++
-                } finally {
-                    zipFile.delete()
-                }
-            }
-
-            remoteSliceFlow.value = remoteSliceFlow.value.copy(
-                downloadingEraId = null,
-                downloadProgress = 0f,
-                downloadStatusText = null,
-                error = failedError
-            )
-            statusMessageFlow.value = if (failedError == null) {
-                "Zainstalowano erę ${era.name} ($installedCount/${pendingParts.size} części)."
+        val installedById = uiState.value.installedModules.associateBy { it.moduleId.uppercase() }
+        val pendingParts = era.parts.filter { part ->
+            val local = installedById[part.id.uppercase()]
+            if (local == null) {
+                true
             } else {
-                "Błąd instalacji ${era.name}: $failedError"
+                local.sha256.isNotEmpty() &&
+                    part.sha256.isNotEmpty() &&
+                    !local.sha256.equals(part.sha256, ignoreCase = true)
             }
-            busyFlow.value = false
         }
+        if (pendingParts.isEmpty()) return
+        com.example.data.remote.ModuleInstallQueueManager.enqueue(
+            context = context,
+            repository = repository,
+            catalogManager = manager,
+            era = era,
+            pendingParts = pendingParts
+        )
     }
 
     fun deleteEra(context: Context, era: RemoteEraDto) {
-        if (remoteSliceFlow.value.downloadingEraId != null || busyFlow.value) return
+        if (com.example.data.remote.ModuleInstallQueueManager.state.value.isBusy || busyFlow.value) return
         viewModelScope.launch {
             busyFlow.value = true
             val installedIds = uiState.value.installedModules.map { it.moduleId.uppercase() }.toSet()

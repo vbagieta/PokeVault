@@ -117,10 +117,12 @@ internal class LiquidDampedDragAnimation(
         animationScope.launch {
             withFrameNanos { }
             if (value != targetValue) {
-                val threshold = (valueRange.endInclusive - valueRange.start) * 0.025f
-                snapshotFlow { valueAnimation.value }
-                    .filter { abs(it - valueAnimation.targetValue) < threshold }
-                    .first()
+                val threshold = (valueRange.endInclusive - valueRange.start) * 0.08f
+                kotlinx.coroutines.withTimeoutOrNull(140L) {
+                    snapshotFlow { valueAnimation.value }
+                        .filter { abs(it - valueAnimation.targetValue) < threshold }
+                        .first()
+                }
             }
             launch { pressProgressAnimation.animateTo(0f, pressProgressAnimationSpec) }
             launch { scaleXAnimation.animateTo(initialScale, scaleXAnimationSpec) }

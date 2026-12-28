@@ -27,7 +27,7 @@ class CardmarketPriceSyncJobService : JobService() {
         val app = application as? PokeVaultApp ?: return false
         runningJob = serviceScope.launch {
             try {
-                app.container.repository.checkAndSyncCardmarketPricesIfDue()
+                app.container.repository.checkAndSyncCardmarketPricesIfDue(applicationContext)
             } finally {
                 jobFinished(params, false)
             }

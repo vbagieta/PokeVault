@@ -319,7 +319,7 @@ fun RemoteErasScreen(
                                 !local.sha256.equals(part.sha256, ignoreCase = true)
                         }
                         val isDownloading = state.downloadingEraId == era.id
-                        val anyBusy = state.downloadingEraId != null || state.isBusy
+                        val isQueued = era.id in state.queuedEraIds
 
                         RemoteEraCard(
                             era = era,
@@ -327,9 +327,14 @@ fun RemoteErasScreen(
                             isPartial = isPartial,
                             needsUpdate = needsUpdate,
                             isDownloading = isDownloading,
+                            isQueued = isQueued,
                             progress = if (isDownloading) state.downloadProgress else 0f,
-                            statusText = if (isDownloading) state.downloadStatusText else null,
-                            actionsEnabled = !anyBusy,
+                            statusText = when {
+                                isDownloading -> state.downloadStatusText
+                                isQueued -> "W kolejce do instalacji…"
+                                else -> null
+                            },
+                            actionsEnabled = !state.isBusy && !isQueued,
                             onDownload = { onDownloadEra(era) },
                             onDelete = { eraToDelete = era }
                         )
@@ -389,6 +394,7 @@ private fun RemoteEraCard(
     isPartial: Boolean,
     needsUpdate: Boolean,
     isDownloading: Boolean,
+    isQueued: Boolean = false,
     progress: Float,
     statusText: String?,
     actionsEnabled: Boolean,
@@ -431,17 +437,28 @@ private fun RemoteEraCard(
                 )
             }
 
-            if (isDownloading) {
+            if (isDownloading || isQueued) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LinearProgressIndicator(
-                        progress = { progress.coerceIn(0f, 1f) },
-                        color = Color.White,
-                        trackColor = Color.White.copy(alpha = 0.14f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(CircleShape)
-                    )
+                    if (isDownloading) {
+                        LinearProgressIndicator(
+                            progress = { progress.coerceIn(0f, 1f) },
+                            color = Color.White,
+                            trackColor = Color.White.copy(alpha = 0.14f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            color = Color.White.copy(alpha = 0.5f),
+                            trackColor = Color.White.copy(alpha = 0.10f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                        )
+                    }
                     if (!statusText.isNullOrBlank()) {
                         Text(
                             text = statusText,

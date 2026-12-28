@@ -547,27 +547,22 @@ fun FloatingVaultNavBar(
                             val absDelta = abs(delta)
 
                             if (startedAwayFromThumb && absDelta > 0.14f) {
-                                // Smooth fast glide from old tab straight under the finger instead of teleporting
+                                // Continuously chase live fingerTargetPos every frame so changing direction
+                                // mid-glide curves straight to the new tab without pausing at the old tap point.
                                 if (fingerGlideJob?.isActive != true) {
                                     fingerGlideJob = animScope.launch {
-                                        val glideAnim = Animatable(smoothedPos)
-                                        var lastTickTarget = fingerTargetPos
-                                        while (draggingActive && abs(lastTickTarget - glideAnim.value) > 0.04f) {
-                                            lastTickTarget = fingerTargetPos
-                                            glideAnim.animateTo(
-                                                targetValue = lastTickTarget,
-                                                animationSpec = spring(
-                                                    dampingRatio = 0.88f,
-                                                    stiffness = 620f
-                                                )
-                                            ) {
-                                                smoothedPos = value
-                                                dragToValue(value)
-                                                latestOnDrag(value)
-                                            }
-                                            if (abs(fingerTargetPos - glideAnim.value) <= 0.08f) {
+                                        while (draggingActive) {
+                                            androidx.compose.runtime.withFrameNanos { }
+                                            val diff = fingerTargetPos - smoothedPos
+                                            if (abs(diff) <= 0.025f) {
+                                                smoothedPos = fingerTargetPos
+                                                dragToValue(smoothedPos)
+                                                latestOnDrag(smoothedPos)
                                                 break
                                             }
+                                            smoothedPos += diff * 0.30f
+                                            dragToValue(smoothedPos)
+                                            latestOnDrag(smoothedPos)
                                         }
                                         startedAwayFromThumb = false
                                     }

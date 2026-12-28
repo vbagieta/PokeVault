@@ -918,7 +918,7 @@ fun SettingsScreen(
             SectionHeader(title = "Labs")
             SettingsCard {
                 SettingsRow(
-                    icon = androidx.compose.material.icons.Icons.Filled.Refresh,
+                    icon = com.example.ui.theme.VaultIcons.Science,
                     iconTint = TextSecondary,
                     title = "Labs",
                     subtitle = "Funkcje eksperymentalne, grafiki hi-res, statystyki i historia cen.",

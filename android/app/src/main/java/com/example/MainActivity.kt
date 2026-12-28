@@ -668,7 +668,6 @@ private fun PokeVaultUnlockedContent(
                     onSelectDefaultGridColumns = { cols -> settingsVm.setDefaultGridColumns(cols) },
                     onSelectCardTrendRange = { range -> settingsVm.setCardTrendRange(range) },
                     onSelectForceEmptyCollectionPreview = { mode -> settingsVm.setForceEmptyCollectionPreview(mode) },
-                    onDeleteSnapshot = { dateKey -> settingsVm.deleteSnapshot(dateKey) },
                     onClearPriceHistory = settingsVm::clearPriceHistory,
                     onExportAllPriceHistory = { ctx, uri -> settingsVm.exportAllPriceHistory(ctx, uri) },
                     onImportAllPriceHistory = { ctx, uri, overwrite ->

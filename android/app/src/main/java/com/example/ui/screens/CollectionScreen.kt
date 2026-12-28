@@ -1030,8 +1030,8 @@ private fun CollectionGridCardItem(
                     text = grouped.card.name,
                     style = MaterialTheme.typography.labelMedium,
                     color = TextPrimary,
-                    minLines = 2,
-                    maxLines = 2,
+                    minLines = 1,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
@@ -1131,8 +1131,8 @@ private fun CollectionGridCardItem(
                 text = grouped.card.name,
                 style = MaterialTheme.typography.labelMedium,
                 color = TextPrimary,
-                minLines = 2,
-                maxLines = 2,
+                minLines = 1,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
@@ -1236,8 +1236,8 @@ private fun CollectionGridSealedItem(
                     text = sealed.name,
                     style = MaterialTheme.typography.labelMedium,
                     color = TextPrimary,
-                    minLines = 2,
-                    maxLines = 2,
+                    minLines = 1,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
@@ -1316,8 +1316,8 @@ private fun CollectionGridSealedItem(
                 text = sealed.name,
                 style = MaterialTheme.typography.labelMedium,
                 color = TextPrimary,
-                minLines = 2,
-                maxLines = 2,
+                minLines = 1,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 modifier = Modifier

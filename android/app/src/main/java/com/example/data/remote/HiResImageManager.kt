@@ -81,17 +81,54 @@ private data class TcgplayerIdMapping(
     val flat: Map<String, Long>
 ) {
     fun resolveCard(cardId: String): Long? {
-        return cards[cardId]
-            ?: flat[cardId]
-            ?: cards[cardId.lowercase()]
-            ?: flat[cardId.lowercase()]
+        val trimmed = cardId.trim()
+        val lower = trimmed.lowercase()
+        cards[trimmed]?.let { return it }
+        flat[trimmed]?.let { return it }
+        cards[lower]?.let { return it }
+        flat[lower]?.let { return it }
+        // Handle module-prefixed IDs such as ME_JP_M2A__M2A-228 or setId|M2A-228
+        val afterDoubleUnderscore = trimmed.substringAfterLast("__", missingDelimiterValue = "")
+        if (afterDoubleUnderscore.isNotEmpty()) {
+            cards[afterDoubleUnderscore]?.let { return it }
+            flat[afterDoubleUnderscore]?.let { return it }
+            cards[afterDoubleUnderscore.lowercase()]?.let { return it }
+            flat[afterDoubleUnderscore.lowercase()]?.let { return it }
+        }
+        val afterPipe = trimmed.substringAfter('|', missingDelimiterValue = "")
+        if (afterPipe.isNotEmpty()) {
+            cards[afterPipe]?.let { return it }
+            cards[afterPipe.lowercase()]?.let { return it }
+        }
+        val baseKey = (if (afterDoubleUnderscore.isNotEmpty()) afterDoubleUnderscore else lower).lowercase()
+        val normalizedKey = baseKey.replace(Regex("""^([a-z0-9_]+-)0+(\d+)$"""), "$1$2")
+        if (normalizedKey != baseKey) {
+            cards[normalizedKey]?.let { return it }
+            flat[normalizedKey]?.let { return it }
+        }
+        return null
     }
 
     fun resolveSealed(sealedId: String): Long? {
-        return sealed[sealedId]
-            ?: flat[sealedId]
-            ?: sealed[sealedId.lowercase()]
-            ?: flat[sealedId.lowercase()]
+        val trimmed = sealedId.trim()
+        val lower = trimmed.lowercase()
+        sealed[trimmed]?.let { return it }
+        flat[trimmed]?.let { return it }
+        sealed[lower]?.let { return it }
+        flat[lower]?.let { return it }
+        val afterDoubleUnderscore = trimmed.substringAfterLast("__", missingDelimiterValue = "")
+        if (afterDoubleUnderscore.isNotEmpty()) {
+            sealed[afterDoubleUnderscore]?.let { return it }
+            flat[afterDoubleUnderscore]?.let { return it }
+            sealed[afterDoubleUnderscore.lowercase()]?.let { return it }
+            flat[afterDoubleUnderscore.lowercase()]?.let { return it }
+        }
+        val afterPipe = trimmed.substringAfter('|', missingDelimiterValue = "")
+        if (afterPipe.isNotEmpty()) {
+            sealed[afterPipe]?.let { return it }
+            sealed[afterPipe.lowercase()]?.let { return it }
+        }
+        return null
     }
 }
 
@@ -234,8 +271,12 @@ object HiResImageManager {
             return@withContext Result.failure(IllegalStateException("Pobieranie grafik już trwa."))
         }
         val appCtx = context.applicationContext
-        val uniqueCards = ownedCardIds.distinct().filter { it.isNotBlank() }
-        val uniqueSealed = ownedSealedIds.distinct().filter { it.isNotBlank() }
+        val uniqueCards = ownedCardIds.distinct().filter {
+            it.isNotBlank() && !it.startsWith("custom_", ignoreCase = true)
+        }
+        val uniqueSealed = ownedSealedIds.distinct().filter {
+            it.isNotBlank() && !it.startsWith("custom_", ignoreCase = true)
+        }
         val totalItems = uniqueCards.size + uniqueSealed.size
         if (totalItems == 0) {
             return@withContext Result.success(
@@ -274,6 +315,7 @@ object HiResImageManager {
 
             var alreadyPresent = 0
             var unmapped = 0
+            val unmappedIds = ArrayList<String>()
             val tasks = ArrayList<DownloadTask>()
 
             for (cardId in uniqueCards) {
@@ -285,6 +327,7 @@ object HiResImageManager {
                 val tcgId = mapping.resolveCard(cardId)
                 if (tcgId == null || tcgId <= 0L) {
                     unmapped++
+                    unmappedIds.add(cardId)
                 } else {
                     tasks.add(DownloadTask(isSealed = false, itemId = cardId, tcgplayerId = tcgId))
                 }
@@ -299,6 +342,7 @@ object HiResImageManager {
                 val tcgId = mapping.resolveSealed(sealedId)
                 if (tcgId == null || tcgId <= 0L) {
                     unmapped++
+                    unmappedIds.add(sealedId)
                 } else {
                     tasks.add(DownloadTask(isSealed = true, itemId = sealedId, tcgplayerId = tcgId))
                 }
@@ -383,7 +427,18 @@ object HiResImageManager {
             reloadFromDisk(appCtx)
             runCatching { appCtx.imageLoader.memoryCache?.clear() }
 
-            val failureList = failures.toList()
+            val failureList = failures.toMutableList()
+            if (unmappedIds.isNotEmpty()) {
+                unmappedIds.forEach { uid ->
+                    failureList.add(
+                        HiResFailure(
+                            itemId = uid,
+                            tcgplayerId = null,
+                            reason = "Brak ID w tcgplayer_ids.json"
+                        )
+                    )
+                }
+            }
             _state.value = _state.value.copy(lastFailures = failureList)
             if (failureList.isNotEmpty()) {
                 postFailureNotificationIfPermitted(appCtx, failureList)
@@ -451,10 +506,13 @@ object HiResImageManager {
     }
 
     private fun fetchMapping(url: String): TcgplayerIdMapping {
+        val sep = if (url.contains('?')) '&' else '?'
+        val freshUrl = "$url${sep}t=${System.currentTimeMillis()}"
         val req = Request.Builder()
-            .url(url)
+            .url(freshUrl)
             .header("Accept", "application/json")
-            .header("Cache-Control", "no-cache")
+            .header("Cache-Control", "no-cache, no-store")
+            .header("Pragma", "no-cache")
             .build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {

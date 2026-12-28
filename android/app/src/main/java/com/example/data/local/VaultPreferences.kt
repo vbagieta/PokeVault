@@ -107,6 +107,7 @@ data class VaultPrefsSnapshot(
     val cardTrendRange: String = "D7",
     val forceEmptyCollectionPreview: String = "none",
     val gyroCardTiltEnabled: Boolean = false,
+    val priceUpdateNotificationEnabled: Boolean = false,
     val customSets: List<CustomSetEntry> = emptyList(),
     val priceMetricMode: String = "AVG",
     val installedModules: List<InstalledModuleMeta> = emptyList(),
@@ -284,6 +285,11 @@ class VaultPreferences(private val context: Context) {
             "gyro_card_tilt_enabled",
             false,
             "Delikatnie przechyla powiększoną kartę w przestrzeni 3D wraz z ruchem telefonu oraz dodaje subtelny połysk światła i efekt holo."
+        )
+        val PRICE_UPDATE_NOTIFICATION_ENABLED = regBoolean(
+            "price_update_notification_enabled",
+            false,
+            "Wysyła ciche powiadomienie z wyceną kolekcji i dzienną zmianą po pobraniu nowego pliku cen z Cardmarket S3."
         )
         val CUSTOM_SETS = regString(
             "custom_sets",
@@ -594,6 +600,7 @@ class VaultPreferences(private val context: Context) {
             cardTrendRange = (prefs[Keys.CARD_TREND_RANGE] ?: "D7").ifBlank { "D7" },
             forceEmptyCollectionPreview = (prefs[Keys.FORCE_EMPTY_COLLECTION_PREVIEW] ?: "none").ifBlank { "none" },
             gyroCardTiltEnabled = prefs[Keys.GYRO_CARD_TILT_ENABLED] ?: false,
+            priceUpdateNotificationEnabled = prefs[Keys.PRICE_UPDATE_NOTIFICATION_ENABLED] ?: false,
             customSets = parseCustomSets(prefs[Keys.CUSTOM_SETS]),
             priceMetricMode = (prefs[Keys.PRICE_METRIC_MODE] ?: "AVG").let {
                 if (it.equals("TREND", ignoreCase = true) || it.isBlank()) "AVG" else it

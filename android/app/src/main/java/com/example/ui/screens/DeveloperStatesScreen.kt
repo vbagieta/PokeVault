@@ -132,7 +132,6 @@ fun DeveloperStatesScreen(
     onSelectDefaultGridColumns: (Int) -> Unit = {},
     onSelectCardTrendRange: (ChartRange) -> Unit = {},
     onSelectForceEmptyCollectionPreview: (String) -> Unit = {},
-    onDeleteSnapshot: (String) -> Unit = {},
     onClearPriceHistory: () -> Unit = {},
     onExportAllPriceHistory: (android.content.Context, android.net.Uri) -> Unit = { _, _ -> },
     onImportAllPriceHistory: (android.content.Context, android.net.Uri, Boolean) -> Unit = { _, _, _ -> },
@@ -166,7 +165,6 @@ fun DeveloperStatesScreen(
 
     var editingEntry by remember { mutableStateOf<PersistedStateEntry?>(null) }
     var showResetAllDialog by remember { mutableStateOf(false) }
-    var showDeleteSnapshotsDialog by remember { mutableStateOf(false) }
     var showClearPriceHistoryDialog by remember { mutableStateOf(false) }
     var showDeleteHiResDialog by remember { mutableStateOf(false) }
     var showHiddenLabsTools by remember { mutableStateOf(false) }
@@ -262,7 +260,8 @@ fun DeveloperStatesScreen(
         states.filterNot { entry ->
             entry.key in hiddenDeveloperKeys ||
                 (entry.key == "hide_card_number_in_collection" && isAltCollectionView) ||
-                (entry.key == "demo_mode_enabled" && !showHiddenLabsTools)
+                (entry.key == "demo_mode_enabled" && !showHiddenLabsTools) ||
+                (entry.key == "alternative_collection_view" && !showHiddenLabsTools)
         }
     }
     val hintEntries = remember(visibleStates) { visibleStates.filter { it.store == PersistedStateStore.HINTS } }
@@ -488,98 +487,98 @@ fun DeveloperStatesScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { showDeleteSnapshotsDialog = true }
                                         .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = com.example.ui.theme.VaultIcons.ShowChart,
-                                        contentDescription = null,
-                                        tint = TextSecondary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Usuń konkretne snapshoty wykresu",
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                            color = TextPrimary
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = com.example.ui.theme.VaultIcons.ShowChart,
+                                            contentDescription = null,
+                                            tint = TextSecondary,
+                                            modifier = Modifier.size(20.dp)
                                         )
-                                        Text(
-                                            text = "Zapisanych snapshotów: ${com.example.ui.util.Formatters.formatInt(portfolioSnapshots.size)}",
-                                            style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                                            color = TextSecondary
-                                        )
-                                    }
-                                }
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 48.dp),
-                                    thickness = 0.5.dp,
-                                    color = DevStatesSeparator
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            val dateStamp = java.time.LocalDate.now().toString()
-                                            exportHistoryLauncher.launch("pokevault_price_history_$dateStamp.json")
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Historia cen (JSON)",
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                                color = TextPrimary
+                                            )
+                                            Text(
+                                                text = "Eksportuj lub importuj dzienne ceny wszystkich modułów.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary
+                                            )
                                         }
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = com.example.ui.theme.VaultIcons.Download,
-                                        contentDescription = null,
-                                        tint = TextSecondary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Eksportuj historię cen (JSON)",
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                            color = TextPrimary
-                                        )
-                                        Text(
-                                            text = "Eksportuje wszystkie zapisane dzienne ceny (AVG/LOW/Holo/własna) dla kart i produktów ze wszystkich modułów.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary
-                                        )
                                     }
-                                }
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 48.dp),
-                                    thickness = 0.5.dp,
-                                    color = DevStatesSeparator
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { showImportPriceHistoryChoiceDialog = true }
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = com.example.ui.theme.VaultIcons.Upload,
-                                        contentDescription = null,
-                                        tint = TextSecondary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Importuj historię cen (JSON)",
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                            color = TextPrimary
-                                        )
-                                        Text(
-                                            text = "Wczytuje zapisane ceny wszystkich modułów i wzbogaca wykresy kart, produktów oraz główny wykres kolekcji.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary
-                                        )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = VaultSurfaceHighest,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(38.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    val dateStamp = java.time.LocalDate.now().toString()
+                                                    exportHistoryLauncher.launch("pokevault_price_history_$dateStamp.json")
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxSize(),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = com.example.ui.theme.VaultIcons.Download,
+                                                    contentDescription = null,
+                                                    tint = TextPrimary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.size(6.dp))
+                                                Text(
+                                                    text = "Eksport",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = TextPrimary
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = VaultSurfaceHighest,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(38.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { showImportPriceHistoryChoiceDialog = true }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxSize(),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = com.example.ui.theme.VaultIcons.Upload,
+                                                    contentDescription = null,
+                                                    tint = TextPrimary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.size(6.dp))
+                                                Text(
+                                                    text = "Import",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = TextPrimary
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 HorizontalDivider(
@@ -753,12 +752,12 @@ fun DeveloperStatesScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Resetuj wszystko do domyślnych",
+                                    text = "Resetuj wszystko do domyślnych ustawień",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = LossCoral.copy(alpha = 0.95f)
                                 )
                                 Text(
-                                    text = "Przywraca domyślne ustawienia Labs i podpowiedzi.",
+                                    text = "Przywraca domyślne ustawienia Labs.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary
                                 )
@@ -782,92 +781,6 @@ fun DeveloperStatesScreen(
             onReset = {
                 onResetState(activeEdit)
                 editingEntry = null
-            }
-        )
-    }
-
-    if (showDeleteSnapshotsDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteSnapshotsDialog = false },
-            shape = VaultDialogShape,
-            containerColor = VaultSurfaceElevated,
-            tonalElevation = 0.dp,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
-            title = { Text("Snapshoty wykresu", style = MaterialTheme.typography.titleLarge) },
-            text = {
-                if (portfolioSnapshots.isEmpty()) {
-                    Text(
-                        "Brak zapisanych snapshotów wykresu.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        items(
-                            count = portfolioSnapshots.size,
-                            key = { idx -> portfolioSnapshots[idx].dateKey }
-                        ) { idx ->
-                            val snap = portfolioSnapshots[idx]
-                            val displayValue = if (priceMetricMode == CardmarketPriceType.LOW) {
-                                snap.totalValueLowPln ?: snap.totalValuePln
-                            } else {
-                                snap.totalValuePln
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = com.example.ui.util.Formatters.formatDateKeyNatural(snap.dateKey),
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                        color = TextPrimary
-                                    )
-                                    Text(
-                                        text = com.example.ui.util.Formatters.formatPln(displayValue),
-                                        style = TabularNumberStyle.copy(fontSize = 12.sp),
-                                        color = TextSecondary
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onDeleteSnapshot(snap.dateKey) },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = com.example.ui.theme.VaultIcons.DeleteOutlined,
-                                        contentDescription = "Usuń snapshot ${snap.dateKey}",
-                                        tint = LossCoral.copy(alpha = 0.95f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            if (idx < portfolioSnapshots.lastIndex) {
-                                HorizontalDivider(
-                                    thickness = 0.5.dp,
-                                    color = DevStatesSeparator
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                VaultDialogCancelButton(
-                    text = "Zamknij",
-                    onClick = { showDeleteSnapshotsDialog = false }
-                )
             }
         )
     }
@@ -1049,7 +962,8 @@ private fun DevStatsTile(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     DevStatItem(
                         label = "Sety",
@@ -1061,37 +975,43 @@ private fun DevStatsTile(
                         value = com.example.ui.util.Formatters.formatInt(cardsCount),
                         modifier = Modifier.weight(1f)
                     )
+                    DevStatItem(
+                        label = "Produkty",
+                        value = com.example.ui.util.Formatters.formatInt(sealedCount),
+                        modifier = Modifier.weight(1f)
+                    )
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = DevStatesSeparator)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    DevStatItem(
-                        label = "Sealed",
-                        value = com.example.ui.util.Formatters.formatInt(sealedCount),
-                        modifier = Modifier.weight(1f)
+                    Text(
+                        text = "Kurs EUR / PLN",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
                     )
-                    DevStatItem(
-                        label = "Kurs EUR / PLN",
-                        value = formattedRate,
-                        subtitle = lastSyncText,
-                        modifier = Modifier.weight(1f)
+                    Text(
+                        text = formattedRate,
+                        style = MaterialTheme.typography.bodyMedium.merge(TabularNumberStyle).copy(fontWeight = FontWeight.SemiBold),
+                        color = TextPrimary
                     )
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = DevStatesSeparator)
-                Column(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Aktualizacja pliku Cardmarket S3",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted
+                        text = "Cardmarket S3",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
                     )
                     Text(
                         text = s3UpdatedText,
-                        style = MaterialTheme.typography.bodyMedium.merge(TabularNumberStyle).copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle).copy(fontWeight = FontWeight.Medium),
                         color = TextPrimary
                     )
                 }
@@ -1109,6 +1029,7 @@ private fun DevStatItem(
 ) {
     Column(
         modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
@@ -1193,6 +1114,7 @@ private fun DevStateRow(
     val displayVal = entry.currentValue.ifEmpty { "(puste)" }
     val displayTitle = when (entry.key) {
         "gyro_card_tilt_enabled" -> "Efekt 3D kart (żyroskop)"
+        "price_update_notification_enabled" -> "Powiadomienie o aktualizacji cen"
         "hide_unmapped_sealed_and_cards" -> "Ukrywaj pozycje bez ceny"
         "record_all_catalog_prices_history" -> "Historia cen całego katalogu"
         "alternative_collection_view" -> "Alternatywny widok kolekcji"
@@ -1207,6 +1129,7 @@ private fun DevStateRow(
     }
     val simpleDescription = when (entry.key) {
         "gyro_card_tilt_enabled" -> "Delikatnie przechyla powiększoną kartę w 3D wraz z ruchem telefonu i dodaje subtelny połysk światła oraz efekt holo."
+        "price_update_notification_enabled" -> "Wysyła ciche powiadomienie z wyceną kolekcji i dzienną zmianą (zł i %), gdy pojawi się nowy plik cen z S3."
         "hide_unmapped_sealed_and_cards" -> "Ukrywa w widokach karty i produkty, które nie mają przypisanej ceny."
         "record_all_catalog_prices_history" -> "Zapisuje codzienne ceny dla wszystkich zainstalowanych modułów."
         "alternative_collection_view" -> "Przełącza układ kolekcji na poprzedni styl wyświetlania."
