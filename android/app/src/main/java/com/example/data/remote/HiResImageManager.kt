@@ -347,6 +347,21 @@ object HiResImageManager {
         }
     }
 
+    suspend fun deleteItem(context: Context, itemId: String, isSealed: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val (cardRelPaths, sealedRelPaths) = readIndexRelPaths(appCtx)
+        val map = if (isSealed) sealedRelPaths else cardRelPaths
+        val relPath = map.remove(itemId) ?: return@withContext false
+        val targetFile = File(rootDir(appCtx), relPath)
+        if (targetFile.exists()) {
+            targetFile.delete()
+        }
+        writeIndex(appCtx, cardRelPaths, sealedRelPaths)
+        reloadFromDisk(appCtx)
+        runCatching { appCtx.imageLoader.memoryCache?.clear() }
+        true
+    }
+
     suspend fun deleteAll(context: Context): Int = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val previousCount = _state.value.totalCount

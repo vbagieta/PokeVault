@@ -81,7 +81,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.Shadow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -272,6 +279,9 @@ fun SetCardDetailSheet(
             ) {
                 val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
                 val activeHiResUri = hiResState.cardFileUris[activeCard.cardId]
+                val isCustomCard = onEditCustom != null || activeCard.cardId.startsWith("custom_")
+                val previewImageUri = activeHiResUri
+                    ?: if (isCustomCard) activeCard.imageUrl?.takeIf { it.isNotBlank() } else null
                 var showFullscreenHiRes by remember(activeCard.cardId) { mutableStateOf(false) }
                 val cardTapInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val cardLangBadge = activeCard.cardLanguage().shortBadge
@@ -279,7 +289,7 @@ fun SetCardDetailSheet(
                     modifier = Modifier
                         .width(114.dp)
                         .then(
-                            if (activeHiResUri != null) {
+                            if (previewImageUri != null) {
                                 Modifier.clickable(
                                     interactionSource = cardTapInteraction,
                                     indication = null
@@ -294,11 +304,26 @@ fun SetCardDetailSheet(
                         highRes = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (showFullscreenHiRes && activeHiResUri != null) {
+                    if (showFullscreenHiRes && previewImageUri != null) {
+                        val scope = rememberCoroutineScope()
                         FullscreenHiResImageDialog(
-                            imageUri = activeHiResUri,
+                            imageUri = previewImageUri,
                             contentDescription = activeCard.name,
                             isSealed = false,
+                            onDeleteHiRes = if (activeHiResUri != null) {
+                                {
+                                    showFullscreenHiRes = false
+                                    scope.launch {
+                                        com.example.data.remote.HiResImageManager.deleteItem(
+                                            context = context,
+                                            itemId = activeCard.cardId,
+                                            isSealed = false
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                             onDismiss = { showFullscreenHiRes = false }
                         )
                     }
@@ -1293,6 +1318,9 @@ fun SetSealedDetailSheet(
             ) {
                 val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
                 val activeHiResUri = hiResState.sealedFileUris[sealed.sealedId]
+                val isCustomSealed = onEditCustom != null || sealed.sealedId.startsWith("custom_")
+                val previewImageUri = activeHiResUri
+                    ?: if (isCustomSealed) sealed.imageUrl?.takeIf { it.isNotBlank() } else null
                 var showFullscreenHiRes by remember(sealed.sealedId) { mutableStateOf(false) }
                 val sealedTapInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val sealedLangBadge = sealed.cardLanguage().shortBadge
@@ -1300,7 +1328,7 @@ fun SetSealedDetailSheet(
                     modifier = Modifier
                         .width(114.dp)
                         .then(
-                            if (activeHiResUri != null) {
+                            if (previewImageUri != null) {
                                 Modifier.clickable(
                                     interactionSource = sealedTapInteraction,
                                     indication = null
@@ -1315,11 +1343,26 @@ fun SetSealedDetailSheet(
                         highRes = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (showFullscreenHiRes && activeHiResUri != null) {
+                    if (showFullscreenHiRes && previewImageUri != null) {
+                        val scope = rememberCoroutineScope()
                         FullscreenHiResImageDialog(
-                            imageUri = activeHiResUri,
+                            imageUri = previewImageUri,
                             contentDescription = sealed.name,
                             isSealed = true,
+                            onDeleteHiRes = if (activeHiResUri != null) {
+                                {
+                                    showFullscreenHiRes = false
+                                    scope.launch {
+                                        com.example.data.remote.HiResImageManager.deleteItem(
+                                            context = context,
+                                            itemId = sealed.sealedId,
+                                            isSealed = true
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                             onDismiss = { showFullscreenHiRes = false }
                         )
                     }
@@ -1985,9 +2028,11 @@ private fun FullscreenHiResImageDialog(
     imageUri: String,
     contentDescription: String,
     isSealed: Boolean,
+    onDeleteHiRes: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val appearAnim = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         appearAnim.animateTo(
@@ -2027,6 +2072,9 @@ private fun FullscreenHiResImageDialog(
                 .crossfade(false)
                 .build()
         }
+        val trashBackdrop = rememberCanvasBackdrop {
+            drawRect(Color(0xFF1A1A1E))
+        }
 
         Box(
             modifier = Modifier
@@ -2042,11 +2090,11 @@ private fun FullscreenHiResImageDialog(
                     indication = null,
                     onClick = onDismiss
                 )
-                .padding(horizontal = 20.dp, vertical = 48.dp),
-            contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 20.dp, vertical = 48.dp)
                     .graphicsLayer {
                         val p = appearAnim.value
                         alpha = p
@@ -2074,6 +2122,61 @@ private fun FullscreenHiResImageDialog(
                         .fillMaxWidth()
                         .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.78f).dp)
                 )
+            }
+
+            // 1:1 navbar search red Liquid Glass trash button (bottom-left corner, only for downloaded hi-res)
+            if (onDeleteHiRes != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .navigationBarsPadding()
+                        .padding(start = 22.dp, bottom = 14.dp)
+                        .size(64.dp)
+                        .graphicsLayer {
+                            val vis = appearAnim.value.coerceIn(0f, 1f)
+                            alpha = vis
+                            val s = 0.68f + (0.32f * vis)
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .drawBackdrop(
+                            backdrop = trashBackdrop,
+                            shape = { CircleShape },
+                            effects = {
+                                vibrancy()
+                                blur(14f.dp.toPx())
+                                lens(
+                                    refractionHeight = 16f.dp.toPx(),
+                                    refractionAmount = 20f.dp.toPx(),
+                                    chromaticAberration = false
+                                )
+                            },
+                            highlight = { Highlight.Default.copy(alpha = 0.78f) },
+                            shadow = {
+                                Shadow(
+                                    radius = 14f.dp,
+                                    color = Color.Black.copy(alpha = 0.34f)
+                                )
+                            },
+                            onDrawSurface = {
+                                drawRect(Color(0xFFFF453A).copy(alpha = 0.58f))
+                            }
+                        )
+                        .clip(CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            onDeleteHiRes()
+                        }
+                        .testTag("hires_fullscreen_delete_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = com.example.ui.theme.VaultIcons.DeleteOutlined,
+                        contentDescription = "Usuń grafikę w wysokiej rozdzielczości",
+                        tint = Color.White,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
         }
     }

@@ -589,8 +589,8 @@ fun DeveloperStatesScreen(
                     ) {
                         Text(
                             text = "Grafiki w wysokiej rozdzielczości",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = TextPrimary,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = TextSecondary,
                             modifier = Modifier.padding(horizontal = 4.dp)
                         )
                         Surface(

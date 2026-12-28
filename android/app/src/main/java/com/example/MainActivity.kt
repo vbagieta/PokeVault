@@ -279,6 +279,13 @@ private fun PokeVaultUnlockedContent(
         isSettingsOpen = true
     }
 
+    val openRemoteEras: () -> Unit = {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        isSettingsOpen = true
+        isRemoteErasOpen = true
+    }
+
     val openScanner: () -> Unit = {
         focusManager.clearFocus()
         keyboardController?.hide()
@@ -413,6 +420,7 @@ private fun PokeVaultUnlockedContent(
                     onNavigateToSearch = { selectTab(1) },
                     onOpenSpotlightCard = openSetWithCard,
                     onNavigateToSettings = openSettings,
+                    onOpenRemoteEras = openRemoteEras,
                     onCustomItemEditorOpenChanged = { isCustomItemEditorOpen = it },
                     onFilterTouchActiveChanged = { isFilterRowInteracting = it }
                 )

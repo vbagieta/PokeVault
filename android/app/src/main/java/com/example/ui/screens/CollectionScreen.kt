@@ -155,6 +155,7 @@ fun CollectionScreen(
     onNavigateToSearch: () -> Unit,
     onOpenSpotlightCard: (CardCatalogEntity) -> Unit = {},
     onNavigateToSettings: () -> Unit,
+    onOpenRemoteEras: () -> Unit = onNavigateToSettings,
     onCustomItemEditorOpenChanged: (Boolean) -> Unit = {},
     onFilterTouchActiveChanged: (Boolean) -> Unit = {}
 ) {
@@ -225,8 +226,10 @@ fun CollectionScreen(
                         else -> state.hasDatabaseData
                     },
                     spotlightCard = state.emptySpotlightCard,
+                    onOpenSearch = onNavigateToSearch,
                     onOpenSpotlightCard = onOpenSpotlightCard,
-                    onOpenSettings = onNavigateToSettings
+                    onOpenSettings = onNavigateToSettings,
+                    onOpenRemoteEras = onOpenRemoteEras
                 )
             } else {
                 val gridState = rememberLazyGridState()
@@ -1574,90 +1577,110 @@ private fun PinchGridHintOverlay(
 private fun EmptyCollectionState(
     hasDatabaseData: Boolean,
     spotlightCard: CardCatalogEntity?,
+    onOpenSearch: () -> Unit,
     onOpenSpotlightCard: (CardCatalogEntity) -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenRemoteEras: () -> Unit
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 104.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        modifier = Modifier.fillMaxSize()
     ) {
-        if (!hasDatabaseData) {
-            com.example.ui.components.LiquidGlassTile(
-                cornerRadius = 26.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+        FloatingLiquidHeader(
+            backdrop = null,
+            horizontalPadding = 16.dp,
+            showStatusBarScrim = false
+        ) {
+            Text(
+                text = "PokéVault",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = TextPrimary,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            SettingsIconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("settings_button")
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 104.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            if (!hasDatabaseData) {
+                com.example.ui.components.LiquidGlassTile(
+                    cornerRadius = 26.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = VaultIcons.Collections,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                    Text(
-                        text = "Pobierz moduły kart",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = TextPrimary,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = "Pobierz katalogi setów w ustawieniach, aby przeglądać karty Pokémon i budować swoją kolekcję.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    com.example.ui.components.LiquidGlassWhiteButton(
-                        onClick = onOpenSettings,
-                        shape = CircleShape,
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
-                            .testTag("empty_open_settings_button")
+                            .padding(horizontal = 24.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.08f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = VaultIcons.Collections,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
                         Text(
-                            text = "Przejdź do ustawień",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = ObsidianBg
+                            text = "Brak zainstalowanych modułów",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = TextPrimary,
+                            textAlign = TextAlign.Center
                         )
+                        Text(
+                            text = "Pobierz katalogi setów z repozytorium, aby przeglądać karty Pokémon, śledzić ceny i budować swoją kolekcję.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        com.example.ui.components.LiquidGlassWhiteButton(
+                            onClick = onOpenRemoteEras,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .testTag("empty_open_remote_modules_button")
+                        ) {
+                            Text(
+                                text = "Pobierz moduły kart",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = ObsidianBg
+                            )
+                        }
                     }
                 }
+                return@Column
             }
-            return
-        }
-        com.example.ui.components.LiquidGlassTile(
-            cornerRadius = 26.dp,
-            onClick = spotlightCard?.let { card -> { onOpenSpotlightCard(card) } },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
+
+            com.example.ui.components.LiquidGlassTile(
+                cornerRadius = 26.dp,
+                onClick = spotlightCard?.let { card -> { onOpenSpotlightCard(card) } },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 22.dp, vertical = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                    .height(204.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(168.dp),
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     if (spotlightCard != null) {
@@ -1712,12 +1735,38 @@ private fun EmptyCollectionState(
                         )
                     }
                 }
+            }
 
+            Spacer(modifier = Modifier.height(22.dp))
+
+            Text(
+                text = stringResource(R.string.empty_vault_title),
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = TextPrimary,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Odkrywaj dostępne katalogi i dodawaj swoje pierwsze karty lub produkty w zakładce Sety.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            com.example.ui.components.LiquidGlassWhiteButton(
+                onClick = onOpenSearch,
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .testTag("empty_open_search_button")
+            ) {
                 Text(
-                    text = stringResource(R.string.empty_vault_title),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = TextPrimary,
-                    textAlign = TextAlign.Center
+                    text = "Przeglądaj sety",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = ObsidianBg
                 )
             }
         }
