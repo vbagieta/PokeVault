@@ -773,4 +773,115 @@ class PokeVaultCoreUnitTest {
         val asc = items.sortedWith { a, b -> com.example.ui.util.CardSortUtils.compareByTrendAsc(a, b) }
         assertEquals(listOf(loss, smallGain, gain, null), asc)
     }
+
+    @Test
+    fun demoDataGenerator_trendMatchesAnchoredItemHistoryAcrossAllRanges() {
+        val avgPln = 120.0
+        val lowPln = 95.0
+        val avgHoloPln = 210.0
+        val lowHoloPln = 175.0
+        val manualPln = 150.0
+        val history = com.example.domain.model.DemoDataGenerator.itemPriceHistory(
+            itemType = "card",
+            itemId = "ME01-006",
+            avgPln = avgPln,
+            lowPln = lowPln,
+            avgHoloPln = avgHoloPln,
+            lowHoloPln = lowHoloPln,
+            manualPln = manualPln,
+            eurPlnRate = 4.30
+        )
+        assertEquals(com.example.domain.model.DemoDataGenerator.DEMO_HISTORY_DAYS, history.size)
+        // Last point is anchored exactly to current real prices
+        assertEquals(avgPln, history.last().avgPricePln!!, 0.01)
+        assertEquals(lowPln, history.last().lowPricePln!!, 0.01)
+        assertEquals(avgHoloPln, history.last().avgHoloPricePln!!, 0.01)
+        assertEquals(lowHoloPln, history.last().lowHoloPricePln!!, 0.01)
+        assertEquals(manualPln, history.last().manualPricePln!!, 0.01)
+
+        val today = java.time.LocalDate.now()
+        for (range in com.example.domain.model.ChartRange.entries) {
+            val cutoff = when (range) {
+                com.example.domain.model.ChartRange.D7 -> today.minusDays(7L).toString()
+                com.example.domain.model.ChartRange.D30 -> today.minusDays(30L).toString()
+                com.example.domain.model.ChartRange.D90 -> today.minusDays(90L).toString()
+                com.example.domain.model.ChartRange.ALL -> "0000-00-00"
+            }
+            val sliced = history.filter { it.dateKey >= cutoff }
+            val expectedAvgPct = ((sliced.last().avgPricePln!! - sliced.first().avgPricePln!!) / sliced.first().avgPricePln!!) * 100.0
+            val trendAvg = com.example.domain.model.DemoDataGenerator.trendForItem(
+                itemType = "card", itemId = "ME01-006", pricePln = avgPln,
+                priceType = com.example.domain.model.CardmarketPriceType.AVG, range = range
+            )!!
+            assertEquals(expectedAvgPct, trendAvg.deltaPercent, 0.001)
+
+            val expectedHoloLowPct = ((sliced.last().lowHoloPricePln!! - sliced.first().lowHoloPricePln!!) / sliced.first().lowHoloPricePln!!) * 100.0
+            val trendHoloLow = com.example.domain.model.DemoDataGenerator.trendForItem(
+                itemType = "card", itemId = "ME01-006", pricePln = lowHoloPln,
+                priceType = com.example.domain.model.CardmarketPriceType.LOW, range = range, isHolo = true
+            )!!
+            assertEquals(expectedHoloLowPct, trendHoloLow.deltaPercent, 0.001)
+
+            val expectedManualPct = ((sliced.last().manualPricePln!! - sliced.first().manualPricePln!!) / sliced.first().manualPricePln!!) * 100.0
+            val trendManual = com.example.domain.model.DemoDataGenerator.trendForItem(
+                itemType = "card", itemId = "ME01-006", pricePln = manualPln,
+                priceType = com.example.domain.model.CardmarketPriceType.AVG, range = range, isManual = true
+            )!!
+            assertEquals(expectedManualPct, trendManual.deltaPercent, 0.001)
+        }
+    }
+
+    @Test
+    fun backupManager_v5OmitsPreferences_preservesCustomSetName_andIgnoresLegacyPreferences() {
+        val moshi = com.squareup.moshi.Moshi.Builder()
+            .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+            .build()
+        val manager = com.example.data.repository.BackupManager(moshi)
+        val payload = com.example.data.repository.BackupPayloadDto(
+            schemaVersion = 5,
+            eurPlnRate = 4.25,
+            items = listOf(
+                com.example.data.repository.BackupCollectionItemDto(
+                    cardId = "custom_card_1",
+                    setId = "CUSTOM",
+                    setName = "Moje Promo",
+                    localId = "001",
+                    setCardCount = 0,
+                    displayNumber = "001",
+                    name = "Pikachu Custom",
+                    rarity = "Promo",
+                    imageUrl = null,
+                    hasNormal = true,
+                    hasHolo = true,
+                    hasReverse = false,
+                    hasFirstEdition = false,
+                    trendEur = 10.0,
+                    trendHoloEur = 20.0,
+                    avgHoloEur = 22.5,
+                    manualPricePln = 99.0,
+                    variant = "HOLO",
+                    condition = "NM",
+                    quantity = 2,
+                    purchasePricePln = 50.0,
+                    addedAt = 123456L,
+                    language = "en"
+                )
+            ),
+            customSets = listOf(com.example.data.repository.BackupCustomSetDto("Moje Promo", "en"))
+        )
+
+        val json = manager.serialize(payload)
+        assertFalse(json.contains("\"preferences\""))
+        val restored = manager.deserialize(json)
+        assertNotNull(restored)
+        assertEquals("Moje Promo", restored!!.items.first().setName)
+        assertEquals(22.5, restored.items.first().avgHoloEur!!, 0.001)
+        assertEquals("Moje Promo", restored.customSets.first().name)
+
+        // Legacy v4 backup with preferences block still parses cleanly
+        val legacyJson = """{"schemaVersion":4,"eurPlnRate":4.3,"items":[],"sealedItems":[],"snapshots":[],"customSets":[],"preferences":{"priceMetricMode":"LOW"}}"""
+        val parsedLegacy = manager.deserialize(legacyJson)
+        assertNotNull(parsedLegacy)
+        assertEquals(4, parsedLegacy!!.schemaVersion)
+    }
 }

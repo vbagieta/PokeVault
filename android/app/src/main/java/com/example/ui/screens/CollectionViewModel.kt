@@ -111,7 +111,8 @@ data class CollectionUiState(
     val priceTrends: Map<String, ItemPriceTrend> = emptyMap(),
     val alternativeCollectionView: Boolean = false,
     val hideCardNumberInCollection: Boolean = true,
-    val defaultGridColumns: Int = 2
+    val defaultGridColumns: Int = 2,
+    val forceEmptyPreviewMode: String = "none"
 ) {
     val hasAnyCards: Boolean get() = allCards.isNotEmpty() || allSealedItems.isNotEmpty()
     val hasBothCardsAndSealed: Boolean get() = allCards.isNotEmpty() && allSealedItems.isNotEmpty()
@@ -181,6 +182,13 @@ class CollectionViewModel(
     init {
         viewModelScope.launch {
             repository.ensureEmptySpotlightCardPicked()
+        }
+        viewModelScope.launch {
+            repository.prefsFlow.collect { prefs ->
+                if (prefs.forceEmptyCollectionPreview == "empty_vault") {
+                    repository.ensureEmptySpotlightCardPicked(forceEvenIfOwned = true)
+                }
+            }
         }
     }
 
@@ -343,7 +351,8 @@ class CollectionViewModel(
             priceTrends = sealedSlice.priceTrends,
             alternativeCollectionView = prefs.alternativeCollectionView,
             hideCardNumberInCollection = prefs.hideCardNumberInCollection,
-            defaultGridColumns = prefs.defaultGridColumns
+            defaultGridColumns = prefs.defaultGridColumns,
+            forceEmptyPreviewMode = prefs.forceEmptyCollectionPreview
         )
     }.flowOn(kotlinx.coroutines.Dispatchers.Default).stateIn(
         scope = viewModelScope,

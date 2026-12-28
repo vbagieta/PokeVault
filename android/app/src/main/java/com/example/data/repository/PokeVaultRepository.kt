@@ -200,13 +200,13 @@ class PokeVaultRepository(
         ensureEmptySpotlightCardPicked()
     }
 
-    suspend fun ensureEmptySpotlightCardPicked() {
+    suspend fun ensureEmptySpotlightCardPicked(forceEvenIfOwned: Boolean = false) {
         withContext(Dispatchers.IO) {
             if (_emptySpotlightCard.value != null) return@withContext
-            if (collectionDao.getOwnedCardIds().isNotEmpty()) return@withContext
+            if (!forceEvenIfOwned && collectionDao.getOwnedCardIds().isNotEmpty()) return@withContext
             if (!spotlightPickInFlight.compareAndSet(false, true)) return@withContext
             try {
-                if (_emptySpotlightCard.value != null || collectionDao.getOwnedCardIds().isNotEmpty()) {
+                if (_emptySpotlightCard.value != null || (!forceEvenIfOwned && collectionDao.getOwnedCardIds().isNotEmpty())) {
                     return@withContext
                 }
                 val prefs = preferences.getSnapshot()
@@ -216,28 +216,36 @@ class PokeVaultRepository(
                 }
                 val enabledLangs = prefs.orderedEnabledLanguages()
 
+                val isHighRarity: (CardCatalogEntity) -> Boolean = { card ->
+                    com.example.domain.model.isSpecialRarityBucket(card.normalizedRarityBucket())
+                }
                 var pool: List<CardCatalogEntity> = emptyList()
                 for (lang in enabledLangs) {
                     val sets = lang.apiLanguages.flatMap { apiLang ->
                         setDao.getSetsByApiLanguageOnce(apiLang)
                     }.filter { PhysicalSetFilter.isPhysicalSet(it) && !it.language.lowercase().startsWith("zh") }
-                    if (sets.isNotEmpty()) {
-                        val pickedSet = sets.random()
-                        val cards = cardCatalogDao.getCardsBySetIdOnce(pickedSet.setId)
-                            .filterNot { it.language.lowercase().startsWith("zh") }
-                        if (cards.isNotEmpty()) {
-                            pool = cards
+                        .shuffled()
+                    for (pickedSet in sets) {
+                        val highRarityCards = cardCatalogDao.getCardsBySetIdOnce(pickedSet.setId)
+                            .filter { !it.language.lowercase().startsWith("zh") && isHighRarity(it) && !it.imageUrl.isNullOrBlank() }
+                        if (highRarityCards.isNotEmpty()) {
+                            pool = highRarityCards
                             break
                         }
                     }
+                    if (pool.isNotEmpty()) break
                 }
                 if (pool.isEmpty()) {
-                    val anySet = setDao.getAllSetsOnce().firstOrNull {
-                        PhysicalSetFilter.isPhysicalSet(it) && !it.language.lowercase().startsWith("zh")
-                    }
-                    if (anySet != null) {
-                        pool = cardCatalogDao.getCardsBySetIdOnce(anySet.setId)
-                            .filterNot { it.language.lowercase().startsWith("zh") }
+                    val allSets = setDao.getAllSetsOnce()
+                        .filter { PhysicalSetFilter.isPhysicalSet(it) && !it.language.lowercase().startsWith("zh") }
+                        .shuffled()
+                    for (anySet in allSets) {
+                        val highRarityCards = cardCatalogDao.getCardsBySetIdOnce(anySet.setId)
+                            .filter { !it.language.lowercase().startsWith("zh") && isHighRarity(it) }
+                        if (highRarityCards.isNotEmpty()) {
+                            pool = highRarityCards
+                            break
+                        }
                     }
                 }
 
@@ -2437,6 +2445,27 @@ class PokeVaultRepository(
             rarityBreakdown = rarityBreakdown,
             finishBreakdown = finishBreakdown
         )
+    }
+
+    suspend fun downloadHiResForCollection(context: Context): Result<com.example.data.remote.HiResDownloadSummary> {
+        val ownedCardIds = withContext(Dispatchers.IO) { collectionDao.getOwnedCardIds() }
+        val ownedSealedIds = withContext(Dispatchers.IO) { sealedCollectionDao?.getOwnedSealedIds().orEmpty() }
+        return com.example.data.remote.HiResImageManager.downloadForCollection(
+            context = context,
+            ownedCardIds = ownedCardIds,
+            ownedSealedIds = ownedSealedIds
+        )
+    }
+
+    suspend fun setForceEmptyCollectionPreview(mode: String) {
+        preferences.setForceEmptyCollectionPreview(mode)
+        if (mode == "empty_vault") {
+            ensureEmptySpotlightCardPicked(forceEvenIfOwned = true)
+        }
+    }
+
+    suspend fun deleteAllHiResImages(context: Context): Int {
+        return com.example.data.remote.HiResImageManager.deleteAll(context)
     }
 
     private companion object {

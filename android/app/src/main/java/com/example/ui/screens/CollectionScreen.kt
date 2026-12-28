@@ -153,6 +153,7 @@ fun CollectionScreen(
     isScreenVisible: Boolean = true,
     onScrollCollapsedChanged: (Boolean) -> Unit = {},
     onNavigateToSearch: () -> Unit,
+    onOpenSpotlightCard: (CardCatalogEntity) -> Unit = {},
     onNavigateToSettings: () -> Unit,
     onCustomItemEditorOpenChanged: (Boolean) -> Unit = {},
     onFilterTouchActiveChanged: (Boolean) -> Unit = {}
@@ -212,13 +213,19 @@ fun CollectionScreen(
                     .fillMaxSize()
                     .widthIn(max = 720.dp)
             ) {
+            val showForcedNoModules = state.forceEmptyPreviewMode == "no_modules"
+            val showForcedEmptyVault = state.forceEmptyPreviewMode == "empty_vault"
             if (!state.isLoaded) {
                 Box(modifier = Modifier.fillMaxSize().background(ObsidianBg))
-            } else if (!state.hasAnyCards) {
+            } else if (showForcedNoModules || showForcedEmptyVault || !state.hasAnyCards) {
                 EmptyCollectionState(
-                    hasDatabaseData = state.hasDatabaseData,
+                    hasDatabaseData = when {
+                        showForcedNoModules -> false
+                        showForcedEmptyVault -> true
+                        else -> state.hasDatabaseData
+                    },
                     spotlightCard = state.emptySpotlightCard,
-                    onOpenSearch = onNavigateToSearch,
+                    onOpenSpotlightCard = onOpenSpotlightCard,
                     onOpenSettings = onNavigateToSettings
                 )
             } else {
@@ -1567,7 +1574,7 @@ private fun PinchGridHintOverlay(
 private fun EmptyCollectionState(
     hasDatabaseData: Boolean,
     spotlightCard: CardCatalogEntity?,
-    onOpenSearch: () -> Unit,
+    onOpenSpotlightCard: (CardCatalogEntity) -> Unit,
     onOpenSettings: () -> Unit
 ) {
     Column(
@@ -1579,150 +1586,138 @@ private fun EmptyCollectionState(
         verticalArrangement = Arrangement.Center
     ) {
         if (!hasDatabaseData) {
-            Text(
-                text = "Pobierz moduły kart",
-                style = MaterialTheme.typography.headlineSmall,
-                color = TextPrimary,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Button(
-                onClick = onOpenSettings,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = TextPrimary,
-                    contentColor = ObsidianBg
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("empty_open_settings_button")
+            com.example.ui.components.LiquidGlassTile(
+                cornerRadius = 26.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = "Przejdź do ustawień",
-                    style = MaterialTheme.typography.labelLarge
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = VaultIcons.Collections,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Text(
+                        text = "Pobierz moduły kart",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = TextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Pobierz katalogi setów w ustawieniach, aby przeglądać karty Pokémon i budować swoją kolekcję.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    com.example.ui.components.LiquidGlassWhiteButton(
+                        onClick = onOpenSettings,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .testTag("empty_open_settings_button")
+                    ) {
+                        Text(
+                            text = "Przejdź do ustawień",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = ObsidianBg
+                        )
+                    }
+                }
             }
             return
         }
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = VaultSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(204.dp)
+        com.example.ui.components.LiquidGlassTile(
+            cornerRadius = 26.dp,
+            onClick = spotlightCard?.let { card -> { onOpenSpotlightCard(card) } },
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Box(
+            Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                VaultSurfaceElevated,
-                                VaultSurface
-                            )
-                        )
-                    )
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                if (spotlightCard != null) {
-                    Row(
-                        modifier = Modifier
-                            .wrapContentWidth()
-                            .widthIn(max = 360.dp),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CardArtwork(
-                            card = spotlightCard,
-                            highRes = true,
-                            modifier = Modifier.fillMaxHeight()
-                        )
-
-                        Column(
-                            modifier = Modifier.widthIn(min = 110.dp, max = 185.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            horizontalAlignment = Alignment.Start
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(168.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (spotlightCard != null) {
+                        Row(
+                            modifier = Modifier
+                                .wrapContentWidth()
+                                .widthIn(max = 360.dp),
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = spotlightCard.name,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = TextPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                            CardArtwork(
+                                card = spotlightCard,
+                                highRes = true,
+                                modifier = Modifier.fillMaxHeight()
                             )
-                            Text(
-                                text = spotlightCard.displayNumber,
-                                style = TabularNumberStyle.copy(fontSize = 13.sp),
-                                color = CyanAccent,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = spotlightCard.normalizedRarityBucket(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+
+                            Column(
+                                modifier = Modifier.widthIn(min = 110.dp, max = 185.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalAlignment = Alignment.Start
+                            ) {
+                                Text(
+                                    text = spotlightCard.name,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = TextPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = spotlightCard.displayNumber,
+                                    style = TabularNumberStyle.copy(fontSize = 13.sp),
+                                    color = CyanAccent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = spotlightCard.normalizedRarityBucket(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp,
+                            color = TextMuted
+                        )
                     }
-                } else {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        strokeWidth = 2.dp,
-                        color = TextMuted
-                    )
                 }
-            }
-        }
 
-        Spacer(modifier = Modifier.height(22.dp))
-
-        Text(
-            text = stringResource(R.string.empty_vault_title),
-            style = MaterialTheme.typography.headlineSmall,
-            color = TextPrimary,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.empty_vault_subtitle),
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Button(
-                onClick = onOpenSearch,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = TextPrimary,
-                    contentColor = ObsidianBg
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("empty_open_search_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Search,
-                    contentDescription = null,
-                    tint = ObsidianBg,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.size(6.dp))
                 Text(
-                    text = "Szukaj",
-                    style = MaterialTheme.typography.labelLarge
+                    text = stringResource(R.string.empty_vault_title),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = TextPrimary,
+                    textAlign = TextAlign.Center
                 )
             }
         }

@@ -21,4 +21,7 @@ build/
 **/.env
 debug.keystore
 **/debug.keystore
+*.jks
+**/*.jks
 *.apk
+release/

@@ -59,6 +59,7 @@ data class SettingsUiState(
     val developerModeEnabled: Boolean = false,
     val defaultGridColumns: Int = 2,
     val cardTrendRange: com.example.domain.model.ChartRange = com.example.domain.model.ChartRange.D7,
+    val forceEmptyCollectionPreview: String = "none",
     val portfolioSnapshots: List<PortfolioSnapshotEntity> = emptyList(),
     val persistedStates: List<com.example.data.local.PersistedStateEntry> = emptyList()
 )
@@ -73,6 +74,7 @@ private data class RemoteCatalogSlice(
     val developerModeEnabled: Boolean = false,
     val defaultGridColumns: Int = 2,
     val cardTrendRange: com.example.domain.model.ChartRange = com.example.domain.model.ChartRange.D7,
+    val forceEmptyCollectionPreview: String = "none",
     val portfolioSnapshots: List<PortfolioSnapshotEntity> = emptyList(),
     val persistedStates: List<com.example.data.local.PersistedStateEntry> = emptyList()
 )
@@ -180,6 +182,7 @@ class SettingsViewModel(
             cardTrendRange = runCatching {
                 com.example.domain.model.ChartRange.valueOf(prefs.cardTrendRange)
             }.getOrDefault(com.example.domain.model.ChartRange.D7),
+            forceEmptyCollectionPreview = prefs.forceEmptyCollectionPreview,
             portfolioSnapshots = snapshots.sortedByDescending { it.dateKey },
             persistedStates = persistedStates
         )
@@ -204,6 +207,12 @@ class SettingsViewModel(
     fun setCardTrendRange(range: com.example.domain.model.ChartRange) {
         viewModelScope.launch {
             repository.setCardTrendRange(range)
+        }
+    }
+
+    fun setForceEmptyCollectionPreview(mode: String) {
+        viewModelScope.launch {
+            repository.setForceEmptyCollectionPreview(mode)
         }
     }
 
@@ -631,6 +640,43 @@ class SettingsViewModel(
             }
             statusMessageFlow.value = "Usunięto erę ${era.name}."
             busyFlow.value = false
+        }
+    }
+
+    fun downloadHiResForCollection(context: Context) {
+        if (com.example.data.remote.HiResImageManager.state.value.isDownloading) return
+        viewModelScope.launch {
+            val result = repository.downloadHiResForCollection(context)
+            statusMessageFlow.value = result.fold(
+                onSuccess = { summary ->
+                    if (summary.totalCollectionItems == 0) {
+                        "Kolekcja jest pusta — brak grafik do pobrania."
+                    } else {
+                        buildString {
+                            append("Hi-res: pobrano ${summary.downloaded}")
+                            if (summary.alreadyPresent > 0) append(", już było ${summary.alreadyPresent}")
+                            if (summary.unmapped > 0) append(", brak ID ${summary.unmapped}")
+                            if (summary.failed > 0) append(", błędy ${summary.failed}")
+                            append(".")
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    "Błąd pobierania hi-res: ${err.localizedMessage ?: "nieznany błąd"}"
+                }
+            )
+        }
+    }
+
+    fun deleteAllHiResImages(context: Context) {
+        if (com.example.data.remote.HiResImageManager.state.value.isDownloading) return
+        viewModelScope.launch {
+            val removed = repository.deleteAllHiResImages(context)
+            statusMessageFlow.value = if (removed > 0) {
+                "Usunięto $removed grafik hi-res. Przywrócono domyślne grafiki z modułów."
+            } else {
+                "Brak pobranych grafik hi-res do usunięcia."
+            }
         }
     }
 

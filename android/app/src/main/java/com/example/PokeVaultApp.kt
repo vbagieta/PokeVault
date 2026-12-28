@@ -9,6 +9,7 @@ import com.example.data.local.PokeVaultDatabase
 import com.example.data.local.VaultPreferences
 import com.example.data.remote.CardmarketPriceGuideClient
 import com.example.data.remote.CardmarketPriceSyncJobService
+import com.example.data.remote.HiResImageManager
 import com.example.data.remote.RemoteCatalogManager
 import com.example.data.repository.BackupManager
 import com.example.data.repository.PokeVaultRepository
@@ -57,6 +58,7 @@ class PokeVaultApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        HiResImageManager.initialize(this)
         container = AppContainer(this)
         CardmarketPriceSyncJobService.schedule(this)
     }

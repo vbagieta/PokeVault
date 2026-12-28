@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -112,6 +113,7 @@ private val hiddenDeveloperKeys = setOf(
     // Rendered as dedicated switch controls below
     "default_grid_columns",
     "card_trend_range",
+    "force_empty_collection_preview",
     // Aggregated into the single read-only "Statystyki" tile below
     "database_sets_count",
     "database_cards_count",
@@ -126,12 +128,16 @@ fun DeveloperStatesScreen(
     priceMetricMode: CardmarketPriceType = CardmarketPriceType.AVG,
     defaultGridColumns: Int = 2,
     cardTrendRange: ChartRange = ChartRange.D7,
+    forceEmptyCollectionPreview: String = "none",
     onSelectDefaultGridColumns: (Int) -> Unit = {},
     onSelectCardTrendRange: (ChartRange) -> Unit = {},
+    onSelectForceEmptyCollectionPreview: (String) -> Unit = {},
     onDeleteSnapshot: (String) -> Unit = {},
     onClearPriceHistory: () -> Unit = {},
     onExportAllPriceHistory: (android.content.Context, android.net.Uri) -> Unit = { _, _ -> },
     onImportAllPriceHistory: (android.content.Context, android.net.Uri, Boolean) -> Unit = { _, _, _ -> },
+    onDownloadHiResCollection: (android.content.Context) -> Unit = {},
+    onDeleteHiResCollection: (android.content.Context) -> Unit = {},
     onUpdateState: (PersistedStateEntry, String, (String) -> Unit) -> Unit,
     onResetState: (PersistedStateEntry) -> Unit,
     onResetAll: () -> Unit,
@@ -162,6 +168,8 @@ fun DeveloperStatesScreen(
     var showResetAllDialog by remember { mutableStateOf(false) }
     var showDeleteSnapshotsDialog by remember { mutableStateOf(false) }
     var showClearPriceHistoryDialog by remember { mutableStateOf(false) }
+    var showDeleteHiResDialog by remember { mutableStateOf(false) }
+    val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
 
     val predictiveBackProgress = remember { Animatable(0f) }
     LaunchedEffect(predictiveBackProgress.value) {
@@ -342,6 +350,42 @@ fun DeveloperStatesScreen(
                                     onSelect = { idx ->
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onSelectCardTrendRange(ranges[idx])
+                                    },
+                                    height = 34.dp
+                                )
+                            }
+
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = DevStatesSeparator
+                            )
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Podgląd pustej kolekcji",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "Wymusza na ekranie Kolekcji podgląd pustego skarbca lub ekranu braku zainstalowanych modułów (do testów UI).",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                                val previewModes = listOf(
+                                    "none" to "Brak",
+                                    "empty_vault" to "Pusty skarbiec",
+                                    "no_modules" to "Brak modułów"
+                                )
+                                val selectedPreviewIdx = previewModes.indexOfFirst { it.first == forceEmptyCollectionPreview }
+                                    .coerceAtLeast(0)
+                                LiquidSegmentedControl(
+                                    options = previewModes.map { it.second },
+                                    selectedIndex = selectedPreviewIdx,
+                                    onSelect = { idx ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectForceEmptyCollectionPreview(previewModes[idx].first)
                                     },
                                     height = 34.dp
                                 )
@@ -538,6 +582,116 @@ fun DeveloperStatesScreen(
                     }
                 }
 
+                item(key = "hires_images_section") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Grafiki w wysokiej rozdzielczości",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = TextPrimary,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        Surface(
+                            shape = DevStatesCardShape,
+                            color = VaultSurfaceElevated,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                val sizeMb = hiResState.totalBytes / (1024.0 * 1024.0)
+                                val sizeLabel = String.format(java.util.Locale.US, "%.1f MB", sizeMb)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !hiResState.isDownloading) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onDownloadHiResCollection(context)
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    if (hiResState.isDownloading) {
+                                        androidx.compose.material3.CircularProgressIndicator(
+                                            color = CyanAccent,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = com.example.ui.theme.VaultIcons.Download,
+                                            contentDescription = null,
+                                            tint = TextSecondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Pobierz grafiki w wysokiej rozdzielczości",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = hiResState.progressMessage
+                                                ?: if (hiResState.totalCount > 0) {
+                                                    "Pobiera 1000×1000 tylko dla kart i produktów z kolekcji (zapisano: ${hiResState.totalCount} • $sizeLabel)."
+                                                } else {
+                                                    "Pobiera lokalne grafiki 1000×1000 tylko dla kart i produktów z kolekcji."
+                                                },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 48.dp),
+                                    thickness = 0.5.dp,
+                                    color = DevStatesSeparator
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !hiResState.isDownloading && hiResState.totalCount > 0) {
+                                            showDeleteHiResDialog = true
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    val deleteTint = if (hiResState.totalCount > 0 && !hiResState.isDownloading) {
+                                        LossCoral.copy(alpha = 0.95f)
+                                    } else {
+                                        TextMuted
+                                    }
+                                    Icon(
+                                        imageVector = com.example.ui.theme.VaultIcons.DeleteOutlined,
+                                        contentDescription = null,
+                                        tint = deleteTint,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Usuń grafiki w wysokiej rozdzielczości",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = deleteTint
+                                        )
+                                        Text(
+                                            text = if (hiResState.totalCount > 0) {
+                                                "Usuwa ${hiResState.totalCount} lokalnych plików ($sizeLabel) i wraca do domyślnych grafik z modułów."
+                                            } else {
+                                                "Brak lokalnych grafik hi-res — aplikacja używa domyślnych grafik z modułów."
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 item(key = "reset_all_card") {
                     Surface(
                         shape = DevStatesCardShape,
@@ -707,6 +861,36 @@ fun DeveloperStatesScreen(
             },
             dismissButton = {
                 VaultDialogCancelButton(onClick = { showClearPriceHistoryDialog = false })
+            }
+        )
+    }
+
+    if (showDeleteHiResDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteHiResDialog = false },
+            shape = VaultDialogShape,
+            containerColor = VaultSurfaceElevated,
+            tonalElevation = 0.dp,
+            titleContentColor = TextPrimary,
+            textContentColor = TextSecondary,
+            title = { Text("Usunąć grafiki hi-res?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    "Usunie wszystkie pobrane grafiki w wysokiej rozdzielczości (${hiResState.totalCount}) i przywróci domyślne obrazki z zainstalowanych modułów.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                VaultDialogDestructiveButton(
+                    text = "Usuń",
+                    onClick = {
+                        showDeleteHiResDialog = false
+                        onDeleteHiResCollection(context)
+                    }
+                )
+            },
+            dismissButton = {
+                VaultDialogCancelButton(onClick = { showDeleteHiResDialog = false })
             }
         )
     }

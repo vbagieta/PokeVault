@@ -12,7 +12,10 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ime
@@ -282,6 +285,31 @@ private fun PokeVaultUnlockedContent(
         isScannerOpen = true
     }
 
+    val openSetWithCard: (com.example.data.local.CardCatalogEntity) -> Unit = { card ->
+        isBarCollapsed = false
+        isFilterRowInteracting = false
+        isNavbarDragging = false
+        if (isSearchOpen) {
+            isSearchOpen = false
+        }
+        setsSearchQuery = ""
+        setsVm.openSetAndCard(card)
+        activePagerScrollJob?.cancel()
+        activePagerScrollJob = scope.launch {
+            pagerState.animateScrollToPage(
+                page = 1,
+                pageOffsetFraction = 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 440f
+                )
+            )
+            if (pagerState.currentPage != 1 || abs(pagerState.currentPageOffsetFraction) > 0.0001f) {
+                pagerState.scrollToPage(1, 0f)
+            }
+        }
+    }
+
     val isInnerOverlayOpen = isCustomItemEditorOpen || (isSetDetailOpen && currentPage == 1) || isSettingsOpen || isScannerOpen || isRemoteErasOpen || isDeveloperStatesOpen
     val isFullScreenOverlayOpen = isCustomItemEditorOpen || isSettingsOpen || isScannerOpen || isRemoteErasOpen || isDeveloperStatesOpen
 
@@ -383,6 +411,7 @@ private fun PokeVaultUnlockedContent(
                         }
                     },
                     onNavigateToSearch = { selectTab(1) },
+                    onOpenSpotlightCard = openSetWithCard,
                     onNavigateToSettings = openSettings,
                     onCustomItemEditorOpenChanged = { isCustomItemEditorOpen = it },
                     onFilterTouchActiveChanged = { isFilterRowInteracting = it }
@@ -431,7 +460,19 @@ private fun PokeVaultUnlockedContent(
             )
         }
 
-        if (!isCustomItemEditorOpen && !isSettingsOpen && !isScannerOpen) {
+        val showBottomNavBar = !isCustomItemEditorOpen && !isSettingsOpen && !isScannerOpen
+        AnimatedVisibility(
+            visible = showBottomNavBar,
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                initialOffsetY = { it / 2 }
+            ) + fadeIn(tween(durationMillis = 200, easing = FastOutSlowInEasing)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                targetOffsetY = { it / 2 }
+            ) + fadeOut(tween(durationMillis = 130)),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
             FloatingVaultNavBar(
                 backdrop = navBackdrop,
                 indicatorPositionProvider = {
@@ -475,8 +516,7 @@ private fun PokeVaultUnlockedContent(
                     if (currentPage == 1) {
                         setsVm.submitSearch()
                     }
-                },
-                modifier = Modifier.align(Alignment.BottomCenter)
+                }
             )
         }
 
@@ -587,14 +627,18 @@ private fun PokeVaultUnlockedContent(
                     priceMetricMode = settingsState.priceMetricMode,
                     defaultGridColumns = settingsState.defaultGridColumns,
                     cardTrendRange = settingsState.cardTrendRange,
+                    forceEmptyCollectionPreview = settingsState.forceEmptyCollectionPreview,
                     onSelectDefaultGridColumns = { cols -> settingsVm.setDefaultGridColumns(cols) },
                     onSelectCardTrendRange = { range -> settingsVm.setCardTrendRange(range) },
+                    onSelectForceEmptyCollectionPreview = { mode -> settingsVm.setForceEmptyCollectionPreview(mode) },
                     onDeleteSnapshot = { dateKey -> settingsVm.deleteSnapshot(dateKey) },
                     onClearPriceHistory = settingsVm::clearPriceHistory,
                     onExportAllPriceHistory = { ctx, uri -> settingsVm.exportAllPriceHistory(ctx, uri) },
                     onImportAllPriceHistory = { ctx, uri, overwrite ->
                         settingsVm.importAllPriceHistory(ctx, uri, overwrite)
                     },
+                    onDownloadHiResCollection = { ctx -> settingsVm.downloadHiResForCollection(ctx) },
+                    onDeleteHiResCollection = { ctx -> settingsVm.deleteAllHiResImages(ctx) },
                     onUpdateState = { entry, newVal, onErr ->
                         settingsVm.updatePersistedState(entry, newVal, onErr)
                     },

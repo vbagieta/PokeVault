@@ -778,6 +778,11 @@ class SetsViewModel(
         inspectedSealedFlow.value = null
     }
 
+    fun openSetAndCard(card: CardCatalogEntity) {
+        openSet(card.setId)
+        openCardDetail(card)
+    }
+
     fun closeSet() {
         selectedSetIdFlow.value = null
         inspectedSealedFlow.value = null

@@ -66,6 +66,7 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +79,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -211,7 +215,18 @@ fun SetCardDetailSheet(
                 predictiveBackProgress.animateTo(0f, tween(130))
             }
         }
-        CompositionLocalProvider(LocalOverscrollFactory provides null) {
+        val sheetBackdrop = rememberLayerBackdrop()
+        var sheetLayerCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+        val sheetBackdropRef = remember(sheetBackdrop) {
+            ScreenBackdropRef(
+                layerBackdrop = sheetBackdrop,
+                rootCoordsProvider = { sheetLayerCoords }
+            )
+        }
+        CompositionLocalProvider(
+            LocalOverscrollFactory provides null,
+            LocalScreenBackdrop provides sheetBackdropRef
+        ) {
             val scrollState = rememberScrollState()
             val sheetScope = rememberCoroutineScope()
             var isQuickDismissing by remember { mutableStateOf(false) }
@@ -239,6 +254,9 @@ fun SetCardDetailSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = maxSheetHeight)
+                    .onGloballyPositioned { sheetLayerCoords = it }
+                    .layerBackdrop(sheetBackdrop)
+                    .background(VaultSurfaceElevated)
                     .nestedScroll(scrollGuard)
                     .verticalScroll(scrollState)
                     .padding(horizontal = 18.dp)
@@ -252,13 +270,38 @@ fun SetCardDetailSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
+                val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
+                val activeHiResUri = hiResState.cardFileUris[activeCard.cardId]
+                var showFullscreenHiRes by remember(activeCard.cardId) { mutableStateOf(false) }
+                val cardTapInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val cardLangBadge = activeCard.cardLanguage().shortBadge
-                Box(modifier = Modifier.width(114.dp)) {
+                Box(
+                    modifier = Modifier
+                        .width(114.dp)
+                        .then(
+                            if (activeHiResUri != null) {
+                                Modifier.clickable(
+                                    interactionSource = cardTapInteraction,
+                                    indication = null
+                                ) { showFullscreenHiRes = true }
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
                     CardArtwork(
                         card = activeCard,
                         highRes = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (showFullscreenHiRes && activeHiResUri != null) {
+                        FullscreenHiResImageDialog(
+                            imageUri = activeHiResUri,
+                            contentDescription = activeCard.name,
+                            isSealed = false,
+                            onDismiss = { showFullscreenHiRes = false }
+                        )
+                    }
                     if (!cardLangBadge.isNullOrBlank()) {
                         ArtworkPillBadge(
                             text = cardLangBadge,
@@ -876,14 +919,13 @@ fun SetCardDetailSheet(
                             ""
                         }
                     }
-                    val dismissState = rememberSwipeToDismissBoxState(
-                        confirmValueChange = { value ->
-                            if (value == SwipeToDismissBoxValue.EndToStart) {
-                                entryToDelete = entry
-                            }
-                            false
+                    val dismissState = rememberSwipeToDismissBoxState()
+                    LaunchedEffect(dismissState.currentValue) {
+                        if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
+                            entryToDelete = entry
+                            dismissState.reset()
                         }
-                    )
+                    }
                     SwipeToDismissBox(
                         state = dismissState,
                         enableDismissFromStartToEnd = false,
@@ -1194,7 +1236,18 @@ fun SetSealedDetailSheet(
                 predictiveBackProgress.animateTo(0f, tween(130))
             }
         }
-        CompositionLocalProvider(LocalOverscrollFactory provides null) {
+        val sheetBackdrop = rememberLayerBackdrop()
+        var sheetLayerCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+        val sheetBackdropRef = remember(sheetBackdrop) {
+            ScreenBackdropRef(
+                layerBackdrop = sheetBackdrop,
+                rootCoordsProvider = { sheetLayerCoords }
+            )
+        }
+        CompositionLocalProvider(
+            LocalOverscrollFactory provides null,
+            LocalScreenBackdrop provides sheetBackdropRef
+        ) {
             val scrollState = rememberScrollState()
             val sheetScope = rememberCoroutineScope()
             var isQuickDismissing by remember { mutableStateOf(false) }
@@ -1222,6 +1275,9 @@ fun SetSealedDetailSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = maxSheetHeight)
+                    .onGloballyPositioned { sheetLayerCoords = it }
+                    .layerBackdrop(sheetBackdrop)
+                    .background(VaultSurfaceElevated)
                     .nestedScroll(scrollGuard)
                     .verticalScroll(scrollState)
                     .padding(horizontal = 18.dp)
@@ -1235,12 +1291,38 @@ fun SetSealedDetailSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
+                val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
+                val activeHiResUri = hiResState.sealedFileUris[sealed.sealedId]
+                var showFullscreenHiRes by remember(sealed.sealedId) { mutableStateOf(false) }
+                val sealedTapInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val sealedLangBadge = sealed.cardLanguage().shortBadge
-                Box(modifier = Modifier.width(114.dp)) {
+                Box(
+                    modifier = Modifier
+                        .width(114.dp)
+                        .then(
+                            if (activeHiResUri != null) {
+                                Modifier.clickable(
+                                    interactionSource = sealedTapInteraction,
+                                    indication = null
+                                ) { showFullscreenHiRes = true }
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
                     SealedArtwork(
                         sealed = sealed,
+                        highRes = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (showFullscreenHiRes && activeHiResUri != null) {
+                        FullscreenHiResImageDialog(
+                            imageUri = activeHiResUri,
+                            contentDescription = sealed.name,
+                            isSealed = true,
+                            onDismiss = { showFullscreenHiRes = false }
+                        )
+                    }
                     if (!sealedLangBadge.isNullOrBlank()) {
                         ArtworkPillBadge(
                             text = sealedLangBadge,
@@ -1635,14 +1717,13 @@ fun SetSealedDetailSheet(
                             ""
                         }
                     }
-                    val dismissState = rememberSwipeToDismissBoxState(
-                        confirmValueChange = { value ->
-                            if (value == SwipeToDismissBoxValue.EndToStart) {
-                                entryToDelete = entry
-                            }
-                            false
+                    val dismissState = rememberSwipeToDismissBoxState()
+                    LaunchedEffect(dismissState.currentValue) {
+                        if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
+                            entryToDelete = entry
+                            dismissState.reset()
                         }
-                    )
+                    }
                     SwipeToDismissBox(
                         state = dismissState,
                         enableDismissFromStartToEnd = false,
@@ -1897,4 +1978,103 @@ private fun ManualPriceOverrideDialog(
             }
         }
     )
+}
+
+@Composable
+private fun FullscreenHiResImageDialog(
+    imageUri: String,
+    contentDescription: String,
+    isSealed: Boolean,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val appearAnim = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        appearAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 200, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+        )
+    }
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        val dialogWindow = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        LaunchedEffect(dialogWindow) {
+            val w = dialogWindow ?: return@LaunchedEffect
+            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            w.setDimAmount(if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) 0.42f else 0.78f)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                w.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                val attrs = w.attributes
+                attrs.blurBehindRadius = 64
+                w.attributes = attrs
+            }
+        }
+
+        val tapInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        val request = remember(imageUri, context) {
+            coil.request.ImageRequest.Builder(context)
+                .data(imageUri)
+                .memoryCacheKey("${imageUri}_fullscreen_hi")
+                .diskCacheKey(imageUri)
+                .crossfade(false)
+                .build()
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight()
+                .background(
+                    Color.Black.copy(
+                        alpha = (if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) 0.28f else 0.72f) * appearAnim.value
+                    )
+                )
+                .clickable(
+                    interactionSource = tapInteraction,
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .padding(horizontal = 20.dp, vertical = 48.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        val p = appearAnim.value
+                        alpha = p
+                        val s = 0.90f + 0.10f * p
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .then(
+                        if (isSealed) {
+                            Modifier
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(Color.White)
+                                .padding(14.dp)
+                        } else {
+                            Modifier.clip(RoundedCornerShape(18.dp))
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                coil.compose.AsyncImage(
+                    model = request,
+                    contentDescription = contentDescription,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.78f).dp)
+                )
+            }
+        }
+    }
 }

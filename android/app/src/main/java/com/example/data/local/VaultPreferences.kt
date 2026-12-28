@@ -105,6 +105,7 @@ data class VaultPrefsSnapshot(
     val demoModeEnabled: Boolean = false,
     val defaultGridColumns: Int = 2,
     val cardTrendRange: String = "D7",
+    val forceEmptyCollectionPreview: String = "none",
     val customSets: List<CustomSetEntry> = emptyList(),
     val priceMetricMode: String = "AVG",
     val installedModules: List<InstalledModuleMeta> = emptyList(),
@@ -272,6 +273,11 @@ class VaultPreferences(private val context: Context) {
             "card_trend_range",
             "D7",
             "Okres używany do obliczania wzrostu/spadku (%) wyświetlanego przy kartach i produktach (D7, D30, D90, ALL)."
+        )
+        val FORCE_EMPTY_COLLECTION_PREVIEW = regString(
+            "force_empty_collection_preview",
+            "none",
+            "Wymusza podgląd ekranu pustego skarbca lub braku zainstalowanych modułów (none, empty_vault, no_modules)."
         )
         val CUSTOM_SETS = regString(
             "custom_sets",
@@ -580,6 +586,7 @@ class VaultPreferences(private val context: Context) {
             demoModeEnabled = prefs[Keys.DEMO_MODE_ENABLED] ?: false,
             defaultGridColumns = if ((prefs[Keys.DEFAULT_GRID_COLUMNS] ?: 2) == 3) 3 else 2,
             cardTrendRange = (prefs[Keys.CARD_TREND_RANGE] ?: "D7").ifBlank { "D7" },
+            forceEmptyCollectionPreview = (prefs[Keys.FORCE_EMPTY_COLLECTION_PREVIEW] ?: "none").ifBlank { "none" },
             customSets = parseCustomSets(prefs[Keys.CUSTOM_SETS]),
             priceMetricMode = (prefs[Keys.PRICE_METRIC_MODE] ?: "AVG").let {
                 if (it.equals("TREND", ignoreCase = true) || it.isBlank()) "AVG" else it
@@ -690,6 +697,16 @@ class VaultPreferences(private val context: Context) {
     suspend fun setCardTrendRange(rangeName: String) {
         context.vaultDataStore.edit { prefs ->
             prefs[Keys.CARD_TREND_RANGE] = rangeName.trim().ifEmpty { "D7" }
+        }
+    }
+
+    suspend fun setForceEmptyCollectionPreview(mode: String) {
+        val normalized = when (mode.trim().lowercase()) {
+            "empty_vault", "no_modules" -> mode.trim().lowercase()
+            else -> "none"
+        }
+        context.vaultDataStore.edit { prefs ->
+            prefs[Keys.FORCE_EMPTY_COLLECTION_PREVIEW] = normalized
         }
     }
 

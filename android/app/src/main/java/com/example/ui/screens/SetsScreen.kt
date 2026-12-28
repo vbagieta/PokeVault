@@ -482,6 +482,7 @@ private fun SetsOverviewBody(
             android.widget.Toast.LENGTH_SHORT
         ).show()
     }
+    val showSetFilterAndSort = !hasSearchQuery || state.sets.isNotEmpty()
     val renderSetsHeaderTile: @Composable () -> Unit = {
         Column(
             modifier = Modifier.fillMaxWidth()
@@ -490,7 +491,8 @@ private fun SetsOverviewBody(
                 backdrop = null,
                 horizontalPadding = 0.dp,
                 showStatusBarScrim = false,
-                bottomContent = {
+                bottomContent = if (showSetFilterAndSort) {
+                    {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -588,6 +590,9 @@ private fun SetsOverviewBody(
                             }
                         }
                     }
+                    }
+                } else {
+                    null
                 }
             ) {
                 Text(
@@ -616,7 +621,7 @@ private fun SetsOverviewBody(
             }
 
             AnimatedVisibility(
-                visible = filtersExpanded,
+                visible = filtersExpanded && showSetFilterAndSort,
                 enter = expandVertically(animationSpec = VaultSpringVisibility) + fadeIn(tween(160)),
                 exit = shrinkVertically(animationSpec = tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeOut(tween(140))
             ) {
