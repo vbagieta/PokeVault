@@ -103,6 +103,26 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun PokeVaultRoot(container: AppContainer) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            val prefs = context.getSharedPreferences("pokevault_hints", android.content.Context.MODE_PRIVATE)
+            val alreadyAsked = prefs.getBoolean("asked_post_notifications", false)
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!alreadyAsked && !granted) {
+                prefs.edit().putBoolean("asked_post_notifications", true).apply()
+                notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
     val collectionVm: CollectionViewModel = viewModel(
         factory = CollectionViewModel.Factory(container.repository)
     )
@@ -494,9 +514,18 @@ private fun PokeVaultUnlockedContent(
                     val clamped = pos.coerceIn(0f, 2f)
                     val basePage = clamped.roundToInt().coerceIn(0, 2)
                     val offset = (clamped - basePage).coerceIn(-0.5f, 0.5f)
+                    val currentPos = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f)
                     activePagerScrollJob?.cancel()
                     activePagerScrollJob = scope.launch {
-                        pagerState.scrollToPage(basePage, offset)
+                        if (abs(clamped - currentPos) > 0.35f) {
+                            pagerState.animateScrollToPage(
+                                page = basePage,
+                                pageOffsetFraction = offset,
+                                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)
+                            )
+                        } else {
+                            pagerState.scrollToPage(basePage, offset)
+                        }
                     }
                 },
                 onDragActiveChanged = { dragging ->

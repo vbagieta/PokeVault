@@ -1,6 +1,14 @@
 package com.example.data.remote
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import coil.imageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -8,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,12 +30,23 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 const val REMOTE_TCGPLAYER_IDS_URL = "https://vbagieta.github.io/pokevault-assets/tcgplayer_ids.json"
 private const val TCGPLAYER_HIRES_URL_TEMPLATE = "https://tcgplayer-cdn.tcgplayer.com/product/%d_in_1000x1000.jpg"
 private const val MIN_VALID_IMAGE_BYTES = 2048L
+private const val MAX_DOWNLOAD_ATTEMPTS = 3
+private const val MAX_CONCURRENT_DOWNLOADS = 2
+private const val HIRES_ERROR_CHANNEL_ID = "hires_download_errors"
+private const val HIRES_ERROR_NOTIFICATION_ID = 4812
+
+data class HiResFailure(
+    val itemId: String,
+    val tcgplayerId: Long?,
+    val reason: String
+)
 
 data class HiResImagesState(
     val cardFileUris: Map<String, String> = emptyMap(),
@@ -35,7 +55,8 @@ data class HiResImagesState(
     val isDownloading: Boolean = false,
     val progressCurrent: Int = 0,
     val progressTotal: Int = 0,
-    val progressMessage: String? = null
+    val progressMessage: String? = null,
+    val lastFailures: List<HiResFailure> = emptyList()
 ) {
     val totalCount: Int get() = cardFileUris.size + sealedFileUris.size
 }
@@ -45,8 +66,14 @@ data class HiResDownloadSummary(
     val alreadyPresent: Int,
     val unmapped: Int,
     val failed: Int,
-    val totalCollectionItems: Int
+    val totalCollectionItems: Int,
+    val failureDetails: List<HiResFailure> = emptyList()
 )
+
+private sealed class SingleDownloadResult {
+    data object Success : SingleDownloadResult()
+    data class Failure(val reason: String, val retryable: Boolean) : SingleDownloadResult()
+}
 
 private data class TcgplayerIdMapping(
     val cards: Map<String, Long>,
@@ -74,8 +101,9 @@ object HiResImageManager {
     val state: StateFlow<HiResImagesState> = _state.asStateFlow()
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
         .build()
 
@@ -218,12 +246,16 @@ object HiResImageManager {
             isDownloading = true,
             progressCurrent = 0,
             progressTotal = totalItems,
-            progressMessage = "Pobieranie mapowania TCGplayer…"
+            progressMessage = "Pobieranie mapowania TCGplayer…",
+            lastFailures = emptyList()
         )
+
+        val (cardRelPaths, sealedRelPaths) = readIndexRelPaths(appCtx)
+        val indexLock = Any()
+        var dirtySinceFlush = 0
 
         try {
             val mapping = fetchMapping(mappingUrl)
-            val (cardRelPaths, sealedRelPaths) = readIndexRelPaths(appCtx)
             cardsDir(appCtx).mkdirs()
             sealedDir(appCtx).mkdirs()
 
@@ -284,11 +316,11 @@ object HiResImageManager {
                 progressMessage = "Pobieranie grafik 0 / ${tasks.size}…"
             )
 
-            val semaphore = Semaphore(4)
+            val semaphore = Semaphore(MAX_CONCURRENT_DOWNLOADS)
             val completedCounter = AtomicInteger(0)
             val downloadedCounter = AtomicInteger(0)
             val failedCounter = AtomicInteger(0)
-            val indexLock = Any()
+            val failures = Collections.synchronizedList(ArrayList<HiResFailure>())
 
             coroutineScope {
                 tasks.map { task ->
@@ -298,18 +330,33 @@ object HiResImageManager {
                             val fileName = "${safeFileKey(task.itemId)}.jpg"
                             val relPath = "$subDir/$fileName"
                             val targetFile = File(rootDir(appCtx), relPath)
-                            val ok = downloadSingleImage(task.tcgplayerId, targetFile)
-                            if (ok) {
-                                downloadedCounter.incrementAndGet()
-                                synchronized(indexLock) {
-                                    if (task.isSealed) {
-                                        sealedRelPaths[task.itemId] = relPath
-                                    } else {
-                                        cardRelPaths[task.itemId] = relPath
+                            val outcome = downloadSingleImageWithRetry(task.tcgplayerId, targetFile)
+                            when (outcome) {
+                                SingleDownloadResult.Success -> {
+                                    downloadedCounter.incrementAndGet()
+                                    synchronized(indexLock) {
+                                        if (task.isSealed) {
+                                            sealedRelPaths[task.itemId] = relPath
+                                        } else {
+                                            cardRelPaths[task.itemId] = relPath
+                                        }
+                                        dirtySinceFlush++
+                                        if (dirtySinceFlush >= 3) {
+                                            runCatching { writeIndex(appCtx, cardRelPaths, sealedRelPaths) }
+                                            dirtySinceFlush = 0
+                                        }
                                     }
                                 }
-                            } else {
-                                failedCounter.incrementAndGet()
+                                is SingleDownloadResult.Failure -> {
+                                    failedCounter.incrementAndGet()
+                                    failures.add(
+                                        HiResFailure(
+                                            itemId = task.itemId,
+                                            tcgplayerId = task.tcgplayerId,
+                                            reason = outcome.reason
+                                        )
+                                    )
+                                }
                             }
                             val done = completedCounter.incrementAndGet()
                             _state.value = _state.value.copy(
@@ -322,9 +369,18 @@ object HiResImageManager {
                 }.awaitAll()
             }
 
-            writeIndex(appCtx, cardRelPaths, sealedRelPaths)
+            synchronized(indexLock) {
+                runCatching { writeIndex(appCtx, cardRelPaths, sealedRelPaths) }
+                dirtySinceFlush = 0
+            }
             reloadFromDisk(appCtx)
             runCatching { appCtx.imageLoader.memoryCache?.clear() }
+
+            val failureList = failures.toList()
+            _state.value = _state.value.copy(lastFailures = failureList)
+            if (failureList.isNotEmpty()) {
+                postFailureNotificationIfPermitted(appCtx, failureList)
+            }
 
             Result.success(
                 HiResDownloadSummary(
@@ -332,12 +388,25 @@ object HiResImageManager {
                     alreadyPresent = alreadyPresent,
                     unmapped = unmapped,
                     failed = failedCounter.get(),
-                    totalCollectionItems = totalItems
+                    totalCollectionItems = totalItems,
+                    failureDetails = failureList
                 )
             )
         } catch (t: Throwable) {
+            val mappingFailure = HiResFailure(
+                itemId = "tcgplayer_ids.json",
+                tcgplayerId = null,
+                reason = t.localizedMessage ?: t.javaClass.simpleName
+            )
+            _state.value = _state.value.copy(lastFailures = listOf(mappingFailure))
+            postFailureNotificationIfPermitted(appCtx, listOf(mappingFailure))
             Result.failure(t)
         } finally {
+            synchronized(indexLock) {
+                if (dirtySinceFlush > 0) {
+                    runCatching { writeIndex(appCtx, cardRelPaths, sealedRelPaths) }
+                }
+            }
             _state.value = _state.value.copy(
                 isDownloading = false,
                 progressCurrent = 0,
@@ -433,7 +502,24 @@ object HiResImageManager {
         }
     }
 
-    private fun downloadSingleImage(tcgplayerId: Long, targetFile: File): Boolean {
+    private suspend fun downloadSingleImageWithRetry(tcgplayerId: Long, targetFile: File): SingleDownloadResult {
+        var lastFailure = SingleDownloadResult.Failure("Nieznany błąd pobierania", retryable = false)
+        for (attempt in 1..MAX_DOWNLOAD_ATTEMPTS) {
+            when (val result = downloadSingleImageOnce(tcgplayerId, targetFile)) {
+                SingleDownloadResult.Success -> return result
+                is SingleDownloadResult.Failure -> {
+                    lastFailure = result
+                    if (!result.retryable || attempt == MAX_DOWNLOAD_ATTEMPTS) {
+                        return result
+                    }
+                    delay(if (attempt == 1) 500L else 1200L)
+                }
+            }
+        }
+        return lastFailure
+    }
+
+    private fun downloadSingleImageOnce(tcgplayerId: Long, targetFile: File): SingleDownloadResult {
         val url = String.format(java.util.Locale.US, TCGPLAYER_HIRES_URL_TEMPLATE, tcgplayerId)
         val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
         return try {
@@ -443,10 +529,21 @@ object HiResImageManager {
                 .header("Accept", "image/webp,image/jpeg,image/*,*/*;q=0.8")
                 .build()
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return false
+                if (!resp.isSuccessful) {
+                    val retryable = resp.code == 408 || resp.code == 429 || resp.code >= 500
+                    return SingleDownloadResult.Failure("HTTP ${resp.code}", retryable = retryable)
+                }
                 val contentType = resp.header("Content-Type").orEmpty().lowercase()
-                if (contentType.isNotEmpty() && !contentType.startsWith("image/")) return false
-                val body = resp.body ?: return false
+                if (contentType.isNotEmpty() && !contentType.startsWith("image/")) {
+                    return SingleDownloadResult.Failure(
+                        "Nieprawidłowy typ odpowiedzi ($contentType)",
+                        retryable = false
+                    )
+                }
+                val body = resp.body ?: return SingleDownloadResult.Failure(
+                    "Pusta odpowiedź serwera",
+                    retryable = true
+                )
                 var totalRead = 0L
                 body.byteStream().use { input ->
                     FileOutputStream(tmpFile).use { output ->
@@ -461,18 +558,67 @@ object HiResImageManager {
                 }
                 if (totalRead < MIN_VALID_IMAGE_BYTES) {
                     tmpFile.delete()
-                    return false
+                    return SingleDownloadResult.Failure(
+                        "Plik za mały (${totalRead} B)",
+                        retryable = true
+                    )
                 }
                 if (targetFile.exists()) targetFile.delete()
                 if (!tmpFile.renameTo(targetFile)) {
                     tmpFile.copyTo(targetFile, overwrite = true)
                     tmpFile.delete()
                 }
-                true
+                SingleDownloadResult.Success
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
             tmpFile.delete()
-            false
+            val shortMsg = t.localizedMessage?.take(80)?.takeIf { it.isNotBlank() }
+            val reason = if (shortMsg != null) "${t.javaClass.simpleName}: $shortMsg" else t.javaClass.simpleName
+            SingleDownloadResult.Failure(reason = reason, retryable = true)
+        }
+    }
+
+    private fun postFailureNotificationIfPermitted(context: Context, failures: List<HiResFailure>) {
+        if (failures.isEmpty()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                HIRES_ERROR_CHANNEL_ID,
+                "Błędy pobierania grafik hi-res",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Informuje, dlaczego nie udało się pobrać grafik w wysokiej rozdzielczości."
+            }
+            nm.createNotificationChannel(channel)
+        }
+        val previewLines = failures.take(6).joinToString("\n") { f ->
+            val idLabel = if (f.tcgplayerId != null) "${f.itemId} (${f.tcgplayerId})" else f.itemId
+            "• $idLabel: ${f.reason}"
+        }
+        val extraSuffix = if (failures.size > 6) "\n…i ${failures.size - 6} więcej" else ""
+        val bodyText = previewLines + extraSuffix
+        val title = if (failures.size == 1) {
+            "Nie udało się pobrać 1 grafiki hi-res"
+        } else {
+            "Nie udało się pobrać ${failures.size} grafik hi-res"
+        }
+        val notification = NotificationCompat.Builder(context, HIRES_ERROR_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setContentTitle(title)
+            .setContentText(failures.first().let { "${it.itemId}: ${it.reason}" })
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .build()
+        runCatching {
+            NotificationManagerCompat.from(context).notify(HIRES_ERROR_NOTIFICATION_ID, notification)
         }
     }
 

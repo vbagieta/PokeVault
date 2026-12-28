@@ -471,6 +471,9 @@ fun FloatingVaultNavBar(
             var dragStartPos by remember { mutableStateOf(Offset.Zero) }
             var grabOffsetPx by remember { mutableStateOf(0f) }
             var smoothedPos by remember { mutableStateOf(selectedIndex.toFloat()) }
+            var fingerGlideJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+            var fingerTargetPos by remember { mutableStateOf(selectedIndex.toFloat()) }
+            var startedAwayFromThumb by remember { mutableStateOf(false) }
             val touchSlopPx = androidx.compose.ui.platform.LocalViewConfiguration.current.touchSlop
 
             val dampedDrag = remember(animScope, itemCount, touchSlopPx) {
@@ -482,21 +485,28 @@ fun FloatingVaultNavBar(
                     initialScale = 1f,
                     pressedScale = 73f / 55f,
                     onDragStarted = { startPos ->
+                        fingerGlideJob?.cancel()
+                        fingerGlideJob = null
                         dragStartPos = startPos
                         didDragTab = false
                         smoothedPos = value.coerceIn(0f, (itemCount - 1).toFloat())
+                        fingerTargetPos = smoothedPos
                         val innerW = (computeMainWidthPx() - innerPadPx * 2f).coerceAtLeast(1f)
                         val slotW = innerW / itemCount.toFloat()
                         val currentCenterX = (value + 0.5f) * slotW
-                        // Keep natural grab offset when starting on the active thumb; otherwise glide to finger.
+                        // Keep natural grab offset when starting on the active thumb; otherwise smoothly glide under finger.
                         val distFromThumb = startPos.x - currentCenterX
-                        grabOffsetPx = if (abs(distFromThumb) <= slotW * 0.55f) distFromThumb else 0f
+                        val isNearThumb = abs(distFromThumb) <= slotW * 0.55f
+                        startedAwayFromThumb = !isNearThumb
+                        grabOffsetPx = if (isNearThumb) distFromThumb else 0f
                     },
                     onDragStopped = {
+                        fingerGlideJob?.cancel()
+                        fingerGlideJob = null
                         val innerW = (computeMainWidthPx() - innerPadPx * 2f).coerceAtLeast(1f)
                         val slotW = innerW / itemCount.toFloat()
                         val targetIndex = if (didDragTab) {
-                            targetValue.roundToInt().coerceIn(0, itemCount - 1)
+                            fingerTargetPos.roundToInt().coerceIn(0, itemCount - 1)
                         } else {
                             (dragStartPos.x / slotW).toInt().coerceIn(0, itemCount - 1)
                         }
@@ -509,6 +519,7 @@ fun FloatingVaultNavBar(
                         latestOnSelect(targetIndex)
                         didDragTab = false
                         draggingActive = false
+                        startedAwayFromThumb = false
                         latestOnDragActiveChanged(false)
                         animScope.launch {
                             panelOffsetAnim.animateTo(
@@ -530,23 +541,58 @@ fun FloatingVaultNavBar(
                             val desiredCenterX = (lastPointerPosition.x - grabOffsetPx)
                                 .coerceIn(slotW * 0.5f, innerW - slotW * 0.5f)
                             val rawNext = (desiredCenterX / slotW - 0.5f).fastCoerceIn(0f, (itemCount - 1).toFloat())
-                            val prevNearest = targetValue.roundToInt().coerceIn(0, itemCount - 1)
+                            val prevNearest = fingerTargetPos.roundToInt().coerceIn(0, itemCount - 1)
+                            fingerTargetPos = rawNext
                             val delta = rawNext - smoothedPos
                             val absDelta = abs(delta)
-                            // Light deadzone suppresses stationary finger tremor while keeping drags lively & responsive
-                            val next = if (absDelta < 0.008f && abs(dragAmount.x) < 1.8f) {
-                                smoothedPos
-                            } else {
-                                val alpha = (0.62f + (absDelta * 2.5f)).coerceIn(0.62f, 1.0f)
-                                smoothedPos + delta * alpha
-                            }
-                            if (next != smoothedPos) {
-                                smoothedPos = next
-                                dragToValue(next)
-                                latestOnDrag(next)
-                                val nearestIdx = next.roundToInt().coerceIn(0, itemCount - 1)
+
+                            if (startedAwayFromThumb && absDelta > 0.14f) {
+                                // Smooth fast glide from old tab straight under the finger instead of teleporting
+                                if (fingerGlideJob?.isActive != true) {
+                                    fingerGlideJob = animScope.launch {
+                                        val glideAnim = Animatable(smoothedPos)
+                                        var lastTickTarget = fingerTargetPos
+                                        while (draggingActive && abs(lastTickTarget - glideAnim.value) > 0.04f) {
+                                            lastTickTarget = fingerTargetPos
+                                            glideAnim.animateTo(
+                                                targetValue = lastTickTarget,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.88f,
+                                                    stiffness = 620f
+                                                )
+                                            ) {
+                                                smoothedPos = value
+                                                dragToValue(value)
+                                                latestOnDrag(value)
+                                            }
+                                            if (abs(fingerTargetPos - glideAnim.value) <= 0.08f) {
+                                                break
+                                            }
+                                        }
+                                        startedAwayFromThumb = false
+                                    }
+                                }
+                                val nearestIdx = rawNext.roundToInt().coerceIn(0, itemCount - 1)
                                 if (nearestIdx != prevNearest) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            } else if (fingerGlideJob?.isActive != true) {
+                                startedAwayFromThumb = false
+                                // Light deadzone suppresses stationary finger tremor while keeping drags lively & responsive
+                                val next = if (absDelta < 0.008f && abs(dragAmount.x) < 1.8f) {
+                                    smoothedPos
+                                } else {
+                                    val alpha = (0.62f + (absDelta * 2.5f)).coerceIn(0.62f, 1.0f)
+                                    smoothedPos + delta * alpha
+                                }
+                                if (next != smoothedPos) {
+                                    smoothedPos = next
+                                    dragToValue(next)
+                                    latestOnDrag(next)
+                                    val nearestIdx = next.roundToInt().coerceIn(0, itemCount - 1)
+                                    if (nearestIdx != prevNearest) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
                                 }
                             }
                             if (abs(dragAmount.x) >= 2.0f) {
