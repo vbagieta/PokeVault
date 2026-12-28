@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +27,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -32,6 +35,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.lerp
+import kotlin.math.abs
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberBackdrop
@@ -57,19 +61,22 @@ fun LiquidToggle(
     backdrop: Backdrop,
     modifier: Modifier = Modifier,
     accentColor: Color = Color(0xFF30D158),
-    trackColor: Color = Color(0xFF787880).copy(alpha = 0.36f)
+    trackColor: Color = Color(0xFF787880).copy(alpha = 0.36f),
+    animateChanges: Boolean = true
 ) {
     val latestChecked by rememberUpdatedState(checked)
     val latestOnCheckedChange by rememberUpdatedState(onCheckedChange)
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
+    val touchSlop = LocalViewConfiguration.current.touchSlop
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val dragWidth = with(density) { 20f.dp.toPx() }
     val animationScope = rememberCoroutineScope()
     var didDrag by remember { mutableStateOf(false) }
+    var totalDragX by remember { mutableFloatStateOf(0f) }
     var fraction by remember { mutableFloatStateOf(if (checked) 1f else 0f) }
 
-    val dampedDragAnimation = remember(animationScope) {
+    val dampedDragAnimation = remember(animationScope, touchSlop) {
         LiquidDampedDragAnimation(
             animationScope = animationScope,
             initialValue = fraction,
@@ -77,33 +84,42 @@ fun LiquidToggle(
             visibilityThreshold = 0.001f,
             initialScale = 1f,
             pressedScale = 1.45f,
-            onDragStarted = {},
+            onDragStarted = {
+                didDrag = false
+                totalDragX = 0f
+            },
             onDragStopped = {
                 if (didDrag) {
-                    val target = if (targetValue >= 0.5f) 1f else 0f
+                    val target = if (fraction >= 0.5f) 1f else 0f
                     val newChecked = target == 1f
                     if (newChecked != latestChecked) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                     fraction = target
+                    settleToValue(target)
                     latestOnCheckedChange(newChecked)
-                    didDrag = false
                 } else {
                     val target = if (latestChecked) 0f else 1f
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     fraction = target
+                    animateToValue(target)
                     latestOnCheckedChange(target == 1f)
                 }
+                didDrag = false
+                totalDragX = 0f
             },
             onDrag = { _, dragAmount ->
-                if (!didDrag) {
-                    didDrag = dragAmount.x != 0f
+                totalDragX += dragAmount.x
+                if (!didDrag && abs(totalDragX) > touchSlop) {
+                    didDrag = true
                 }
-                val delta = dragAmount.x / dragWidth
-                fraction = if (isLtr) {
-                    (fraction + delta).fastCoerceIn(0f, 1f)
-                } else {
-                    (fraction - delta).fastCoerceIn(0f, 1f)
+                if (didDrag) {
+                    val delta = dragAmount.x / dragWidth
+                    fraction = if (isLtr) {
+                        (fraction + delta).fastCoerceIn(0f, 1f)
+                    } else {
+                        (fraction - delta).fastCoerceIn(0f, 1f)
+                    }
                 }
             }
         )
@@ -111,7 +127,9 @@ fun LiquidToggle(
 
     LaunchedEffect(dampedDragAnimation) {
         snapshotFlow { fraction }.collectLatest { f ->
-            dampedDragAnimation.updateValue(f)
+            if (didDrag) {
+                dampedDragAnimation.dragToValue(f)
+            }
         }
     }
 
@@ -119,7 +137,11 @@ fun LiquidToggle(
         val target = if (checked) 1f else 0f
         if (target != fraction) {
             fraction = target
-            dampedDragAnimation.animateToValue(target)
+            if (animateChanges) {
+                dampedDragAnimation.animateToValue(target)
+            } else {
+                dampedDragAnimation.snapValue(target)
+            }
         }
     }
 
@@ -137,7 +159,17 @@ fun LiquidToggle(
     )
 
     Box(
-        modifier = modifier,
+        modifier = modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null
+        ) {
+            val newChecked = !latestChecked
+            val target = if (newChecked) 1f else 0f
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            fraction = target
+            dampedDragAnimation.animateToValue(target)
+            latestOnCheckedChange(newChecked)
+        },
         contentAlignment = Alignment.CenterStart
     ) {
         // Animated pill track sampled by the refractive glass thumb

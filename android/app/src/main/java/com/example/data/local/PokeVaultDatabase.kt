@@ -14,10 +14,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CollectionItemEntity::class,
         PortfolioSnapshotEntity::class,
         SealedProductEntity::class,
-        CardVisualHashEntity::class,
-        SealedCollectionItemEntity::class
+        SealedCollectionItemEntity::class,
+        ItemPriceSnapshotEntity::class
     ],
-    version = 10,
+    version = 15,
     exportSchema = false
 )
 abstract class PokeVaultDatabase : RoomDatabase() {
@@ -26,8 +26,8 @@ abstract class PokeVaultDatabase : RoomDatabase() {
     abstract fun collectionDao(): CollectionDao
     abstract fun snapshotDao(): SnapshotDao
     abstract fun sealedProductDao(): SealedProductDao
-    abstract fun cardVisualHashDao(): CardVisualHashDao
     abstract fun sealedCollectionDao(): SealedCollectionDao
+    abstract fun itemPriceSnapshotDao(): ItemPriceSnapshotDao
 
     companion object {
         @Volatile
@@ -139,6 +139,55 @@ abstract class PokeVaultDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS item_price_snapshots (
+                        itemType TEXT NOT NULL,
+                        itemId TEXT NOT NULL,
+                        dateKey TEXT NOT NULL,
+                        pricePln REAL NOT NULL,
+                        eurPlnRate REAL NOT NULL,
+                        recordedAt INTEGER NOT NULL,
+                        PRIMARY KEY(itemType, itemId, dateKey)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_item_price_snapshots_itemType_itemId ON item_price_snapshots(itemType, itemId)")
+            }
+        }
+
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE portfolio_snapshots ADD COLUMN totalValueLowPln REAL")
+                db.execSQL("ALTER TABLE portfolio_snapshots ADD COLUMN totalValueLowEur REAL")
+                db.execSQL("ALTER TABLE item_price_snapshots ADD COLUMN avgPricePln REAL")
+                db.execSQL("ALTER TABLE item_price_snapshots ADD COLUMN lowPricePln REAL")
+                db.execSQL("ALTER TABLE item_price_snapshots ADD COLUMN manualPricePln REAL")
+            }
+        }
+
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS card_visual_hashes")
+            }
+        }
+
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cards_catalog ADD COLUMN avgHoloEur REAL")
+                db.execSQL("ALTER TABLE item_price_snapshots ADD COLUMN avgHoloPricePln REAL")
+                db.execSQL("ALTER TABLE item_price_snapshots ADD COLUMN lowHoloPricePln REAL")
+            }
+        }
+
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_item_price_snapshots_dateKey ON item_price_snapshots(dateKey)")
+            }
+        }
+
         fun getInstance(context: Context): PokeVaultDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -155,7 +204,12 @@ abstract class PokeVaultDatabase : RoomDatabase() {
                         MIGRATION_6_7,
                         MIGRATION_7_8,
                         MIGRATION_8_9,
-                        MIGRATION_9_10
+                        MIGRATION_9_10,
+                        MIGRATION_10_11,
+                        MIGRATION_11_12,
+                        MIGRATION_12_13,
+                        MIGRATION_13_14,
+                        MIGRATION_14_15
                     )
                     .build()
                     .also { INSTANCE = it }

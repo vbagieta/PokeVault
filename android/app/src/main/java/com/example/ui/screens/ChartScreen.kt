@@ -11,8 +11,11 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,6 +85,7 @@ import com.example.ui.components.FloatingLiquidHeader
 import com.example.ui.components.LiquidSegmentedControl
 import com.example.ui.components.ReportScrollStateCollapse
 import com.example.ui.components.SettingsIconButton
+import com.example.ui.components.horizontalTabSwipeGesture
 import com.example.ui.components.VaultDialogCancelButton
 import com.example.ui.components.VaultDialogDestructiveButton
 import com.example.ui.components.VaultDialogShape
@@ -156,10 +160,26 @@ fun ChartScreen(
         label = "chart_period_trend_color"
     )
 
+    val chartRanges = remember { ChartRange.entries }
+    val currentRangeIdx = chartRanges.indexOf(state.selectedRange).coerceAtLeast(0)
+    var isChartControlTouched by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.example.ui.components.LocalBlockParentTabSwipe provides { isChartControlTouched = it }
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBg),
+            .background(ObsidianBg)
+            .horizontalTabSwipeGesture(
+                enabled = !isScrubbing && !isChartControlTouched,
+                currentIndex = currentRangeIdx,
+                itemCount = chartRanges.size,
+                onSelectIndex = { idx ->
+                    isScrubbing = false
+                    viewModel.selectRange(chartRanges[idx])
+                }
+            ),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -248,6 +268,7 @@ fun ChartScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -315,7 +336,7 @@ private fun ChartHeroHeader(
                         color = TextPrimary
                     )
                 ) {
-                    append(point.totalCardsCount.toString())
+                    append(Formatters.formatInt(point.totalCardsCount))
                 }
                 withStyle(
                     SpanStyle(
@@ -347,7 +368,7 @@ private fun ChartHeroHeader(
                 val deltaText = if (isValueMode) {
                     "$sign${Formatters.formatPln(periodDelta)}"
                 } else {
-                    "$sign${periodDelta.roundToInt()} szt."
+                    "$sign${Formatters.formatInt(periodDelta.roundToInt())} szt."
                 }
                 val pctPart = if (periodDeltaPct != null) {
                     val pSign = if (periodDeltaPct > 0.005) "+" else ""
@@ -400,82 +421,6 @@ private fun ChartHeroHeader(
 }
 
 @Composable
-private fun ChartRangeSegmentedControl(
-    ranges: List<ChartRange>,
-    selectedRange: ChartRange,
-    onSelectRange: (ChartRange) -> Unit
-) {
-    val haptic = LocalHapticFeedback.current
-    val selectedIndex = ranges.indexOf(selectedRange).coerceAtLeast(0)
-    val animatedIndex by animateFloatAsState(
-        targetValue = selectedIndex.toFloat(),
-        animationSpec = VaultSpringFloat,
-        label = "chart_range_pill"
-    )
-    val density = LocalDensity.current
-    val innerPad = 3.dp
-
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(38.dp)
-            .clip(CircleShape)
-            .background(AppleSegmentedTrackColor)
-            .padding(innerPad)
-    ) {
-        val innerWidthPx = with(density) { maxWidth.toPx() }
-        val slotWidthPx = innerWidthPx / ranges.size.toFloat()
-        val slotWidthDp = with(density) { slotWidthPx.toDp() }
-
-        Box(
-            modifier = Modifier
-                .width(slotWidthDp)
-                .fillMaxHeight()
-                .offset { IntOffset((animatedIndex * slotWidthPx).roundToInt(), 0) }
-                .clip(CircleShape)
-                .background(AppleSegmentedThumbColor)
-        )
-
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ranges.forEachIndexed { idx, range ->
-                val isSelected = idx == selectedIndex
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {
-                            if (!isSelected) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectRange(range)
-                            }
-                        }
-                        .testTag("chart_range_${range.name.lowercase()}"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = range.label,
-                        style = TabularNumberStyle.copy(
-                            fontSize = 13.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            letterSpacing = 0.2.sp
-                        ),
-                        color = if (isSelected) Color.White else AppleMutedLabelColor,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun CollectionHistoryCanvas(
     points: List<ChartPoint>,
     metric: ChartMetric,
@@ -517,8 +462,8 @@ private fun CollectionHistoryCanvas(
 
     val normMax = if (hasRange) ((rawMax - minVal) / span).toFloat().coerceIn(0f, 1f) else 0.5f
     val normMin = if (hasRange) ((rawMin - minVal) / span).toFloat().coerceIn(0f, 1f) else 0.5f
-    val formattedMax = if (isValueMode) Formatters.formatPlnNumberOnly(rawMax) else "${rawMax.roundToInt()}"
-    val formattedMin = if (isValueMode) Formatters.formatPlnNumberOnly(rawMin) else "${rawMin.roundToInt()}"
+    val formattedMax = if (isValueMode) Formatters.formatPlnNumberOnly(rawMax) else Formatters.formatInt(rawMax.roundToInt())
+    val formattedMin = if (isValueMode) Formatters.formatPlnNumberOnly(rawMin) else Formatters.formatInt(rawMin.roundToInt())
 
     Column(modifier = modifier) {
         BoxWithConstraints(
@@ -539,59 +484,48 @@ private fun CollectionHistoryCanvas(
 
             var lastHapticIdx by remember(points) { mutableIntStateOf(-1) }
 
+            val latestPoints by androidx.compose.runtime.rememberUpdatedState(points)
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(points) {
-                        detectTapGestures { offset ->
-                            if (points.isEmpty()) return@detectTapGestures
+                    .pointerInput(rightLabelReservePx) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val pts = latestPoints
+                            if (pts.isEmpty()) return@awaitEachGesture
+
                             val drawWidth = (size.width - rightLabelReservePx).coerceAtLeast(1f)
-                            val ratio = (offset.x / drawWidth).coerceIn(0f, 1f)
-                            val idx = if (points.size == 1) 0 else (ratio * (points.size - 1)).roundToInt()
-                            val clamped = idx.coerceIn(0, points.lastIndex)
-                            if (clamped != lastHapticIdx) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                lastHapticIdx = clamped
+                            fun xToIndex(x: Float): Int {
+                                val ratio = (x / drawWidth).coerceIn(0f, 1f)
+                                return if (pts.size <= 1) 0 else (ratio * (pts.size - 1)).roundToInt().coerceIn(0, pts.lastIndex)
                             }
-                            onSelectIndex(clamped)
-                        }
-                    }
-                    .pointerInput(points) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { startOffset ->
-                                onScrubbingChanged(true)
-                                val drawWidth = (size.width - rightLabelReservePx).coerceAtLeast(1f)
-                                val ratio = (startOffset.x / drawWidth).coerceIn(0f, 1f)
-                                val idx = if (points.size <= 1) 0 else (ratio * (points.size - 1)).roundToInt()
-                                val clamped = idx.coerceIn(0, points.lastIndex)
-                                lastHapticIdx = clamped
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectIndex(clamped)
-                            },
-                            onDragEnd = {
-                                onScrubbingChanged(false)
-                                lastHapticIdx = -1
-                                onSelectIndex(points.lastIndex)
-                            },
-                            onDragCancel = {
-                                onScrubbingChanged(false)
-                                lastHapticIdx = -1
-                                onSelectIndex(points.lastIndex)
-                            },
-                            onHorizontalDrag = { change, _ ->
+
+                            onScrubbingChanged(true)
+                            val startIdx = xToIndex(down.position.x)
+                            lastHapticIdx = startIdx
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectIndex(startIdx)
+
+                            val pointerId = down.id
+                            while (true) {
+                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                if (!change.pressed) {
+                                    break
+                                }
                                 change.consume()
-                                if (points.size > 1 && size.width > 0) {
-                                    val drawWidth = (size.width - rightLabelReservePx).coerceAtLeast(1f)
-                                    val ratio = (change.position.x / drawWidth).coerceIn(0f, 1f)
-                                    val idx = (ratio * (points.size - 1)).roundToInt().coerceIn(0, points.lastIndex)
-                                    if (idx != lastHapticIdx) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        lastHapticIdx = idx
-                                        onSelectIndex(idx)
-                                    }
+                                val idx = xToIndex(change.position.x)
+                                if (idx != lastHapticIdx) {
+                                    lastHapticIdx = idx
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectIndex(idx)
                                 }
                             }
-                        )
+
+                            onScrubbingChanged(false)
+                            lastHapticIdx = -1
+                            onSelectIndex(latestPoints.lastIndex.coerceAtLeast(0))
+                        }
                     }
             ) {
                 val sidePad = 4.dp.toPx()
@@ -779,7 +713,7 @@ private fun CollectionHistoryCanvas(
  * Fritsch–Carlson monotone cubic Hermite spline converted to cubic Bezier segments.
  * Guarantees smooth curvature with ZERO artificial overshoot past local min/max values.
  */
-private fun buildMonotoneCubicPaths(
+internal fun buildMonotoneCubicPaths(
     coords: List<Offset>,
     bottomY: Float
 ): Pair<Path, Path> {

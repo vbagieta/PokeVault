@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -231,8 +232,17 @@ fun ScannerScreen(
     }
 
     val imageCapture = remember {
+        val resolutionSelector = androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
+            .setResolutionStrategy(
+                androidx.camera.core.resolutionselector.ResolutionStrategy(
+                    android.util.Size(1920, 2560),
+                    androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                )
+            )
+            .build()
         ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .setResolutionSelector(resolutionSelector)
             .build()
     }
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
@@ -240,7 +250,7 @@ fun ScannerScreen(
 
     val isAnalyzingVisual = isCapturing || state.isAnalyzing
     val isCameraPaused = isCameraStopped ||
-        state.topMatches.isNotEmpty() ||
+        state.matches.isNotEmpty() ||
         state.inspectedCard != null
 
     fun resumeCamera(clearErrorMessage: Boolean = true) {
@@ -416,51 +426,14 @@ fun ScannerScreen(
                     }
                 }
 
-                // Top status banners positioned cleanly below floating HUD
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(top = 68.dp, start = 20.dp, end = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (state.indexingProgress != null) {
-                        val (done, total) = state.indexingProgress!!
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.55f))
-                                .padding(horizontal = 13.dp, vertical = 6.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(12.dp),
-                                    strokeWidth = 1.5.dp,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "Indeksowanie $done/$total",
-                                    style = TabularNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                                    color = TextPrimary
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Plain hint text directly below the card frame outline (no pill/box/border)
+                // Plain hint text directly below the compact corner frame outline
                 if (scannerHeightPx > 0) {
                     val hintOffsetYPx = (frameBottomNormalized * scannerHeightPx).toInt()
                     Text(
                         text = if (isAnalyzingVisual) {
-                            "Analizowanie karty…"
+                            "Odczytywanie kodu…"
                         } else {
-                            "Wyrównaj kartę w ramce"
+                            "Wyrównaj kod z rogu karty"
                         },
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                         color = Color.White.copy(alpha = 0.88f),
@@ -513,28 +486,23 @@ fun ScannerScreen(
                                     captureBgExecutor,
                                     object : ImageCapture.OnImageCapturedCallback() {
                                         override fun onCaptureSuccess(image: ImageProxy) {
-                                            val viewportBitmap = try {
-                                                ScannerPhotoProcessor.imageProxyToViewportBitmap(image)
+                                            val frameRect = lastFrameNormalizedRef.get()
+                                            val nativeCornerStrip = try {
+                                                ScannerPhotoProcessor.extractNativeCornerStrip(image, frameRect)
                                             } finally {
                                                 image.close()
                                             }
                                             mainExecutor.execute {
                                                 isCapturing = false
                                                 isCameraStopped = true
-                                                if (viewportBitmap != null) {
-                                                    val prev = frozenBitmap
-                                                    frozenBitmap = viewportBitmap
-                                                    if (prev !== viewportBitmap) prev?.recycle()
-                                                    viewModel.analyzeViewportPhoto(
-                                                        viewportBitmap = viewportBitmap,
-                                                        frameNormalized = lastFrameNormalizedRef.get()
-                                                    )
+                                                if (nativeCornerStrip != null) {
+                                                    viewModel.analyzeNativeCornerStrip(nativeCornerStrip)
                                                 } else {
                                                     val fallback = frozenBitmap
                                                     if (fallback != null && !fallback.isRecycled) {
                                                         viewModel.analyzeViewportPhoto(
                                                             viewportBitmap = fallback,
-                                                            frameNormalized = lastFrameNormalizedRef.get()
+                                                            frameNormalized = frameRect
                                                         )
                                                     } else {
                                                         resumeCamera()
@@ -720,12 +688,15 @@ fun ScannerScreen(
         }
     }
 
-    // Top 3 candidate picker sheet
-    if (state.topMatches.isNotEmpty() && state.inspectedCard == null) {
+    // Matching cards picker sheet (all cards with scanned number across all languages)
+    if (state.matches.isNotEmpty() && state.inspectedCard == null) {
         ScannerTopMatchesSheet(
-            matches = state.topMatches,
+            matches = state.matches,
             detectedNumber = state.detectedNumber,
-            detectedName = state.detectedName,
+            isPromoDetected = state.isPromoDetected,
+            detectedSetCode = state.detectedSetCode,
+            detectedJpRarity = state.detectedJpRarity,
+            detectedLanguage = state.detectedLanguage,
             onSelectCard = viewModel::selectCandidate,
             onDismiss = {
                 viewModel.dismissCandidates()
@@ -734,12 +705,12 @@ fun ScannerScreen(
         )
     }
 
-    // Card detail sheet (confident #1 match or picked from Top 3)
+    // Card detail sheet (single match, same-card print variants, or picked from candidate list)
     val inspectedCard = state.inspectedCard
     if (inspectedCard != null) {
         SetCardDetailSheet(
             card = inspectedCard,
-            variantCards = listOf(inspectedCard),
+            variantCards = state.inspectedVariantCards.ifEmpty { listOf(inspectedCard) },
             ownedGroup = state.inspectedOwnedGroup,
             eurPlnRate = state.eurPlnRate,
             priceType = state.priceType,
@@ -789,14 +760,14 @@ private fun ScannerViewfinderOverlay(
         val topReserved = 104.dp.toPx()
         val availableH = (size.height - bottomReserved - topReserved).coerceAtLeast(100f)
 
-        val desiredW = size.width * ScannerPhotoProcessor.FRAME_WIDTH_FRACTION
-        val rawH = desiredW / ScannerPhotoProcessor.CARD_ASPECT_RATIO
-        val frameH = rawH.coerceAtMost(availableH * 0.92f)
-        val frameW = frameH * ScannerPhotoProcessor.CARD_ASPECT_RATIO
+        val frameW = (size.width * ScannerPhotoProcessor.CORNER_FRAME_WIDTH_FRACTION)
+            .coerceIn(152.dp.toPx(), 220.dp.toPx())
+        val rawH = frameW / ScannerPhotoProcessor.CORNER_FRAME_ASPECT_RATIO
+        val frameH = rawH.coerceIn(46.dp.toPx(), 60.dp.toPx()).coerceAtMost(availableH * 0.30f)
 
         val left = (size.width - frameW) / 2f
         val top = topReserved + (availableH - frameH) / 2f
-        val cornerRadius = 18.dp.toPx()
+        val cornerRadius = 12.dp.toPx()
 
         if (size.width > 0f && size.height > 0f) {
             onFrameComputed(
@@ -925,12 +896,16 @@ private fun ScannerViewfinderOverlay(
 private fun ScannerTopMatchesSheet(
     matches: List<ScoredCardMatch>,
     detectedNumber: String?,
-    detectedName: String?,
+    isPromoDetected: Boolean = false,
+    detectedSetCode: String? = null,
+    detectedJpRarity: String? = null,
+    detectedLanguage: com.example.scanner.DetectedCardLanguage? = null,
     onSelectCard: (com.example.data.local.CardCatalogEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val predictiveBackProgress = remember { Animatable(0f) }
+    val maxSheetHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.82f).dp
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -957,77 +932,170 @@ private fun ScannerTopMatchesSheet(
             }
         }
 
+        val n = matches.size
+        val countLabel = when {
+            n == 1 -> "karta"
+            n % 10 in 2..4 && n % 100 !in 12..14 -> "karty"
+            else -> "kart"
+        }
+
         CompositionLocalProvider(LocalOverscrollFactory provides null) {
             val scrollGuard = com.example.ui.components.rememberBottomSheetScrollGuard()
-            val scrollState = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .nestedScroll(scrollGuard)
-                    .verticalScroll(scrollState)
+                    .heightIn(max = maxSheetHeight)
                     .padding(horizontal = 18.dp)
-                    .padding(bottom = 24.dp),
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-            Text(
-                text = "Najlepsze dopasowania",
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = TextPrimary
-            )
-
-            matches.forEachIndexed { index, match ->
-                val card = match.card
-                com.example.ui.components.LiquidGlassTile(
-                    cornerRadius = 18.dp,
-                    accentTint = if (index == 0) Color.White else null,
-                    tintAlpha = if (index == 0) 0.12f else 0.0f,
-                    highlightAlpha = if (index == 0) 0.62f else 0.36f,
-                    onClick = { onSelectCard(card) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("scanner_match_$index")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CardArtwork(
-                            card = card,
-                            modifier = Modifier
-                                .width(54.dp)
-                                .aspectRatio(0.716f)
-                                .clip(RoundedCornerShape(8.dp))
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (!detectedNumber.isNullOrBlank()) {
+                            "Numer: $detectedNumber"
+                        } else {
+                            "Pasujące karty"
+                        },
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Znaleziono ${com.example.ui.util.Formatters.formatInt(matches.size)} $countLabel",
+                        style = TabularNumberStyle.copy(fontSize = 13.sp),
+                        color = TextSecondary
+                    )
+                    val chips = buildList {
+                        when (detectedLanguage) {
+                            com.example.scanner.DetectedCardLanguage.EN -> add("EN")
+                            com.example.scanner.DetectedCardLanguage.JA -> {
+                                if (detectedJpRarity.isNullOrBlank()) add("JP")
+                            }
+                            null -> Unit
+                        }
+                        if (isPromoDetected) add("Promo")
+                        if (!detectedSetCode.isNullOrBlank()) add(detectedSetCode)
+                        if (!detectedJpRarity.isNullOrBlank()) add("JP · $detectedJpRarity")
+                    }
+                    if (chips.isNotEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(top = 4.dp)
                         ) {
-                            Text(
-                                text = card.name,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = TextPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = card.setName,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = card.displayNumber.ifBlank { card.localId },
-                                style = TabularNumberStyle.copy(fontSize = 11.sp),
-                                color = TextMuted
-                            )
+                            chips.forEach { label ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = TabularNumberStyle.copy(
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = TextPrimary
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
+
+                androidx.compose.foundation.lazy.LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .nestedScroll(scrollGuard),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp)
+                ) {
+                    items(
+                        count = matches.size,
+                        key = { idx -> matches[idx].card.cardId }
+                    ) { index ->
+                        val card = matches[index].card
+                        val langBadge = card.language.trim().uppercase().let {
+                            when {
+                                it.startsWith("JA") || it == "JP" -> "JP"
+                                it.startsWith("ZH") || it == "CN" -> "ZH"
+                                else -> "EN"
+                            }
+                        }
+                        com.example.ui.components.LiquidGlassTile(
+                            cornerRadius = 18.dp,
+                            accentTint = if (index == 0) Color.White else null,
+                            tintAlpha = if (index == 0) 0.10f else 0.0f,
+                            highlightAlpha = if (index == 0) 0.56f else 0.36f,
+                            onClick = { onSelectCard(card) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("scanner_match_$index")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CardArtwork(
+                                    card = card,
+                                    modifier = Modifier
+                                        .width(54.dp)
+                                        .aspectRatio(0.716f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = card.name,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = TextPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = card.setName,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = card.displayNumber.ifBlank { card.localId },
+                                            style = TabularNumberStyle.copy(fontSize = 11.sp),
+                                            color = TextMuted
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color.White.copy(alpha = 0.10f))
+                                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                        ) {
+                                            Text(
+                                                text = langBadge,
+                                                style = TabularNumberStyle.copy(
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                color = TextSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

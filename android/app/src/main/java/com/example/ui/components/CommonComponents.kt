@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.focus.FocusRequester
@@ -245,9 +246,6 @@ fun FloatingVaultNavBar(
     onDragActiveChanged: (Boolean) -> Unit = {},
     isCollapsed: Boolean = false,
     onExpandFromCollapse: () -> Unit = {},
-    isSetDetailOpen: Boolean = false,
-    onAddCustomClick: () -> Unit = {},
-    onScannerClick: () -> Unit = {},
     isSearchOpen: Boolean = false,
     allowSearchFocus: Boolean = true,
     searchQuery: String = "",
@@ -264,7 +262,6 @@ fun FloatingVaultNavBar(
     val latestSelected by rememberUpdatedState(selectedIndex)
     val latestShowCollapsed by rememberUpdatedState(isCollapsed && !isSearchOpen)
     val latestIsSearchOpen by rememberUpdatedState(isSearchOpen)
-    val latestIsSetDetailOpen by rememberUpdatedState(isSetDetailOpen)
     val latestOnSearchAutoClose by rememberUpdatedState(onSearchAutoClose)
     val latestIndicatorProvider by rememberUpdatedState(indicatorPositionProvider)
     val haptic = LocalHapticFeedback.current
@@ -274,26 +271,16 @@ fun FloatingVaultNavBar(
     val focusRequester = remember { FocusRequester() }
     val showCollapsed = isCollapsed && !isSearchOpen
 
-    val pillSize = 56.dp
-    val doublePillWidth = 104.dp
+    val innerPad = 4.5.dp
+    val pillSize = 64.dp
     val pillGap = 10.dp
-    val pillShape = RoundedCornerShape(32.dp)
+    val pillShape = CircleShape
     val pillSizePx = with(density) { pillSize.toPx() }
-    val doublePillWidthPx = with(density) { doublePillWidth.toPx() }
     val pillGapPx = with(density) { pillGap.toPx() }
-    val innerPadPx = with(density) { 4.dp.toPx() }
+    val innerPadPx = with(density) { innerPad.toPx() }
     val itemCount = mainNavItems.size
 
     val crispDecelerate = remember { androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f) }
-
-    // Smoothly morph right pill between [Scanner | Search] (1f) and [Search] (0f) when entering/leaving a set
-    val setDetailExtraAnim = remember { Animatable(if (isSetDetailOpen) 0f else 1f) }
-    LaunchedEffect(isSetDetailOpen) {
-        setDetailExtraAnim.animateTo(
-            targetValue = if (isSetDetailOpen) 0f else 1f,
-            animationSpec = tween(durationMillis = 190, easing = crispDecelerate)
-        )
-    }
 
     // Single Animatable read ONLY in layout/draw/graphicsLayer phases -> ZERO recompositions per frame!
     val collapseAnim = remember { Animatable(if (showCollapsed) 1f else 0f) }
@@ -311,14 +298,31 @@ fun FloatingVaultNavBar(
     // without aborting InputConnection mid-flight (fixes keyboard stutter & rapid reopen jump!)
     var showSearchContent by remember { mutableStateOf(isSearchOpen) }
     var closedByIme by remember { mutableStateOf(false) }
+    var keepSearchOpenWithoutIme by remember { mutableStateOf(false) }
+    var sawImeCloseAfterKeepOpen by remember { mutableStateOf(false) }
+    var cachedNavBottomPx by remember { mutableIntStateOf(0) }
     val searchAnim = remember { Animatable(if (isSearchOpen) 1f else 0f) }
+
+    val dismissKeyboardKeepSearch: () -> Unit = {
+        keepSearchOpenWithoutIme = true
+        sawImeCloseAfterKeepOpen = false
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
 
     // Start morphing back into the navbar the VERY MOMENT the keyboard begins sliding down,
     // while ignoring dying tails of a previous hide animation so fresh opens never get auto-closed!
+    // When the user tapped the blue checkmark OR Gboard's search button, keepSearchOpenWithoutIme
+    // stays true (never cleared mid-hide!) so the search bar stays visible and the right button
+    // morphs into the red trash button.
     val minRealImePx = with(density) { 120.dp.toPx() }.toInt()
-    val imeHideDeltaPx = with(density) { 24.dp.toPx() }.toInt()
+    val imeHideDeltaPx = with(density) { 72.dp.toPx() }.toInt()
     LaunchedEffect(isSearchOpen) {
-        if (!isSearchOpen) return@LaunchedEffect
+        if (!isSearchOpen) {
+            keepSearchOpenWithoutIme = false
+            sawImeCloseAfterKeepOpen = false
+            return@LaunchedEffect
+        }
         val openedAtMs = android.os.SystemClock.uptimeMillis()
         var imeSeenFullyOpen = false
         var maxImeBottom = 0
@@ -326,7 +330,20 @@ fun FloatingVaultNavBar(
             imeInsets.getBottom(density)
         }.collect { imeBottom ->
             val elapsedMs = android.os.SystemClock.uptimeMillis() - openedAtMs
-            if (imeBottom >= minRealImePx && elapsedMs >= 80L) {
+            val nowOpen = imeBottom >= minRealImePx
+            if (keepSearchOpenWithoutIme) {
+                if (imeBottom == 0) {
+                    sawImeCloseAfterKeepOpen = true
+                } else if (nowOpen && sawImeCloseAfterKeepOpen) {
+                    // User tapped back into the search field and reopened the keyboard
+                    keepSearchOpenWithoutIme = false
+                    sawImeCloseAfterKeepOpen = false
+                    imeSeenFullyOpen = true
+                    maxImeBottom = imeBottom
+                }
+                return@collect
+            }
+            if (nowOpen && elapsedMs >= 80L) {
                 imeSeenFullyOpen = true
                 if (imeBottom > maxImeBottom) {
                     maxImeBottom = imeBottom
@@ -374,7 +391,6 @@ fun FloatingVaultNavBar(
             )
             // Keep BasicTextField silently mounted until Android finishes sliding the keyboard all the way down
             // so we NEVER abort the OS IME hide animation mid-flight!
-            // IMPORTANT: Use Flow.first() — throwing CancellationException would cancel the whole LaunchedEffect!
             kotlinx.coroutines.withTimeoutOrNull(350L) {
                 androidx.compose.runtime.snapshotFlow {
                     imeInsets.getBottom(density)
@@ -391,55 +407,56 @@ fun FloatingVaultNavBar(
             // GPU-only vertical offset above keyboard (static nav padding, zero parent re-layout on IME open/close)
             .windowInsetsPadding(navInsets)
             .graphicsLayer {
-                val navBottom = navInsets.getBottom(this)
+                val rawNav = navInsets.getBottom(this)
+                if (rawNav > 0) cachedNavBottomPx = rawNav
+                val navBottom = if (rawNav > 0) rawNav else cachedNavBottomPx
                 val imeBottom = imeInsets.getBottom(this)
                 val extraIme = (imeBottom - navBottom).coerceAtLeast(0)
                 translationY = -extraIme.toFloat()
             }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 22.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {
         BoxWithConstraints(
             modifier = Modifier
-                .widthIn(max = 520.dp)
+                .widthIn(max = 392.dp)
                 .fillMaxWidth()
                 .height(pillSize)
         ) {
             val totalWidthPx = with(density) { maxWidth.toPx() }
 
-            // Right pill is ALWAYS visible across all 3 pages (Chart shows circular search loupe).
-            fun computePageRightVis(@Suppress("UNUSED_PARAMETER") pos: Float): Float = 1f
-
-            fun computeRightPillVis(): Float {
-                return (1f - searchAnim.value).coerceIn(0f, 1f)
+            val hasQueryText = searchQuery.isNotBlank()
+            val showRightActionButton = !isSearchOpen || hasQueryText
+            val rightButtonAnim = remember { Animatable(if (showRightActionButton) 1f else 0f) }
+            LaunchedEffect(showRightActionButton) {
+                rightButtonAnim.animateTo(
+                    targetValue = if (showRightActionButton) 1f else 0f,
+                    animationSpec = tween(durationMillis = 190, easing = crispDecelerate)
+                )
             }
 
-            // Contextual extra action (+ on Collection, Scanner on Sets overview)
-            // Morphs to 0 on Chart (2f) OR inside a Set detail screen
-            fun computeExtraActionVis(): Float {
-                val pos = latestIndicatorProvider().coerceIn(0f, (itemCount - 1).toFloat())
-                return (2f - pos).coerceIn(0f, 1f) * setDetailExtraAnim.value
-            }
-
-            fun computeRightPillWidthPx(): Float {
-                val extra = computeExtraActionVis()
-                return pillSizePx + (doublePillWidthPx - pillSizePx) * extra
-            }
-
-            // Main pill expands smoothly to full width when on Chart OR when search input is open
+            // Smoothly morphs main pill width:
+            // - Closed: [ Tabs Pill ] [ 10dp ] [ 🔍 ]
+            // - Open (empty): [ Search Pill (full width) ]
+            // - Open (with text): [ Search Pill ] [ 10dp ] [ ✓ blue / 🗑 red ]
             fun computeMainWidthPx(): Float {
-                val pos = latestIndicatorProvider()
-                val pageVis = computePageRightVis(pos)
                 val sf = searchAnim.value
-                val rightW = computeRightPillWidthPx()
-                val rightOccupied = (rightW + pillGapPx) * pageVis
-                val expandedMain = (totalWidthPx - rightOccupied).coerceAtLeast(pillSizePx)
-                val normalWidth = expandedMain + (pillSizePx - expandedMain) * collapseAnim.value
-                return normalWidth + (totalWidthPx - normalWidth) * sf
+                val normalRightOccupied = pillSizePx + pillGapPx
+                val normalWidth = (totalWidthPx - normalRightOccupied).coerceAtLeast(pillSizePx)
+                val collapsedOrNormal = normalWidth + (pillSizePx - normalWidth) * collapseAnim.value
+                val searchRightOccupied = normalRightOccupied * rightButtonAnim.value
+                val searchTargetWidth = (totalWidthPx - searchRightOccupied).coerceAtLeast(pillSizePx)
+                return collapsedOrNormal + (searchTargetWidth - collapsedOrNormal) * sf
             }
 
-            // Authentic Kyant0/AndroidLiquidGlass "glass-bottom-bar" + LiquidBottomTabs style
-            val glassTint = Color(0xFF141414).copy(alpha = 0.34f)
+            // 1:1 iOS 26 Liquid Glass TabBar powered by Kyant0/AndroidLiquidGlass (backdrop 1.0.6):
+            // - Resting: smoked dark glass pill + subtle frosted active capsule + iOS blue active icon/label + crisp white inactive tabs
+            // - Dragging: unclipped chromatic liquid glass lens refracting BOTH the navbar pill edges (pillBackdrop)
+            //   AND an all-blue duplicate of all tabs (tabsBackdrop), so everything inside the droplet bends & turns blue
+            //   while everything outside stays crisp white!
+            val glassTint = Color(0xFF1E1E21).copy(alpha = 0.78f)
+            val navActiveBlue = Color(0xFF0A95FF)
+            val pillBackdrop = rememberLayerBackdrop()
             val tabsBackdrop = rememberLayerBackdrop()
             val animScope = rememberCoroutineScope()
             val panelOffsetAnim = remember { Animatable(0f) }
@@ -451,6 +468,7 @@ fun FloatingVaultNavBar(
             var didDragTab by remember { mutableStateOf(false) }
             var dragStartPos by remember { mutableStateOf(Offset.Zero) }
             var grabOffsetPx by remember { mutableStateOf(0f) }
+            var smoothedPos by remember { mutableStateOf(selectedIndex.toFloat()) }
             val touchSlopPx = androidx.compose.ui.platform.LocalViewConfiguration.current.touchSlop
 
             val dampedDrag = remember(animScope, itemCount, touchSlopPx) {
@@ -460,10 +478,11 @@ fun FloatingVaultNavBar(
                     valueRange = 0f..(itemCount - 1).toFloat(),
                     visibilityThreshold = 0.001f,
                     initialScale = 1f,
-                    pressedScale = 64f / 48f,
+                    pressedScale = 73f / 55f,
                     onDragStarted = { startPos ->
                         dragStartPos = startPos
                         didDragTab = false
+                        smoothedPos = value.coerceIn(0f, (itemCount - 1).toFloat())
                         val innerW = (computeMainWidthPx() - innerPadPx * 2f).coerceAtLeast(1f)
                         val slotW = innerW / itemCount.toFloat()
                         val currentCenterX = (value + 0.5f) * slotW
@@ -508,16 +527,30 @@ fun FloatingVaultNavBar(
                             val slotW = innerW / itemCount.toFloat()
                             val desiredCenterX = (lastPointerPosition.x - grabOffsetPx)
                                 .coerceIn(slotW * 0.5f, innerW - slotW * 0.5f)
+                            val rawNext = (desiredCenterX / slotW - 0.5f).fastCoerceIn(0f, (itemCount - 1).toFloat())
                             val prevNearest = targetValue.roundToInt().coerceIn(0, itemCount - 1)
-                            val next = (desiredCenterX / slotW - 0.5f).fastCoerceIn(0f, (itemCount - 1).toFloat())
-                            dragToValue(next)
-                            latestOnDrag(next)
-                            val nearestIdx = next.roundToInt().coerceIn(0, itemCount - 1)
-                            if (nearestIdx != prevNearest) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val delta = rawNext - smoothedPos
+                            val absDelta = abs(delta)
+                            // Light deadzone suppresses stationary finger tremor while keeping drags lively & responsive
+                            val next = if (absDelta < 0.008f && abs(dragAmount.x) < 1.8f) {
+                                smoothedPos
+                            } else {
+                                val alpha = (0.62f + (absDelta * 2.5f)).coerceIn(0.62f, 1.0f)
+                                smoothedPos + delta * alpha
                             }
-                            animScope.launch {
-                                panelOffsetAnim.snapTo(panelOffsetAnim.value + dragAmount.x)
+                            if (next != smoothedPos) {
+                                smoothedPos = next
+                                dragToValue(next)
+                                latestOnDrag(next)
+                                val nearestIdx = next.roundToInt().coerceIn(0, itemCount - 1)
+                                if (nearestIdx != prevNearest) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                            if (abs(dragAmount.x) >= 2.0f) {
+                                animScope.launch {
+                                    panelOffsetAnim.snapTo(panelOffsetAnim.value + dragAmount.x)
+                                }
                             }
                         }
                     }
@@ -548,10 +581,9 @@ fun FloatingVaultNavBar(
                 LiquidInteractiveHighlight(
                     animationScope = animScope,
                     position = { size, _ ->
-                        val padPx = with(density) { 4f.dp.toPx() }
-                        val slotW = (size.width - padPx * 2f).coerceAtLeast(1f) / itemCount.toFloat()
+                        val slotW = (size.width - innerPadPx * 2f).coerceAtLeast(1f) / itemCount.toFloat()
                         Offset(
-                            padPx + (dampedDrag.value + 0.5f) * slotW + panelOffsetPx,
+                            innerPadPx + (dampedDrag.value + 0.5f) * slotW + panelOffsetPx,
                             size.height / 2f
                         )
                     }
@@ -583,7 +615,7 @@ fun FloatingVaultNavBar(
                         }
                     }
             ) {
-                // Clipped glass bar surface + rim highlight + touch illumination
+                // Clipped dark smoked glass bar surface + specular rim highlight + touch illumination.
                 Box(
                     modifier = Modifier
                         .matchParentSize()
@@ -592,22 +624,29 @@ fun FloatingVaultNavBar(
                             shape = { pillShape },
                             effects = {
                                 vibrancy()
-                                blur(12f.dp.toPx())
+                                blur(14f.dp.toPx())
                                 lens(
-                                    refractionHeight = 20f.dp.toPx(),
-                                    refractionAmount = 22f.dp.toPx(),
-                                    chromaticAberration = true
+                                    refractionHeight = 16f.dp.toPx(),
+                                    refractionAmount = 20f.dp.toPx(),
+                                    chromaticAberration = false
                                 )
                             },
-                            highlight = { Highlight.Default },
+                            highlight = { Highlight.Default.copy(alpha = 0.72f) },
                             shadow = {
                                 Shadow(
-                                    radius = 12f.dp,
-                                    color = Color.Black.copy(alpha = 0.24f)
+                                    radius = 14f.dp,
+                                    color = Color.Black.copy(alpha = 0.34f)
                                 )
                             },
                             onDrawSurface = {
-                                drawRect(glassTint)
+                                val p = dampedDrag.pressProgress
+                                drawRect(
+                                    lerp(
+                                        glassTint,
+                                        Color(0xFF323236).copy(alpha = 0.86f),
+                                        p
+                                    )
+                                )
                             }
                         )
                         .clip(pillShape)
@@ -619,70 +658,138 @@ fun FloatingVaultNavBar(
                         )
                 )
 
-                // Keep tabs mounted during close crossfade (!isSearchOpen) so they glide right in
-                // with zero empty-glass delay and zero pop when showSearchContent becomes false!
+                // Unmount tabs, droplet, and collapsed icon whenever search is open so the
+                // active-tab icon / drawBackdrop droplet can NEVER bleed into the search bar!
                 if (!isSearchOpen) {
-                    // Hidden elevated white copy of the tab icons captured by tabsBackdrop
-                    // with the EXACT same matchParentSize() + padding(4.dp) geometry as Layer A
-                    // so the magnifying droplet refracts them perfectly centered!
+                    // Hidden zero-RenderEffect capsule captured into pillBackdrop:
+                    // - Outer pillShape mask (ObsidianBg) hides the real navbar's outer 4.5.dp rim under the droplet
+                    // - Inner 4.5.dp-inset matte capsule (#343438) sits LOWER at the top and HIGHER at the bottom
+                    //   than the outer navbar, so through the lens the navbar visibly bends INWARD (lower than normal
+                    //   at the top, higher at the bottom) and wraps 100% concentrically around left/right ends (1:1 iOS)!
+                    Box(
+                        modifier = Modifier
+                            .clearAndSetSemantics {}
+                            .graphicsLayer { alpha = 0f }
+                            .layerBackdrop(pillBackdrop)
+                            .matchParentSize()
+                            .clip(pillShape)
+                            .background(ObsidianBg)
+                            .padding(innerPad)
+                            .clip(pillShape)
+                            .background(Color(0xFF343438).copy(alpha = 0.95f))
+                            .border(
+                                width = 0.6.dp,
+                                color = Color.White.copy(alpha = 0.14f),
+                                shape = pillShape
+                            )
+                    )
+                    // Hidden ALL-BLUE copy of the tab icons + labels captured by tabsBackdrop with
+                    // the EXACT same geometry as the visible white Row below, so every pixel inside
+                    // the liquid glass droplet refracts in vibrant iOS Blue (#0A95FF) while pixels
+                    // outside the droplet remain crisp white!
                     Row(
                         modifier = Modifier
                             .clearAndSetSemantics {}
                             .graphicsLayer { alpha = 0f }
                             .layerBackdrop(tabsBackdrop)
                             .matchParentSize()
-                            .padding(4.dp),
+                            .padding(innerPad),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         mainNavItems.forEach { item ->
-                            Box(
+                            Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxHeight(),
-                                contentAlignment = Alignment.Center
+                                    .fillMaxHeight()
+                                    .graphicsLayer {
+                                        val s = androidx.compose.ui.util.lerp(1f, 1.06f, dampedDrag.pressProgress)
+                                        scaleX = s
+                                        scaleY = s
+                                    },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
                             ) {
                                 Icon(
                                     imageVector = item.selectedIcon,
                                     contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier
-                                        .size(23.dp)
-                                        .graphicsLayer {
-                                            val s = androidx.compose.ui.util.lerp(1f, 1.15f, dampedDrag.pressProgress)
-                                            scaleX = s
-                                            scaleY = s
-                                        }
+                                    tint = navActiveBlue,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = item.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        lineHeight = 11.5.sp
+                                    ),
+                                    color = navActiveBlue,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
                     }
 
-                    // Layer A: Stationary gesture container holding base icons + UNCLIPPED droplet lens.
+                    // Layer A: Stationary gesture container holding resting capsule + base tabs + UNCLIPPED droplet lens.
                     // Keeping pointerInput here (NOT on the translating/scaling thumb) eliminates the
                     // inverse-transform feedback loop for crisp 1:1 finger tracking!
                     Box(
                         modifier = Modifier
                             .matchParentSize()
-                            .padding(4.dp)
+                            .padding(innerPad)
                             .then(if (!showCollapsed) interactiveHighlight.gestureModifier else Modifier)
                             .then(if (!showCollapsed) dampedDrag.modifier else Modifier)
                             .graphicsLayer {
                                 val cf = collapseAnim.value
                                 val sf = searchAnim.value
-                                alpha = ((1f - cf * 2.2f) * (1f - sf * 1.45f)).coerceIn(0f, 1f)
+                                // Delay showing tab/card icon when closing search until the search field
+                                // has finished fading out (sf < 0.35f) so icons never flash too early.
+                                val searchReveal = ((0.35f - sf) / 0.35f).coerceIn(0f, 1f)
+                                alpha = ((1f - cf * 2.2f) * searchReveal).coerceIn(0f, 1f)
                                 val s = 1f - (0.06f * cf) - (0.04f * sf)
                                 scaleX = s
                                 scaleY = s
                             }
                     ) {
-                        // Base icons row (pure crisp white unselected, dark icon rendered in resting thumb)
+                        val currentInnerWidthPx = (computeMainWidthPx() - innerPadPx * 2f).coerceAtLeast(0f)
+                        val slotWidthDp = with(density) { (currentInnerWidthPx / itemCount.toFloat()).toDp() }
+
+                        // Resting soft frosted charcoal capsule behind the active tab (1:1 Image 1).
+                        // Dissolves smoothly as the clear liquid glass lens emerges on press/drag.
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .width(slotWidthDp)
+                                .fillMaxHeight()
+                                .graphicsLayer {
+                                    val w = (computeMainWidthPx() - innerPadPx * 2f).coerceAtLeast(0f)
+                                    val slotW = w / itemCount.toFloat()
+                                    translationX = dampedDrag.value.coerceIn(0f, (itemCount - 1).toFloat()) * slotW
+                                    val searchReveal = ((0.35f - searchAnim.value) / 0.35f).coerceIn(0f, 1f)
+                                    alpha = ((1f - dampedDrag.pressProgress * 2.2f) * searchReveal).coerceIn(0f, 1f)
+                                }
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
+                        )
+
+                        // Base visible tabs row:
+                        // - At rest: selected tab is vibrant iOS Blue (#0A95FF), inactive tabs are pure White.
+                        // - While dragging/pressed: all base tabs become pure White so ONLY what lies
+                        //   inside the moving liquid droplet appears Blue (1:1 Image 2)!
                         Row(
                             modifier = Modifier.fillMaxSize(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val dragTintBlend = (dampedDrag.pressProgress * 3.5f).coerceIn(0f, 1f)
                             mainNavItems.forEachIndexed { idx, item ->
                                 val isSelected = idx == selectedIndex
-                                Box(
+                                val itemColor = if (isSelected) {
+                                    lerp(navActiveBlue, Color.White, dragTintBlend)
+                                } else {
+                                    Color.White
+                                }
+                                Column(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
@@ -698,119 +805,149 @@ fun FloatingVaultNavBar(
                                             }
                                         }
                                         .testTag(item.testTag),
-                                    contentAlignment = Alignment.Center
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
                                 ) {
                                     Icon(
                                         imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
                                         contentDescription = item.label,
-                                        tint = TextPrimary,
-                                        modifier = Modifier.size(23.dp)
+                                        tint = itemColor,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = item.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            lineHeight = 11.5.sp
+                                        ),
+                                        color = itemColor,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
                         }
 
-                        // Real Kyant0 Liquid Glass droplet indicator:
-                        // - Uses drawBackdrop's layerBlock (NOT outer graphicsLayer) so InverseLayerScope
-                        //   keeps the refracted icon from tabsBackdrop DEAD CENTER inside the lens!
-                        // - Intentionally UNCLIPPED by the navbar pill so it protrudes above/below/past edges!
-                        val currentInnerWidthPx = (computeMainWidthPx() - with(density) { 8f.dp.toPx() }).coerceAtLeast(0f)
-                        val slotWidthDp = with(density) { (currentInnerWidthPx / itemCount.toFloat()).toDp() }
-                        val combinedThumbBackdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop)
-                        val activeThumbItem = mainNavItems.getOrElse(selectedIndex) { mainNavItems.first() }
+                        // Real iOS 26 Liquid Glass magnifying droplet (1:1 Image 2):
+                        // - Combines screen backdrop + navbar pillBackdrop + all-blue tabsBackdrop
+                        // - Uses depthEffect = true + chromaticAberration = true so the overhanging
+                        //   droplet bends the navbar's top/bottom borders with chromatic rainbow refraction
+                        //   and magnifies/turns blue every icon & label portion inside its perimeter!
+                        // - Zero shader cost at rest (alpha = 0f when pressProgress == 0f).
+                        // Real iOS 26 Liquid Glass magnifying droplet (1:1 iOS reference):
+                        // - Sized directly in .layout with equal radial expansion (+9.dp on every side = +4.5.dp
+                        //   overhang past top, bottom, left-end, and right-end of navbar!) so all 3 capsule arcs
+                        //   (inner compressed bar 27.5.dp, outer bar 32.dp, droplet 36.5.dp) are 100% CONCENTRIC!
+                        // - Refracts the 4.5.dp-inset pillBackdrop so the navbar visibly dips LOWER inside the droplet
+                        //   at the top and rises HIGHER at the bottom, curving smoothly into the corners with chromatic dispersion.
+                        val combinedThumbBackdrop = rememberCombinedBackdrop(backdrop, pillBackdrop, tabsBackdrop)
+                        val maxExpandFraction = (73f / 55f) - 1f
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
-                                .width(slotWidthDp)
-                                .fillMaxHeight()
+                                .layout { measurable, _ ->
+                                    val innerW = (computeMainWidthPx() - innerPadPx * 2f).coerceAtLeast(1f)
+                                    val innerH = (pillSizePx - innerPadPx * 2f).coerceAtLeast(1f)
+                                    val baseSlotW = innerW / itemCount.toFloat()
+                                    // Preserve bouncy spring overshoot from dampedDrag.scaleY while expanding
+                                    // by the EXACT same pixel margin horizontally & vertically (100% concentric!)
+                                    val springFactor = ((dampedDrag.scaleY - 1f) / maxExpandFraction).coerceAtLeast(0f)
+                                    val radialExpandPx = innerPadPx * 2f * springFactor // 9.dp at rest-press (4.5.dp overhang everywhere!)
+                                    val layoutW = baseSlotW.roundToInt().coerceAtLeast(1)
+                                    val layoutH = innerH.roundToInt().coerceAtLeast(1)
+                                    val targetW = (baseSlotW + radialExpandPx * 2f).roundToInt().coerceAtLeast(1)
+                                    val targetH = (innerH + radialExpandPx * 2f).roundToInt().coerceAtLeast(1)
+                                    val placeable = measurable.measure(Constraints.fixed(targetW, targetH))
+                                    // Keep parent alignment slot at (0, 0) while centering the expanded droplet
+                                    // evenly by -radialExpandPx on all 4 sides (left, right, top, bottom)!
+                                    val offset = (-radialExpandPx).roundToInt()
+                                    layout(layoutW, layoutH) {
+                                        placeable.placeRelative(offset, offset)
+                                    }
+                                }
                                 .drawBackdrop(
                                     backdrop = combinedThumbBackdrop,
                                     shape = { CircleShape },
                                     effects = {
                                         val p = dampedDrag.pressProgress
-                                        lens(
-                                            refractionHeight = 10f.dp.toPx() * p,
-                                            refractionAmount = 14f.dp.toPx() * p,
-                                            chromaticAberration = true
-                                        )
+                                        if (p > 0.005f) {
+                                            lens(
+                                                refractionHeight = 12.5f.dp.toPx() * p,
+                                                refractionAmount = 13.5f.dp.toPx() * p,
+                                                depthEffect = false,
+                                                chromaticAberration = true
+                                            )
+                                        }
                                     },
                                     highlight = {
-                                        Highlight.Default.copy(alpha = dampedDrag.pressProgress)
+                                        Highlight.Default.copy(alpha = (dampedDrag.pressProgress * 0.95f).coerceIn(0f, 1f))
                                     },
                                     shadow = {
                                         Shadow(
-                                            radius = 8f.dp,
-                                            alpha = dampedDrag.pressProgress * 0.55f
+                                            radius = 10f.dp,
+                                            color = Color.Black.copy(alpha = 0.36f * dampedDrag.pressProgress)
                                         )
                                     },
                                     innerShadow = {
                                         val p = dampedDrag.pressProgress
                                         InnerShadow(
-                                            radius = 8f.dp * p,
-                                            alpha = p
+                                            radius = 4f.dp * p,
+                                            color = Color.Black.copy(alpha = 0.22f * p)
                                         )
                                     },
                                     layerBlock = {
-                                        val w = (computeMainWidthPx() - 8f.dp.toPx()).coerceAtLeast(0f)
+                                        val p = dampedDrag.pressProgress
+                                        val searchReveal = ((0.35f - searchAnim.value) / 0.35f).coerceIn(0f, 1f)
+                                        alpha = ((p * 5f).coerceIn(0f, 1f) * searchReveal)
+                                        val w = (computeMainWidthPx() - innerPadPx * 2f).coerceAtLeast(0f)
                                         val slotW = w / itemCount.toFloat()
                                         translationX = dampedDrag.value.coerceIn(0f, (itemCount - 1).toFloat()) * slotW
-                                        scaleX = dampedDrag.scaleX
-                                        scaleY = dampedDrag.scaleY
+                                        // Gentle, refined liquid stretch while moving fast (never overly rubbery)
                                         val v = dampedDrag.velocity / 10f
-                                        scaleX /= 1f - (v * 0.75f).fastCoerceIn(-0.2f, 0.2f)
-                                        scaleY *= 1f - (v * 0.25f).fastCoerceIn(-0.2f, 0.2f)
+                                        scaleX = 1f / (1f - (v * 0.22f).fastCoerceIn(-0.065f, 0.065f))
+                                        scaleY = 1f - (v * 0.09f).fastCoerceIn(-0.04f, 0.04f)
                                     },
                                     onDrawSurface = {
                                         val p = dampedDrag.pressProgress
-                                        // Solid crisp white at rest, dissolving into clear magnifying liquid glass on press!
-                                        drawRect(Color.White.copy(alpha = (1f - p * 0.90f).coerceIn(0f, 1f)))
-                                        drawRect(Color.White.copy(alpha = 0.05f * p))
+                                        drawRect(Color.White.copy(alpha = 0.02f * p))
                                     }
-                                ),
+                                )
+                        )
+                    }
+
+                    // Layer B: Collapsed single active-tab icon button on the LEFT (never shown while searching or closing search)
+                    if (!showSearchContent) {
+                        val activeItem = mainNavItems.getOrElse(selectedIndex) { mainNavItems.first() }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .graphicsLayer {
+                                    val a = (((collapseAnim.value - 0.35f) / 0.65f) * (1f - searchAnim.value * 4f)).coerceIn(0f, 1f)
+                                    alpha = a
+                                    val s = 0.80f + (0.20f * a)
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                                .then(
+                                    if (showCollapsed) {
+                                        Modifier.clickable(onClick = onExpandFromCollapse)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .testTag("nav_bar_expand_button"),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = activeThumbItem.selectedIcon,
-                                contentDescription = null,
-                                tint = ObsidianBg,
-                                modifier = Modifier
-                                    .size(23.dp)
-                                    .graphicsLayer {
-                                        alpha = (1f - dampedDrag.pressProgress * 1.4f).coerceIn(0f, 1f)
-                                    }
+                                imageVector = activeItem.selectedIcon,
+                                contentDescription = "Rozwiń nawigację",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
-                    }
-
-                    // Layer B: Collapsed single active-tab icon button on the LEFT (never shown while searching)
-                    val activeItem = mainNavItems.getOrElse(selectedIndex) { mainNavItems.first() }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .graphicsLayer {
-                                val a = (((collapseAnim.value - 0.35f) / 0.65f) * (1f - searchAnim.value * 2.5f)).coerceIn(0f, 1f)
-                                alpha = a
-                                val s = 0.80f + (0.20f * a)
-                                scaleX = s
-                                scaleY = s
-                            }
-                            .then(
-                                if (showCollapsed) {
-                                    Modifier.clickable(onClick = onExpandFromCollapse)
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .testTag("nav_bar_expand_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = activeItem.selectedIcon,
-                            contentDescription = "Rozwiń nawigację",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
                     }
                 }
                 if (showSearchContent) {
@@ -835,7 +972,8 @@ fun FloatingVaultNavBar(
                             }
                             .padding(start = 16.dp, end = 8.dp)
                             .graphicsLayer {
-                                val a = ((searchAnim.value - 0.12f) / 0.88f).coerceIn(0f, 1f)
+                                // Fade search field out cleanly before tabs fade back in (sf <= 0.35f)
+                                val a = ((searchAnim.value - 0.35f) / 0.65f).coerceIn(0f, 1f)
                                 alpha = a
                                 translationY = (1f - a) * 4.dp.toPx()
                             },
@@ -861,21 +999,69 @@ fun FloatingVaultNavBar(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            var searchFieldValue by remember {
+                                mutableStateOf(
+                                    androidx.compose.ui.text.input.TextFieldValue(
+                                        text = searchQuery,
+                                        selection = androidx.compose.ui.text.TextRange(searchQuery.length)
+                                    )
+                                )
+                            }
+                            LaunchedEffect(searchQuery) {
+                                if (searchFieldValue.text != searchQuery) {
+                                    searchFieldValue = androidx.compose.ui.text.input.TextFieldValue(
+                                        text = searchQuery,
+                                        selection = androidx.compose.ui.text.TextRange(searchQuery.length)
+                                    )
+                                }
+                            }
+                            LaunchedEffect(isSearchOpen) {
+                                if (isSearchOpen) {
+                                    val len = searchQuery.length
+                                    if (searchFieldValue.text != searchQuery ||
+                                        searchFieldValue.selection.start != len ||
+                                        searchFieldValue.selection.end != len
+                                    ) {
+                                        searchFieldValue = searchFieldValue.copy(
+                                            text = searchQuery,
+                                            selection = androidx.compose.ui.text.TextRange(len)
+                                        )
+                                    }
+                                }
+                            }
                             BasicTextField(
-                                value = searchQuery,
-                                onValueChange = onSearchQueryChange,
+                                value = searchFieldValue,
+                                onValueChange = { next ->
+                                    searchFieldValue = next
+                                    if (next.text != searchQuery) {
+                                        onSearchQueryChange(next.text)
+                                    }
+                                },
+                                // Prevent re-focusing mid-flight while IME is sliding down (stops bounce jump)
+                                enabled = !(keepSearchOpenWithoutIme && !sawImeCloseAfterKeepOpen),
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = searchTextColor),
                                 cursorBrush = SolidColor(searchTextColor),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        onSearchSubmit()
+                                        if (searchQuery.isNotBlank()) {
+                                            dismissKeyboardKeepSearch()
+                                        } else {
+                                            keepSearchOpenWithoutIme = false
+                                            sawImeCloseAfterKeepOpen = false
+                                            latestOnSearchAutoClose()
+                                        }
+                                    }
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .focusRequester(focusRequester)
                                     .testTag("floating_search_input")
                             )
                         }
-                        if (searchQuery.isNotEmpty()) {
+                        if (searchQuery.isNotEmpty() && !keepSearchOpenWithoutIme) {
                             IconButton(
                                 onClick = { onSearchQueryChange("") },
                                 modifier = Modifier
@@ -896,20 +1082,31 @@ fun FloatingVaultNavBar(
                 }
             }
 
-            // Right Liquid Glass action pill:
-            // - Collection (page 0): [ + | 🔍 ]
-            // - Sets overview (page 1, no set open): [ Scanner | 🔍 ]
-            // - Set detail (page 1, set open): [ 🔍 ] circle
-            // - Chart (page 2): [ 🔍 ] circle (jumps straight to Sets search)
-            // Kept composed while closing search so it fades/scales smoothly into its final target slot
-            // simultaneously as the search pill contracts (ZERO pop after IME hides!).
-            val isRightPillVisiblePage = true
-            val canClickRightPill = !isSearchOpen && !showSearchContent
-            val hasExtraActionHere = canClickRightPill && (selectedIndex == 0 || (selectedIndex == 1 && !isSetDetailOpen))
-            val latestOnAddCustom by rememberUpdatedState(onAddCustomClick)
-            val latestOnScanner by rememberUpdatedState(onScannerClick)
+            // Right standalone circular Liquid Glass action button:
+            // - Search closed: Search loupe (neutral glass)
+            // - Search open + keyboard visible: Blue tinted Checkmark (hides keyboard, keeps search open)
+            // - Search open + keyboard hidden: Red tinted Trash (clears query & animates back to navbar)
             val latestOnSearchToggle by rememberUpdatedState(onSearchToggle)
-            if (isRightPillVisiblePage) {
+            val latestOnQueryChange by rememberUpdatedState(onSearchQueryChange)
+            val isSearchModeVisual = isSearchOpen || (showSearchContent && searchAnim.value > 0.25f)
+            val showRedTrash = isSearchOpen && hasQueryText && keepSearchOpenWithoutIme
+            val showBlueCheck = isSearchOpen && hasQueryText && !keepSearchOpenWithoutIme
+            val rightTintTarget = when {
+                showRedTrash -> Color(0xFFFF453A).copy(alpha = 0.58f)
+                showBlueCheck -> Color(0xFF0A84FF).copy(alpha = 0.58f)
+                else -> glassTint
+            }
+            val rightCircleTint by animateColorAsState(
+                targetValue = rightTintTarget,
+                animationSpec = tween(durationMillis = 190, easing = crispDecelerate),
+                label = "nav_right_circle_tint"
+            )
+            val rightIconState = when {
+                showRedTrash -> 2
+                showBlueCheck -> 1
+                else -> 0
+            }
+            if (rightButtonAnim.value > 0.01f) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
@@ -917,18 +1114,11 @@ fun FloatingVaultNavBar(
                         .offset {
                             IntOffset((computeMainWidthPx() + pillGapPx).roundToInt(), 0)
                         }
-                        .layout { measurable, _ ->
-                            val w = computeRightPillWidthPx().roundToInt().coerceAtLeast(pillSizePx.roundToInt())
-                            val h = pillSizePx.roundToInt()
-                            val placeable = measurable.measure(Constraints.fixed(w, h))
-                            layout(w, h) {
-                                placeable.placeRelative(0, 0)
-                            }
-                        }
+                        .size(pillSize)
                         .graphicsLayer {
-                            val rightVis = computeRightPillVis()
-                            alpha = rightVis
-                            val s = 0.80f + (0.20f * rightVis)
+                            val vis = rightButtonAnim.value.coerceIn(0f, 1f)
+                            alpha = vis
+                            val s = 0.68f + (0.32f * vis)
                             scaleX = s
                             scaleY = s
                         }
@@ -937,127 +1127,76 @@ fun FloatingVaultNavBar(
                             shape = { pillShape },
                             effects = {
                                 vibrancy()
-                                blur(12f.dp.toPx())
+                                blur(14f.dp.toPx())
                                 lens(
-                                    refractionHeight = 20f.dp.toPx(),
-                                    refractionAmount = 22f.dp.toPx(),
-                                    chromaticAberration = true
+                                    refractionHeight = 16f.dp.toPx(),
+                                    refractionAmount = 20f.dp.toPx(),
+                                    chromaticAberration = false
                                 )
                             },
-                            highlight = { Highlight.Default },
+                            highlight = { Highlight.Default.copy(alpha = 0.78f) },
                             shadow = {
                                 Shadow(
-                                    radius = 12f.dp,
-                                    color = Color.Black.copy(alpha = 0.24f)
+                                    radius = 14f.dp,
+                                    color = Color.Black.copy(alpha = 0.34f)
                                 )
                             },
                             onDrawSurface = {
-                                drawRect(glassTint)
+                                drawRect(rightCircleTint)
                             }
                         )
                         .clip(pillShape)
-                        .then(
-                            if (canClickRightPill) {
-                                Modifier.clickable(
-                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = {}
-                                )
-                            } else {
-                                Modifier
-                            }
-                        )
-                ) {
-                    // Contextual left slot: Add (+) on Collection, Scanner on Sets overview
-                    if (selectedIndex == 0 || (selectedIndex == 1 && !isSetDetailOpen)) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .padding(start = 4.dp)
-                                .size(width = 48.dp, height = 48.dp)
-                                .clip(CircleShape)
-                                .graphicsLayer {
-                                    val extra = computeExtraActionVis()
-                                    alpha = extra
-                                    val s = 0.72f + (0.28f * extra)
-                                    scaleX = s
-                                    scaleY = s
+                        .clickable(enabled = showRightActionButton) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            when {
+                                showRedTrash -> {
+                                    keepSearchOpenWithoutIme = false
+                                    sawImeCloseAfterKeepOpen = false
+                                    latestOnQueryChange("")
+                                    latestOnSearchAutoClose()
                                 }
-                                .then(
-                                    if (hasExtraActionHere) {
-                                        Modifier.clickable {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            if (latestSelected == 0) {
-                                                latestOnAddCustom()
-                                            } else if (latestSelected == 1 && !latestIsSetDetailOpen) {
-                                                latestOnScanner()
-                                            }
-                                        }
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .testTag(if (selectedIndex == 0) "nav_add_custom_button" else "nav_scanner_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = "Dodaj własną kartę",
-                                tint = TextPrimary,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .graphicsLayer {
-                                        val pos = latestIndicatorProvider().coerceIn(0f, 2f)
-                                        val a = (1f - pos).coerceIn(0f, 1f)
-                                        alpha = a
-                                        val s = 0.75f + (0.25f * a)
-                                        scaleX = s
-                                        scaleY = s
-                                    }
+                                showBlueCheck -> {
+                                    dismissKeyboardKeepSearch()
+                                }
+                                !showSearchContent -> {
+                                    latestOnSearchToggle()
+                                }
+                            }
+                        }
+                        .testTag(
+                            when {
+                                showRedTrash -> "nav_search_trash_button"
+                                showBlueCheck -> "nav_search_done_button"
+                                else -> "nav_search_button"
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    androidx.compose.animation.Crossfade(
+                        targetState = rightIconState,
+                        animationSpec = tween(durationMillis = 150),
+                        label = "nav_right_icon_crossfade"
+                    ) { mode ->
+                        when (mode) {
+                            2 -> Icon(
+                                imageVector = VaultIcons.DeleteOutlined,
+                                contentDescription = "Wyczyść i zamknij wyszukiwanie",
+                                tint = Color.White,
+                                modifier = Modifier.size(21.dp)
                             )
-                            Icon(
-                                imageVector = VaultIcons.Scanner,
-                                contentDescription = "Skaner kart",
-                                tint = TextPrimary,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .graphicsLayer {
-                                        val pos = latestIndicatorProvider().coerceIn(0f, 2f)
-                                        val a = (pos.coerceIn(0f, 1f) * (1f - (pos - 1f).coerceIn(0f, 1f))) * setDetailExtraAnim.value
-                                        alpha = a
-                                        val s = 0.75f + (0.25f * a)
-                                        scaleX = s
-                                        scaleY = s
-                                    }
+                            1 -> Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Schowaj klawiaturę",
+                                tint = Color.White,
+                                modifier = Modifier.size(23.dp)
+                            )
+                            else -> Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "Szukaj",
+                                tint = Color.White,
+                                modifier = Modifier.size(25.dp)
                             )
                         }
-                    }
-
-                    // Right slot (pinned to right edge): Search magnifying glass
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 4.dp)
-                            .size(width = 48.dp, height = 48.dp)
-                            .clip(CircleShape)
-                            .then(
-                                if (canClickRightPill) {
-                                    Modifier.clickable {
-                                        latestOnSearchToggle()
-                                    }
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .testTag("nav_search_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = "Szukaj",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
                     }
                 }
             }
@@ -1111,112 +1250,8 @@ fun ReportScrollStateCollapse(
     }
 }
 
-@Composable
-fun VaultTopHeader(
-    title: String,
-    subtitle: String? = null,
-    extraAction: (@Composable () -> Unit)? = null,
-    onOpenSettings: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .widthIn(max = 720.dp)
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (extraAction != null) {
-                extraAction()
-            }
-
-            SettingsIconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier.testTag("settings_button")
-            )
-        }
-    }
-}
-
-@Composable
-fun CardLanguageTabRow(
-    selectedLanguage: CardLanguage,
-    onSelectLanguage: (CardLanguage) -> Unit,
-    testTagPrefix: String,
-    modifier: Modifier = Modifier,
-    languages: List<CardLanguage> = CardLanguage.entries
-) {
-    val visibleLanguages = languages.ifEmpty { CardLanguage.entries }
-    val selectedIdx = visibleLanguages.indexOf(selectedLanguage).coerceAtLeast(0)
-    LiquidSegmentedControl(
-        options = visibleLanguages.map { it.labelPl },
-        selectedIndex = selectedIdx,
-        onSelect = { idx -> onSelectLanguage(visibleLanguages[idx]) },
-        optionTestTags = visibleLanguages.map { "${testTagPrefix}_${it.name.lowercase()}" },
-        height = 40.dp,
-        modifier = modifier
-    )
-}
-
 val AmoledBlack = Color(0xFF000000)
 val AmoledNeutralFallback = Color(0xFF3F3F3F)
-
-fun Modifier.amoledTileGradient(
-    glowColor: Color,
-    hasAccent: Boolean
-): Modifier = drawBehind {
-    val primaryGlowAlpha = if (hasAccent) 0.16f else 0.07f
-    val secondaryGlowAlpha = if (hasAccent) 0.05f else 0.02f
-    drawRect(color = AmoledBlack)
-    drawRect(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                glowColor.copy(alpha = primaryGlowAlpha),
-                glowColor.copy(alpha = secondaryGlowAlpha),
-                Color.Transparent
-            ),
-            center = Offset(size.width * 0.14f, size.height * 0.45f),
-            radius = size.width * 0.72f
-        )
-    )
-    drawRect(
-        brush = Brush.linearGradient(
-            colors = listOf(
-                glowColor.copy(alpha = primaryGlowAlpha * 0.40f),
-                Color.Transparent
-            ),
-            start = Offset(0f, 0f),
-            end = Offset(size.width * 0.58f, size.height)
-        )
-    )
-}
 
 @Composable
 fun CardArtwork(
@@ -1227,7 +1262,8 @@ fun CardArtwork(
 ) {
     val url = if (highRes) card.highResImageUrl() else card.thumbnailImageUrl()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = if (onDominantColor != null) rememberCoroutineScope() else null
+    var imageError by remember(url) { mutableStateOf(false) }
 
     if (onDominantColor != null) {
         LaunchedEffect(url) {
@@ -1253,20 +1289,36 @@ fun CardArtwork(
         contentAlignment = Alignment.Center
     ) {
         if (url != null) {
-            val request = remember(url, context, onDominantColor != null) {
+            val request = remember(url, context, highRes, onDominantColor != null) {
                 ImageRequest.Builder(context)
                     .data(url)
+                    .memoryCacheKey(if (highRes) "${url}_hi" else "${url}_thumb")
+                    .diskCacheKey(url)
+                    .allowRgb565(true)
+                    .apply {
+                        if (!highRes) {
+                            // Downsample grid thumbnails to prevent decoding full 720x1000 bitmaps during fast scroll
+                            size(280, 392)
+                            precision(coil.size.Precision.INEXACT)
+                            crossfade(false)
+                        } else {
+                            crossfade(true)
+                        }
+                    }
                     .allowHardware(onDominantColor == null)
-                    .crossfade(true)
                     .build()
             }
-            SubcomposeAsyncImage(
+            if (imageError) {
+                CardFallbackPlaceholder(card = card)
+            }
+            coil.compose.AsyncImage(
                 model = request,
                 contentDescription = "${card.name} ${card.displayNumber}",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
-                onSuccess = if (onDominantColor != null) {
+                onSuccess = if (onDominantColor != null && scope != null) {
                     { success ->
+                        imageError = false
                         scope.launch {
                             val accent = SetImageColorExtractor.extractDominantAccentColor(
                                 cacheKey = url,
@@ -1276,18 +1328,11 @@ fun CardArtwork(
                         }
                     }
                 } else {
-                    null
+                    { if (imageError) imageError = false }
                 },
-                onError = if (onDominantColor != null) {
-                    { onDominantColor(null) }
-                } else {
-                    null
-                },
-                loading = {
-                    CardFallbackPlaceholder(card = card)
-                },
-                error = {
-                    CardFallbackPlaceholder(card = card)
+                onError = {
+                    imageError = true
+                    onDominantColor?.invoke(null)
                 }
             )
         } else {
@@ -1304,6 +1349,7 @@ fun SealedArtwork(
     val url = sealed.imageUrl?.takeIf { it.isNotBlank() }
     val context = LocalContext.current
     val hasImage = url != null
+    var imageError by remember(url) { mutableStateOf(false) }
 
     // Studio Showcase Plate: white-background sealed product photos blend seamlessly into a
     // clean rounded alabaster/white pedestal with subtle edge vignette instead of a harsh cutout box.
@@ -1312,7 +1358,7 @@ fun SealedArtwork(
             .aspectRatio(1f)
             .clip(RoundedCornerShape(12.dp))
             .background(
-                if (hasImage) {
+                if (hasImage && !imageError) {
                     Brush.verticalGradient(
                         listOf(Color(0xFFFFFFFF), Color(0xFFF6F7FA))
                     )
@@ -1328,36 +1374,42 @@ fun SealedArtwork(
             val request = remember(url, context) {
                 ImageRequest.Builder(context)
                     .data(url)
-                    .crossfade(true)
+                    .memoryCacheKey("${url}_sealed_thumb")
+                    .diskCacheKey(url)
+                    .size(320, 320)
+                    .precision(coil.size.Precision.INEXACT)
+                    .allowRgb565(true)
+                    .crossfade(false)
                     .build()
             }
-            SubcomposeAsyncImage(
+            if (imageError) {
+                SealedFallbackPlaceholder(sealed = sealed)
+            }
+            coil.compose.AsyncImage(
                 model = request,
                 contentDescription = sealed.name,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(9.dp),
-                loading = {
-                    SealedFallbackPlaceholder(sealed = sealed)
-                },
-                error = {
-                    SealedFallbackPlaceholder(sealed = sealed)
-                }
+                onSuccess = { if (imageError) imageError = false },
+                onError = { imageError = true }
             )
             // Subtle bottom edge vignette so the bright studio plate integrates smoothly with dark UI
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Black.copy(alpha = 0.03f),
-                            0.18f to Color.Transparent,
-                            0.82f to Color.Transparent,
-                            1.0f to Color.Black.copy(alpha = 0.07f)
+            if (!imageError) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.03f),
+                                0.18f to Color.Transparent,
+                                0.82f to Color.Transparent,
+                                1.0f to Color.Black.copy(alpha = 0.07f)
+                            )
                         )
-                    )
-            )
+                )
+            }
         } else {
             SealedFallbackPlaceholder(sealed = sealed)
         }
@@ -1397,12 +1449,12 @@ fun SetIconBadge(
     modifier: Modifier = Modifier,
     width: Dp = 64.dp,
     height: Dp = 38.dp,
-    onDominantColor: (Color?) -> Unit = {}
+    onDominantColor: ((Color?) -> Unit)? = null
 ) {
     val logoUrl = set.logoImageUrl()
     val symbolUrl = set.symbolImageUrl()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = if (onDominantColor != null) rememberCoroutineScope() else null
 
     var logoFailed by remember(logoUrl) { mutableStateOf(false) }
     var symbolFailed by remember(symbolUrl) { mutableStateOf(false) }
@@ -1414,12 +1466,14 @@ fun SetIconBadge(
     }
     val isSymbol = activeUrl != null && activeUrl == symbolUrl && (logoUrl == null || logoFailed)
 
-    LaunchedEffect(activeUrl, isSymbol) {
-        if (activeUrl == null || isSymbol) {
-            onDominantColor(null)
-        } else {
-            SetImageColorExtractor.getCachedColor(activeUrl)?.let { cached ->
-                onDominantColor(cached)
+    if (onDominantColor != null) {
+        LaunchedEffect(activeUrl, isSymbol) {
+            if (activeUrl == null || isSymbol) {
+                onDominantColor(null)
+            } else {
+                SetImageColorExtractor.getCachedColor(activeUrl)?.let { cached ->
+                    onDominantColor(cached)
+                }
             }
         }
     }
@@ -1432,14 +1486,19 @@ fun SetIconBadge(
         contentAlignment = Alignment.Center
     ) {
         if (activeUrl != null) {
-            val request = remember(activeUrl, context) {
+            val request = remember(activeUrl, context, onDominantColor != null) {
                 ImageRequest.Builder(context)
                     .data(activeUrl)
-                    .allowHardware(false)
-                    .crossfade(true)
+                    .memoryCacheKey("${activeUrl}_set_icon")
+                    .diskCacheKey(activeUrl)
+                    .size(160, 120)
+                    .precision(coil.size.Precision.INEXACT)
+                    .allowRgb565(false)
+                    .allowHardware(onDominantColor == null)
+                    .crossfade(false)
                     .build()
             }
-            SubcomposeAsyncImage(
+            coil.compose.AsyncImage(
                 model = request,
                 contentDescription = "Logo setu ${set.name}",
                 contentScale = ContentScale.Fit,
@@ -1451,32 +1510,30 @@ fun SetIconBadge(
                         vertical = if (isSymbol) 5.dp else 2.dp
                     )
                     .clip(RoundedCornerShape(6.dp)),
-                onSuccess = { success ->
-                    if (!isSymbol) {
-                        scope.launch {
-                            val accent = SetImageColorExtractor.extractDominantAccentColor(
-                                cacheKey = activeUrl,
-                                drawable = success.result.drawable
-                            )
-                            onDominantColor(accent)
+                onSuccess = if (onDominantColor != null && scope != null) {
+                    { success ->
+                        if (!isSymbol) {
+                            scope.launch {
+                                val accent = SetImageColorExtractor.extractDominantAccentColor(
+                                    cacheKey = activeUrl,
+                                    drawable = success.result.drawable
+                                )
+                                onDominantColor(accent)
+                            }
+                        } else {
+                            onDominantColor(null)
                         }
-                    } else {
-                        onDominantColor(null)
                     }
+                } else {
+                    null
                 },
                 onError = {
                     if (!isSymbol) {
                         logoFailed = true
                     } else {
                         symbolFailed = true
-                        onDominantColor(null)
+                        onDominantColor?.invoke(null)
                     }
-                },
-                loading = {
-                    SetDarkFallbackEmblem(modifier = Modifier.fillMaxSize())
-                },
-                error = {
-                    SetDarkFallbackEmblem(modifier = Modifier.fillMaxSize())
                 }
             )
         } else {
@@ -1674,43 +1731,21 @@ fun AddOrEditCardSheet(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text(
-                            text = activeCard.name,
+                        val hasDisplaySetName = activeCard.setName.isNotBlank() &&
+                            !activeCard.setName.equals("Custom", ignoreCase = true)
+                        TitleWithLanguageTag(
+                            title = activeCard.name,
+                            languageBadge = sheetLangLabel,
                             style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            maxLines = 2,
+                            maxLines = 2
+                        )
+                        Text(
+                            text = if (hasDisplaySetName) "${activeCard.setName} · ${activeCard.displayNumber}" else activeCard.displayNumber,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${activeCard.setName} · ${activeCard.displayNumber}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (showLanguageBadge) {
-                                Surface(
-                                    shape = RoundedCornerShape(5.dp),
-                                    color = VaultSurfaceElevated
-                                ) {
-                                    Text(
-                                        text = sheetLangLabel,
-                                        style = TabularNumberStyle.copy(
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = TextPrimary,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
                         Text(
                             text = normalizedRarity,
                             style = MaterialTheme.typography.bodySmall,
@@ -1834,7 +1869,7 @@ fun AddOrEditCardSheet(
                             )
                         }
                         Text(
-                            text = quantity.toString(),
+                            text = com.example.ui.util.Formatters.formatInt(quantity),
                             style = TabularNumberStyle.copy(
                                 fontSize = MaterialTheme.typography.titleMedium.fontSize,
                                 fontWeight = FontWeight.Bold
@@ -2034,77 +2069,23 @@ fun AddOrEditSealedSheet(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text(
-                            text = sealed.name,
+                        val hasDisplaySetName = sealed.setName.isNotBlank() &&
+                            !sealed.setName.equals("Custom", ignoreCase = true)
+                        TitleWithLanguageTag(
+                            title = sealed.name,
+                            languageBadge = sheetLangLabel,
                             style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 2
                         )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(5.dp),
-                                color = CyanAccent.copy(alpha = 0.14f)
-                            ) {
-                                Text(
-                                    text = sealed.setCode,
-                                    style = TabularNumberStyle.copy(
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = CyanAccent,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                            if (showLanguageBadge) {
-                                Surface(
-                                    shape = RoundedCornerShape(5.dp),
-                                    color = VaultSurfaceElevated
-                                ) {
-                                    Text(
-                                        text = sheetLangLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextSecondary,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
+                        if (hasDisplaySetName) {
+                            Text(
+                                text = sealed.setName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                        Text(
-                            text = sealed.setName,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Stan opakowania",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = TextSecondary
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    CardCondition.entries.forEach { condition ->
-                        SheetSelectableChip(
-                            label = condition.label,
-                            selected = selectedCondition == condition,
-                            onClick = { selectedCondition = condition },
-                            horizontalPadding = 8.dp,
-                            fillMaxWidth = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("sealed_condition_chip_${condition.name}")
-                        )
                     }
                 }
             }
@@ -2236,45 +2217,88 @@ fun AddOrEditSealedSheet(
  * negative velocity into the spring-based SheetState.settle()).
  */
 @Composable
-fun rememberBottomSheetScrollGuard(): NestedScrollConnection {
+fun rememberBottomSheetScrollGuard(
+    scrollState: androidx.compose.foundation.ScrollState? = null,
+    onQuickDismiss: (() -> Unit)? = null
+): NestedScrollConnection {
     val density = LocalDensity.current
-    val strongDismissVelocityPx = with(density) { 420.dp.toPx() }
-    return remember(strongDismissVelocityPx) {
+    val topDismissVelocityPx = with(density) { 150.dp.toPx() }
+    val strongDismissVelocityPx = with(density) { 320.dp.toPx() }
+    val topDismissDragPx = with(density) { 80.dp.toPx() }
+    val strongDismissDragPx = with(density) { 110.dp.toPx() }
+    val latestOnQuickDismiss by rememberUpdatedState(onQuickDismiss)
+    val latestScrollState by rememberUpdatedState(scrollState)
+    return remember(topDismissVelocityPx, strongDismissVelocityPx, topDismissDragPx, strongDismissDragPx) {
         object : NestedScrollConnection {
-            private var innerScrolledTowardTop = false
+            private var lastInnerScrollTopMs = 0L
+            private var unconsumedDownPx = 0f
+
+            private fun hasRecentInnerScroll(nowMs: Long): Boolean {
+                val last = lastInnerScrollTopMs
+                return last > 0L && (nowMs - last) <= 180L
+            }
 
             override fun onPostScroll(
                 consumed: Offset,
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                // Only mark as inner content scrolling when dragging content DOWN toward top (consumed.y > 0f).
-                // A tiny upward finger wobble (consumed.y < 0f) before swiping down must NOT block dismiss!
-                if (source == NestedScrollSource.UserInput && consumed.y > 4f) {
-                    innerScrolledTowardTop = true
+                val nowMs = android.os.SystemClock.uptimeMillis()
+                if (source == NestedScrollSource.UserInput) {
+                    if (consumed.y > 4f) {
+                        lastInnerScrollTopMs = nowMs
+                    }
+                    if (available.y > 0f) {
+                        val atTop = latestScrollState?.value == 0
+                        // If a fresh pull-down starts already at the top after the previous scroll settled,
+                        // clear stale inner-scroll state so a single swipe closes immediately.
+                        if (atTop && consumed.y == 0f && !hasRecentInnerScroll(nowMs)) {
+                            lastInnerScrollTopMs = 0L
+                        }
+                        unconsumedDownPx += available.y
+                    } else if (available.y < 0f || consumed.y < -4f) {
+                        unconsumedDownPx = 0f
+                    }
                 }
                 // Always swallow unconsumed upward drag/fling so the sheet never shoots upward or bounces.
                 if (available.y < 0f) {
                     return Offset(0f, available.y)
                 }
-                // Swallow weak residual downward fling frames only after inner content just scrolled to top.
-                if (available.y > 0f && source == NestedScrollSource.SideEffect && innerScrolledTowardTop) {
+                // Swallow weak residual downward fling frames only when a pure inner scroll just reached top
+                // (never block an active downward pull-to-dismiss drag!).
+                if (available.y > 0f &&
+                    source == NestedScrollSource.SideEffect &&
+                    unconsumedDownPx == 0f &&
+                    hasRecentInnerScroll(nowMs)
+                ) {
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                val hadInnerScroll = innerScrolledTowardTop
-                innerScrolledTowardTop = false
+                val nowMs = android.os.SystemClock.uptimeMillis()
+                val hadRecentInnerScroll = hasRecentInnerScroll(nowMs)
+                val draggedDownPx = unconsumedDownPx
+                lastInnerScrollTopMs = 0L
+                unconsumedDownPx = 0f
                 // Never forward upward velocity into M3 1.4's spring-based SheetState.settle().
                 if (available.y < 0f) {
                     return Velocity(0f, available.y)
                 }
-                // Allow a single downward swipe to close the sheet:
-                // - always when user started at the top (!hadInnerScroll), OR
-                // - when user performed a brisk downward fling even after scrolling back to the top.
-                if (available.y > 0f && hadInnerScroll && available.y < strongDismissVelocityPx) {
+                val dismissCallback = latestOnQuickDismiss
+                if (dismissCallback != null) {
+                    val shouldDismissFromTop = !hadRecentInnerScroll &&
+                        (available.y >= topDismissVelocityPx || draggedDownPx >= topDismissDragPx)
+                    val shouldDismissAfterScroll = hadRecentInnerScroll &&
+                        (available.y >= strongDismissVelocityPx || draggedDownPx >= strongDismissDragPx)
+                    if (shouldDismissFromTop || shouldDismissAfterScroll) {
+                        dismissCallback()
+                        return Velocity(0f, available.y)
+                    }
+                }
+                // Block only gentle residual downward velocity right after inner content scrolled to top.
+                if (available.y > 0f && hadRecentInnerScroll && available.y < strongDismissVelocityPx) {
                     return Velocity(0f, available.y)
                 }
                 return Velocity.Zero

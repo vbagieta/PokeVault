@@ -92,15 +92,8 @@ interface CardCatalogDao {
     @Query("SELECT cardId FROM cards_catalog")
     suspend fun getAllCardIdsOnce(): List<String>
 
-    @Query(
-        """
-        SELECT * FROM cards_catalog
-        WHERE imageUrl IS NOT NULL
-          AND imageUrl != ''
-          AND cardId NOT IN (SELECT cardId FROM card_visual_hashes)
-        """
-    )
-    suspend fun getCardsMissingVisualHashesOnce(): List<CardCatalogEntity>
+    @Query("SELECT * FROM cards_catalog")
+    suspend fun getAllCardsOnce(): List<CardCatalogEntity>
 
     @Query("SELECT * FROM cards_catalog WHERE cardId IN (:cardIds)")
     suspend fun getCardsByIdsOnce(cardIds: List<String>): List<CardCatalogEntity>
@@ -180,6 +173,7 @@ interface CardCatalogDao {
         SET trendEur = :trendEur,
             trendHoloEur = :trendHoloEur,
             avg7Eur = :avg7Eur,
+            avgHoloEur = :avgHoloEur,
             lowEur = :lowEur,
             lowHoloEur = :lowHoloEur,
             cardmarketUpdated = :cardmarketUpdated,
@@ -192,6 +186,7 @@ interface CardCatalogDao {
         trendEur: Double?,
         trendHoloEur: Double?,
         avg7Eur: Double?,
+        avgHoloEur: Double?,
         lowEur: Double?,
         lowHoloEur: Double?,
         cardmarketUpdated: String?,
@@ -224,11 +219,23 @@ interface CardCatalogDao {
 
     @Query(
         """
+        SELECT * FROM cards_catalog
+        WHERE trendEur IS NOT NULL OR trendHoloEur IS NOT NULL
+           OR avg7Eur IS NOT NULL OR avgHoloEur IS NOT NULL
+           OR lowEur IS NOT NULL OR lowHoloEur IS NOT NULL
+           OR manualPricePln IS NOT NULL
+        """
+    )
+    suspend fun getAllPricedCardsOnce(): List<CardCatalogEntity>
+
+    @Query(
+        """
         UPDATE cards_catalog
         SET cardmarketProductId = :productId,
             trendEur = COALESCE(:trendEur, trendEur),
             trendHoloEur = COALESCE(:trendHoloEur, trendHoloEur),
             avg7Eur = COALESCE(:avg7Eur, avg7Eur),
+            avgHoloEur = COALESCE(:avgHoloEur, avgHoloEur),
             lowEur = COALESCE(:lowEur, lowEur),
             lowHoloEur = COALESCE(:lowHoloEur, lowHoloEur),
             cardmarketUpdated = COALESCE(:cardmarketUpdated, cardmarketUpdated),
@@ -242,6 +249,7 @@ interface CardCatalogDao {
         trendEur: Double?,
         trendHoloEur: Double?,
         avg7Eur: Double?,
+        avgHoloEur: Double?,
         lowEur: Double?,
         lowHoloEur: Double?,
         cardmarketUpdated: String?,
@@ -254,6 +262,7 @@ interface CardCatalogDao {
         SET trendEur = :trendEur,
             trendHoloEur = :trendHoloEur,
             avg7Eur = :avg7Eur,
+            avgHoloEur = :avgHoloEur,
             lowEur = :lowEur,
             lowHoloEur = :lowHoloEur,
             cardmarketUpdated = :cardmarketUpdated,
@@ -266,6 +275,7 @@ interface CardCatalogDao {
         trendEur: Double?,
         trendHoloEur: Double?,
         avg7Eur: Double?,
+        avgHoloEur: Double?,
         lowEur: Double?,
         lowHoloEur: Double?,
         cardmarketUpdated: String?,
@@ -361,6 +371,49 @@ interface SnapshotDao {
 }
 
 @Dao
+interface ItemPriceSnapshotDao {
+    @Query(
+        """
+        SELECT * FROM item_price_snapshots
+        WHERE itemType = :itemType AND itemId = :itemId
+        ORDER BY dateKey ASC
+        """
+    )
+    fun observePriceHistory(itemType: String, itemId: String): Flow<List<ItemPriceSnapshotEntity>>
+
+    @Query("SELECT COUNT(*) || ':' || COALESCE(MAX(recordedAt), 0) FROM item_price_snapshots")
+    fun observeSnapshotSignature(): Flow<String>
+
+    @Query("SELECT * FROM item_price_snapshots ORDER BY dateKey ASC, itemType ASC, itemId ASC")
+    suspend fun getAllSnapshotsOnce(): List<ItemPriceSnapshotEntity>
+
+    @Query(
+        """
+        SELECT s.* FROM item_price_snapshots s
+        INNER JOIN (
+            SELECT itemType, itemId, MIN(dateKey) AS minDate, MAX(dateKey) AS maxDate
+            FROM item_price_snapshots
+            WHERE dateKey >= :cutoffDateKey
+            GROUP BY itemType, itemId
+            HAVING minDate < maxDate
+        ) b ON s.itemType = b.itemType AND s.itemId = b.itemId
+           AND (s.dateKey = b.minDate OR s.dateKey = b.maxDate)
+        ORDER BY s.dateKey DESC
+        """
+    )
+    suspend fun getBoundarySnapshotsSinceDateOnce(cutoffDateKey: String): List<ItemPriceSnapshotEntity>
+
+    @Upsert
+    suspend fun upsert(snapshot: ItemPriceSnapshotEntity)
+
+    @Upsert
+    suspend fun upsertAll(snapshots: List<ItemPriceSnapshotEntity>)
+
+    @Query("DELETE FROM item_price_snapshots")
+    suspend fun clearAll()
+}
+
+@Dao
 interface SealedProductDao {
     @Query("UPDATE sealed_products SET setName = :newSetName, language = :newLanguage WHERE setId = 'CUSTOM' AND LOWER(setName) = LOWER(:oldSetName)")
     suspend fun updateCustomSealedSetMeta(oldSetName: String, newSetName: String, newLanguage: String)
@@ -432,6 +485,18 @@ interface SealedProductDao {
 
     @Query("SELECT * FROM sealed_products WHERE cardmarketProductId IS NOT NULL")
     suspend fun getAllSealedWithProductIdOnce(): List<SealedProductEntity>
+
+    @Query("SELECT * FROM sealed_products")
+    suspend fun getAllSealedOnce(): List<SealedProductEntity>
+
+    @Query(
+        """
+        SELECT * FROM sealed_products
+        WHERE trendEur IS NOT NULL OR avg7Eur IS NOT NULL
+           OR lowEur IS NOT NULL OR manualPricePln IS NOT NULL
+        """
+    )
+    suspend fun getAllPricedSealedOnce(): List<SealedProductEntity>
 
     @Query(
         """
@@ -505,22 +570,4 @@ interface SealedCollectionDao {
 
     @Query("DELETE FROM sealed_collection_items")
     suspend fun clearSealedCollection()
-}
-
-@Dao
-interface CardVisualHashDao {
-    @Query("SELECT * FROM card_visual_hashes WHERE language IN (:languages)")
-    suspend fun getHashesByLanguagesOnce(languages: List<String>): List<CardVisualHashEntity>
-
-    @Query("SELECT * FROM card_visual_hashes")
-    suspend fun getAllHashesOnce(): List<CardVisualHashEntity>
-
-    @Query("SELECT COUNT(*) FROM card_visual_hashes")
-    suspend fun getHashCountOnce(): Int
-
-    @Upsert
-    suspend fun upsertHashes(hashes: List<CardVisualHashEntity>)
-
-    @Query("DELETE FROM card_visual_hashes")
-    suspend fun clearHashes()
 }

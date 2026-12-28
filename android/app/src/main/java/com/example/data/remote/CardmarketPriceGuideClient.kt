@@ -17,17 +17,19 @@ data class CardmarketPriceEntry(
     val trendEur: Double?,
     val trendHoloEur: Double?,
     val avg7Eur: Double?,
+    val avgHoloEur: Double? = null,
     val lowEur: Double?,
     val lowHoloEur: Double?
 ) {
     val hasAnyPrice: Boolean
-        get() = listOf(trendEur, trendHoloEur, avg7Eur, lowEur, lowHoloEur)
+        get() = listOf(trendEur, trendHoloEur, avg7Eur, avgHoloEur, lowEur, lowHoloEur)
             .any { it != null && it > 0.0 }
 }
 
 data class CardmarketPriceGuideResult(
     val createdAt: String?,
     val remoteVersionTag: String?,
+    val remoteUpdatedAtMillis: Long? = null,
     val notModified: Boolean = false,
     val pricesByProductId: Map<Long, CardmarketPriceEntry> = emptyMap()
 )
@@ -97,9 +99,11 @@ class CardmarketPriceGuideClient(
         if (!forceDownload && !lastKnownTag.isNullOrBlank()) {
             val currentTag = checkRemoteVersionTag()
             if (currentTag != null && currentTag == lastKnownTag) {
+                val parsedMs = extractLastModifiedMillisFromTag(currentTag)
                 return@withContext CardmarketPriceGuideResult(
                     createdAt = null,
                     remoteVersionTag = currentTag,
+                    remoteUpdatedAtMillis = parsedMs,
                     notModified = true
                 )
             }
@@ -117,13 +121,18 @@ class CardmarketPriceGuideClient(
             if (conn.responseCode != HttpURLConnection.HTTP_OK) return@withContext null
             val etag = conn.getHeaderField("ETag")?.trim()?.trim('"')
             val lastMod = conn.getHeaderField("Last-Modified")?.trim()
+            val lastModMs = conn.getHeaderFieldDate("Last-Modified", 0L).takeIf { it > 0L }
             val versionTag = listOfNotNull(etag?.takeIf { it.isNotEmpty() }, lastMod?.takeIf { it.isNotEmpty() })
                 .joinToString("|")
                 .takeIf { it.isNotEmpty() }
 
             conn.inputStream.use { stream ->
                 val parsed = parsePriceGuideStream(stream, targetProductIds)
-                parsed.copy(remoteVersionTag = versionTag ?: parsed.createdAt)
+                val createdAtMs = parseCreatedAtMillis(parsed.createdAt)
+                parsed.copy(
+                    remoteVersionTag = versionTag ?: parsed.createdAt,
+                    remoteUpdatedAtMillis = lastModMs ?: createdAtMs
+                )
             }
         } catch (_: Throwable) {
             null
@@ -158,6 +167,44 @@ class CardmarketPriceGuideClient(
             "https://downloads.s3.cardmarket.com/productCatalog/priceGuide/price_guide_6.json"
         private const val NBP_EUR_RATE_URL =
             "https://api.nbp.pl/api/exchangerates/rates/a/eur/?format=json"
+
+        private fun parseCreatedAtMillis(raw: String?): Long? {
+            if (raw.isNullOrBlank()) return null
+            val clean = raw.trim()
+            val patterns = listOf(
+                "yyyy-MM-dd'T'HH:mm:ssZ",
+                "yyyy-MM-dd'T'HH:mm:ssXXX",
+                "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                "yyyy-MM-dd HH:mm:ss"
+            )
+            for (pat in patterns) {
+                val parsed = runCatching {
+                    java.text.SimpleDateFormat(pat, java.util.Locale.US).apply {
+                        if (pat.endsWith("'Z'")) {
+                            timeZone = java.util.TimeZone.getTimeZone("UTC")
+                        }
+                    }.parse(clean)?.time
+                }.getOrNull()
+                if (parsed != null && parsed > 0L) return parsed
+            }
+            return null
+        }
+
+        private fun extractLastModifiedMillisFromTag(tag: String?): Long? {
+            if (tag.isNullOrBlank()) return null
+            val parts = tag.split('|')
+            for (part in parts) {
+                val clean = part.trim()
+                val httpDate = runCatching {
+                    java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US)
+                        .parse(clean)?.time
+                }.getOrNull()
+                if (httpDate != null && httpDate > 0L) return httpDate
+                val created = parseCreatedAtMillis(clean)
+                if (created != null && created > 0L) return created
+            }
+            return null
+        }
 
         internal fun parsePriceGuideStream(
             inputStream: InputStream,
@@ -239,6 +286,7 @@ class CardmarketPriceGuideClient(
             val resolvedTrend = trend?.takeIf { it > 0.0 } ?: avg?.takeIf { it > 0.0 }
             val resolvedTrendHolo = trendHolo?.takeIf { it > 0.0 } ?: avgHolo?.takeIf { it > 0.0 }
             val resolvedAvg7 = avg?.takeIf { it > 0.0 } ?: avg7?.takeIf { it > 0.0 } ?: avg30?.takeIf { it > 0.0 }
+            val resolvedAvgHolo = avgHolo?.takeIf { it > 0.0 } ?: trendHolo?.takeIf { it > 0.0 }
             val resolvedLow = low?.takeIf { it > 0.0 }
             val resolvedLowHolo = lowHolo?.takeIf { it > 0.0 }
 
@@ -247,6 +295,7 @@ class CardmarketPriceGuideClient(
                 trendEur = resolvedTrend,
                 trendHoloEur = resolvedTrendHolo,
                 avg7Eur = resolvedAvg7,
+                avgHoloEur = resolvedAvgHolo,
                 lowEur = resolvedLow,
                 lowHoloEur = resolvedLowHolo
             )

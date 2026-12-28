@@ -54,6 +54,7 @@ data class CardCatalogEntity(
     val trendEur: Double? = null,
     val trendHoloEur: Double? = null,
     val avg7Eur: Double? = null,
+    val avgHoloEur: Double? = null,
     val lowEur: Double? = null,
     val lowHoloEur: Double? = null,
     val cardmarketUpdated: String? = null,
@@ -94,7 +95,31 @@ data class PortfolioSnapshotEntity(
     val totalCostPln: Double,
     val eurPlnRate: Double,
     val totalCardsCount: Int,
-    val recordedAt: Long = System.currentTimeMillis()
+    val recordedAt: Long = System.currentTimeMillis(),
+    val totalValueLowPln: Double? = null,
+    val totalValueLowEur: Double? = null
+)
+
+@Entity(
+    tableName = "item_price_snapshots",
+    primaryKeys = ["itemType", "itemId", "dateKey"],
+    indices = [
+        Index(value = ["itemType", "itemId"]),
+        Index(value = ["dateKey"])
+    ]
+)
+data class ItemPriceSnapshotEntity(
+    val itemType: String, // "card" or "sealed"
+    val itemId: String,
+    val dateKey: String,  // yyyy-MM-dd
+    val pricePln: Double,
+    val eurPlnRate: Double = 4.30,
+    val recordedAt: Long = System.currentTimeMillis(),
+    val avgPricePln: Double? = null,
+    val lowPricePln: Double? = null,
+    val avgHoloPricePln: Double? = null,
+    val lowHoloPricePln: Double? = null,
+    val manualPricePln: Double? = null
 )
 
 data class CollectionItemWithCard(
@@ -159,24 +184,4 @@ data class SealedCollectionItemWithProduct(
         entityColumn = "sealedId"
     )
     val sealed: SealedProductEntity
-)
-
-@Entity(
-    tableName = "card_visual_hashes",
-    foreignKeys = [
-        ForeignKey(
-            entity = CardCatalogEntity::class,
-            parentColumns = ["cardId"],
-            childColumns = ["cardId"],
-            onDelete = ForeignKey.CASCADE
-        )
-    ],
-    indices = [Index(value = ["language"])]
-)
-data class CardVisualHashEntity(
-    @PrimaryKey val cardId: String,
-    val language: String,
-    val artDHash: Long,
-    val fullDHash: Long,
-    val colorSignature: Long
 )

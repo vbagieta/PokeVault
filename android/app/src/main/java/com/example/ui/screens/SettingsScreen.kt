@@ -128,7 +128,6 @@ import com.example.ui.components.VaultMenuDivider
 import com.example.ui.components.VaultMenuShape
 import com.example.ui.components.VaultSpringVisibility
 import com.example.ui.components.VaultSurfaceStroke
-import com.example.ui.components.amoledTileGradient
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -161,25 +160,12 @@ private val SettingsCardShape = RoundedCornerShape(20.dp)
 private val SettingsInnerShape = RoundedCornerShape(12.dp)
 private val SettingsButtonHeight = 44.dp
 
-private fun formatGroupedInt(value: Int): String {
-    val symbols = DecimalFormatSymbols(Locale("pl", "PL")).apply {
-        groupingSeparator = ' '
-    }
-    return DecimalFormat("#,###", symbols).format(value)
-}
-
-private fun formatRatePl(rate: Double): String {
-    val symbols = DecimalFormatSymbols(Locale("pl", "PL")).apply {
-        decimalSeparator = ','
-    }
-    return "${DecimalFormat("0.00", symbols).format(rate)} zł"
-}
-
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     onBack: () -> Unit,
     onOpenRemoteEras: () -> Unit = {},
+    onOpenDeveloperStates: () -> Unit = {},
     onBackProgressChanged: (Float) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -190,6 +176,9 @@ fun SettingsScreen(
     var pendingImportReplaceMode by remember { mutableStateOf<Boolean?>(null) }
     var showImportChoiceDialog by remember { mutableStateOf(false) }
     var showClearCollectionDialog by remember { mutableStateOf(false) }
+    var versionTapCount by remember { mutableIntStateOf(0) }
+    var lastVersionTapMs by remember { mutableStateOf(0L) }
+    val devHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     var moduleToDelete by remember { mutableStateOf<List<com.example.data.local.InstalledModuleMeta>?>(null) }
 
     val predictiveBackProgress = remember { Animatable(0f) }
@@ -262,7 +251,6 @@ fun SettingsScreen(
         }
     }
 
-    val settingsBackdrop = rememberLayerBackdrop()
     val density = androidx.compose.ui.platform.LocalDensity.current
     var headerHeightPx by remember { mutableIntStateOf(0) }
     val headerHeightDp = with(density) { headerHeightPx.toDp() }.coerceAtLeast(78.dp)
@@ -289,8 +277,7 @@ fun SettingsScreen(
         val bottomMarginPx = with(density) { 16.dp.toPx() }
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .layerBackdrop(settingsBackdrop),
+                .fillMaxSize(),
             contentAlignment = Alignment.TopCenter
         ) {
         Column(
@@ -330,75 +317,14 @@ fun SettingsScreen(
         }
     }
 
-            val showCatalogLanguages = state.availableCatalogLanguages.size > 1
-            // 1. Katalog
-            SectionHeader(title = "Katalog", topPadding = 10.dp)
-            SettingsCard {
-                if (showCatalogLanguages) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Języki kart",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "Wybierz języki kart widoczne w katalogu i wyszukiwarce.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextMuted
-                        )
-                    }
-                    SettingsDivider()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        state.availableCatalogLanguages.forEach { lang ->
-                            SoftPillChip(
-                                label = lang.shortBadge,
-                                selected = state.selectedCatalogLanguages.contains(lang),
-                                onClick = { viewModel.toggleCatalogLanguage(lang) },
-                                height = 38.dp,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("settings_catalog_lang_${lang.shortBadge.lowercase()}")
-                            )
-                        }
-                    }
-                    SettingsDivider()
-                }
-
-                SettingsRow(
-                    icon = null,
-                    title = "Ukrywaj karty i produkty bez ceny",
-                    titleFontWeight = FontWeight.Normal,
-                    subtitle = "Ukrywa karty i produkty bez przypisanego identyfikatora Cardmarket.",
-                    trailing = {
-                        SettingsSwitch(
-                            checked = state.hideUnmappedSealed,
-                            onCheckedChange = viewModel::setHideUnmappedSealed,
-                            modifier = Modifier.testTag("settings_hide_unmapped_sealed_switch")
-                        )
-                    },
-                    onClick = { viewModel.setHideUnmappedSealed(!state.hideUnmappedSealed) },
-                    modifier = Modifier.testTag("settings_hide_unmapped_sealed_row")
-                )
-            }
-
-            // 2. Domyślne sortowanie
+            // 1. Domyślne sortowanie
             var showCollectionSortMenu by remember { mutableStateOf(false) }
             var showCollectionSealedSortMenu by remember { mutableStateOf(false) }
             var showSetCardsSortMenu by remember { mutableStateOf(false) }
             var showSetSealedSortMenu by remember { mutableStateOf(false) }
             SectionHeader(
                 title = "Domyślne sortowanie",
-                topPadding = 22.dp
+                topPadding = 10.dp
             )
             SettingsCard {
                 SettingsRow(
@@ -1005,16 +931,59 @@ fun SettingsScreen(
                 )
             }
 
+            if (state.developerModeEnabled) {
+                SectionHeader(title = "Tryb dewelopera")
+                SettingsCard {
+                    SettingsRow(
+                        icon = androidx.compose.material.icons.Icons.Filled.Refresh,
+                        iconTint = TextSecondary,
+                        title = "Ustawienia dewelopera",
+                        subtitle = "Statystyki, podpowiedzi, snapshoty wykresu i historia cen.",
+                        onClick = { if (!state.isBusy) onOpenDeveloperStates() },
+                        trailing = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("settings_dev_reset_hidden_states")
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(24.dp))
 
             Text(
                 text = "PokéVault ${BuildConfig.VERSION_NAME}",
                 style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                color = TextMuted,
+                color = if (state.developerModeEnabled) TextSecondary else TextMuted,
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
                     .navigationBarsPadding()
                     .padding(bottom = 16.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (now - lastVersionTapMs > 2500L) {
+                            versionTapCount = 1
+                        } else {
+                            versionTapCount += 1
+                        }
+                        lastVersionTapMs = now
+                        if (versionTapCount >= 5) {
+                            versionTapCount = 0
+                            devHaptic.performHapticFeedback(
+                                androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove
+                            )
+                            viewModel.toggleDeveloperMode()
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
                     .testTag("settings_app_version")
             )
         }
@@ -1234,73 +1203,6 @@ private fun SettingsRow(
         }
         if (trailing != null) {
             trailing()
-        }
-    }
-}
-
-@Composable
-private fun SettingsSwitch(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    // Provide clean VaultSurface canvas backdrop so Liquid Glass refraction/highlight renders smoothly
-    // with zero recursive self-capture risk
-    val switchBackdrop = rememberCanvasBackdrop {
-        drawRect(VaultSurface)
-    }
-    LiquidToggle(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        backdrop = switchBackdrop,
-        modifier = modifier
-    )
-}
-
-@Composable
-private fun TonalActionButton(
-    text: String,
-    icon: ImageVector?,
-    isLoading: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    LiquidGlassTintedButton(
-        onClick = onClick,
-        enabled = enabled && !isLoading,
-        shape = CircleShape,
-        horizontalPadding = 14.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .height(SettingsButtonHeight)
-    ) {
-        if (isLoading) {
-            CircularProgressIndicator(
-                color = TextPrimary,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(17.dp)
-            )
-        } else {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = TextSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = FontWeight.Medium,
-                    fontFamily = com.example.ui.theme.InterFamily
-                ),
-                color = TextPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
         }
     }
 }

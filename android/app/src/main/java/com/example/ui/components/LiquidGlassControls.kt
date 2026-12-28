@@ -45,8 +45,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,10 +60,15 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.composed
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -111,10 +118,12 @@ val VaultMenuShape = RoundedCornerShape(18.dp)
 val VaultMenuBorder = androidx.compose.foundation.BorderStroke(VaultSurfaceStroke, Color.White.copy(alpha = 0.10f))
 
 /**
- * Consistent non-glass circular Settings icon button used across all screens.
+ * Consistent non-glass circular icon button used in screen headers (matches SettingsIconButton).
  */
 @Composable
-fun SettingsIconButton(
+fun HeaderActionIconButton(
+    icon: ImageVector,
+    contentDescription: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 42.dp,
@@ -129,12 +138,32 @@ fun SettingsIconButton(
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = androidx.compose.material.icons.Icons.Filled.Settings,
-            contentDescription = "Ustawienia",
+            imageVector = icon,
+            contentDescription = contentDescription,
             tint = TextPrimary,
             modifier = Modifier.size(iconSize)
         )
     }
+}
+
+/**
+ * Consistent non-glass circular Settings icon button used across all screens.
+ */
+@Composable
+fun SettingsIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 42.dp,
+    iconSize: Dp = 19.dp
+) {
+    HeaderActionIconButton(
+        icon = androidx.compose.material.icons.Icons.Filled.Settings,
+        contentDescription = "Ustawienia",
+        onClick = onClick,
+        modifier = modifier,
+        size = size,
+        iconSize = iconSize
+    )
 }
 
 /**
@@ -184,8 +213,8 @@ fun LiquidGlassDestructiveIconButton(
                     )
                 },
                 onDrawSurface = {
-                    val alpha = 0.20f * androidx.compose.ui.util.lerp(0.50f, 1f, enabledProgress)
-                    drawRect(LossCoral.copy(alpha = alpha))
+                    val alpha = 0.58f * androidx.compose.ui.util.lerp(0.50f, 1f, enabledProgress)
+                    drawRect(Color(0xFFFF453A).copy(alpha = alpha))
                 }
             )
             .clip(CircleShape)
@@ -195,7 +224,7 @@ fun LiquidGlassDestructiveIconButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = LossCoral.copy(alpha = androidx.compose.ui.util.lerp(0.45f, 1f, enabledProgress)),
+            tint = Color.White.copy(alpha = androidx.compose.ui.util.lerp(0.45f, 1f, enabledProgress)),
             modifier = Modifier.size(iconSize)
         )
     }
@@ -593,8 +622,11 @@ fun LiquidGlassTile(
     )
 }
 
+val LocalBlockParentTabSwipe = androidx.compose.runtime.compositionLocalOf<((Boolean) -> Unit)?> { null }
+
 /**
  * Apple-style Segmented Control using Kyant0/AndroidLiquidGlass for the floating active pill.
+ * Supports both tapping any option and sliding a finger smoothly across the bar with live tracking.
  */
 @Composable
 fun LiquidSegmentedControl(
@@ -611,10 +643,34 @@ fun LiquidSegmentedControl(
     if (options.isEmpty()) return
     val haptic = LocalHapticFeedback.current
     val safeIndex = selectedIndex.coerceIn(0, options.lastIndex)
-    val animatedIndex by animateFloatAsState(
-        targetValue = safeIndex.toFloat(),
-        animationSpec = VaultSpringFloat,
-        label = "segmented_control_indicator"
+    val latestSafeIndex by rememberUpdatedState(safeIndex)
+    val latestOnSelect by rememberUpdatedState(onSelect)
+    val indicatorAnim = remember { androidx.compose.animation.core.Animatable(safeIndex.toFloat()) }
+    val animScope = androidx.compose.runtime.rememberCoroutineScope()
+    var isDragging by remember { mutableStateOf(false) }
+    var highlightedIndex by remember { mutableStateOf(safeIndex) }
+    var pendingCommittedIdx by remember { mutableStateOf<Int?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(safeIndex, isDragging) {
+        if (!isDragging) {
+            val pending = pendingCommittedIdx
+            if (pending != null && safeIndex != pending) {
+                // Ignore stale safeIndex for 1 frame right after committing a swipe/tap so the thumb never bounces back
+                return@LaunchedEffect
+            }
+            pendingCommittedIdx = null
+            highlightedIndex = safeIndex
+            indicatorAnim.animateTo(
+                targetValue = safeIndex.toFloat(),
+                animationSpec = VaultSpringFloat
+            )
+        }
+    }
+
+    val thumbScale by animateFloatAsState(
+        targetValue = if (isDragging) 1.03f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.72f),
+        label = "segmented_control_scale"
     )
     val activeBackdrop = backdrop ?: rememberCanvasBackdrop {
         drawRect(VaultSurface)
@@ -631,8 +687,113 @@ fun LiquidSegmentedControl(
             .padding(innerPad)
     ) {
         val innerWidthPx = with(density) { maxWidth.toPx() }
-        val slotWidthPx = innerWidthPx / options.size.toFloat()
+        val slotWidthPx = (innerWidthPx / options.size.toFloat()).coerceAtLeast(1f)
         val slotWidthDp = with(density) { slotWidthPx.toDp() }
+        val maxIdxFloat = options.lastIndex.toFloat()
+
+        val blockParentSwipe = LocalBlockParentTabSwipe.current
+        val latestBlockParentSwipe by rememberUpdatedState(blockParentSwipe)
+        DisposableEffect(Unit) {
+            onDispose { latestBlockParentSwipe?.invoke(false) }
+        }
+
+        // Single unified tap + drag gesture so child .clickable never cancels dragging.
+        // Immediately blocks parent horizontalTabSwipeGesture while touched so dragging right
+        // on the switch ALWAYS glides smoothly 1:1. Switches pages immediately as the finger
+        // crosses segments and commits using the last move position (ignores lift drift).
+        val unifiedGestureModifier = Modifier.pointerInput(options.size, innerWidthPx) {
+            if (options.size <= 1) return@pointerInput
+            val touchSlopPx = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                latestBlockParentSwipe?.invoke(true)
+                val startX = down.position.x
+                val startY = down.position.y
+                var dragStarted = false
+                var verticalScrollDetected = false
+                var lastMoveX = startX
+                var lastCommittedIdx = latestSafeIndex
+
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
+                        lastMoveX = change.position.x
+                        val dx = lastMoveX - startX
+                        val dy = change.position.y - startY
+                        if (!dragStarted) {
+                            if (kotlin.math.abs(dy) > touchSlopPx &&
+                                kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.1f
+                            ) {
+                                verticalScrollDetected = true
+                                break
+                            }
+                            if (kotlin.math.abs(dx) > touchSlopPx * 0.7f &&
+                                kotlin.math.abs(dx) >= kotlin.math.abs(dy)
+                            ) {
+                                dragStarted = true
+                                isDragging = true
+                            }
+                        }
+                        if (dragStarted) {
+                            change.consume()
+                            val clampedX = lastMoveX.coerceIn(0f, innerWidthPx)
+                            val floatIdx = ((clampedX / slotWidthPx) - 0.5f).coerceIn(0f, maxIdxFloat)
+                            animScope.launch {
+                                indicatorAnim.snapTo(floatIdx)
+                            }
+                            val slotIdx = (clampedX / slotWidthPx).toInt().coerceIn(0, options.lastIndex)
+                            if (slotIdx != lastCommittedIdx) {
+                                lastCommittedIdx = slotIdx
+                                highlightedIndex = slotIdx
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                latestOnSelect(slotIdx)
+                            }
+                        }
+                    }
+                } finally {
+                    latestBlockParentSwipe?.invoke(false)
+                }
+
+                if (verticalScrollDetected) {
+                    return@awaitEachGesture
+                }
+
+                val targetIdx = if (dragStarted) {
+                    lastCommittedIdx
+                } else {
+                    val totalDx = lastMoveX - startX
+                    if (kotlin.math.abs(totalDx) > touchSlopPx * 0.45f) {
+                        // Fast flick: commit to the side the user swiped toward, never bounce back to startX
+                        (lastMoveX.coerceIn(0f, innerWidthPx) / slotWidthPx)
+                            .toInt()
+                            .coerceIn(0, options.lastIndex)
+                    } else {
+                        (startX.coerceIn(0f, innerWidthPx) / slotWidthPx)
+                            .toInt()
+                            .coerceIn(0, options.lastIndex)
+                    }
+                }
+
+                highlightedIndex = targetIdx
+                pendingCommittedIdx = targetIdx
+                isDragging = false
+                if (targetIdx != latestSafeIndex) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    latestOnSelect(targetIdx)
+                }
+                animScope.launch {
+                    indicatorAnim.animateTo(
+                        targetValue = targetIdx.toFloat(),
+                        animationSpec = VaultSpringFloat
+                    )
+                }
+            }
+        }
 
         // Floating active indicator pill powered by AndroidLiquidGlass
         Box(
@@ -640,7 +801,11 @@ fun LiquidSegmentedControl(
                 .width(slotWidthDp)
                 .fillMaxHeight()
                 .offset {
-                    IntOffset((animatedIndex * slotWidthPx).roundToInt(), 0)
+                    IntOffset((indicatorAnim.value * slotWidthPx).roundToInt(), 0)
+                }
+                .graphicsLayer {
+                    scaleX = thumbScale
+                    scaleY = thumbScale
                 }
                 .drawBackdrop(
                     backdrop = activeBackdrop,
@@ -667,11 +832,13 @@ fun LiquidSegmentedControl(
         )
 
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(unifiedGestureModifier),
             verticalAlignment = Alignment.CenterVertically
         ) {
             options.forEachIndexed { idx, label ->
-                val isSelected = idx == safeIndex
+                val isSelected = idx == highlightedIndex
                 val textColor by animateColorAsState(
                     targetValue = if (isSelected) ObsidianBg else TextSecondary,
                     animationSpec = spring(stiffness = Spring.StiffnessMedium),
@@ -684,15 +851,6 @@ fun LiquidSegmentedControl(
                         .weight(1f)
                         .fillMaxHeight()
                         .clip(CircleShape)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {
-                            if (idx != safeIndex) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelect(idx)
-                            }
-                        }
                         .then(if (tag != null) Modifier.testTag(tag) else Modifier)
                         .padding(horizontal = 6.dp),
                     contentAlignment = Alignment.Center
@@ -818,63 +976,6 @@ fun Modifier.blockParentPagerWhilePressed(
 }
 
 /**
- * Full-width blurred dark mist band at the top edge so content scrolling underneath
- * smoothly blurs and dissolves into dark AMOLED fog.
- */
-@Composable
-fun TopDarkMistScrim(
-    backdrop: LayerBackdrop,
-    modifier: Modifier = Modifier,
-    height: Dp = 112.dp
-) {
-    Box(modifier = modifier.fillMaxWidth().height(height)) {
-        // Feathered real backdrop blur dissolving smoothly toward bottom
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    compositingStrategy = CompositingStrategy.Offscreen
-                }
-                .drawWithContent {
-                    drawContent()
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to Color.Black,
-                            0.52f to Color.Black.copy(alpha = 0.78f),
-                            0.82f to Color.Black.copy(alpha = 0.28f),
-                            1.0f to Color.Transparent
-                        ),
-                        blendMode = BlendMode.DstIn
-                    )
-                }
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { RectangleShape },
-                    effects = {
-                        blur(22f.dp.toPx())
-                    },
-                    onDrawSurface = {
-                        drawRect(Color(0xFF050505).copy(alpha = 0.32f))
-                    }
-                )
-        )
-        // Rich dark Obsidian mist gradient over the blur
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to ObsidianBg.copy(alpha = 0.90f),
-                        0.38f to ObsidianBg.copy(alpha = 0.70f),
-                        0.72f to ObsidianBg.copy(alpha = 0.32f),
-                        1.0f to Color.Transparent
-                    )
-                )
-        )
-    }
-}
-
-/**
  * Clean, transparent, borderless header container (invisible edge, no Liquid Glass, no mist scrim).
  * Keeps consistent vertical spacing and aligns title row height (42.dp) with the floating Settings button.
  */
@@ -917,8 +1018,20 @@ fun FloatingLiquidHeader(
 }
 
 /**
+ * Public holder exposing a live LayerBackdrop and its window/screen LayoutCoordinates
+ * so PopupWindow-based dropdown menus can refract the real screen behind them accurately.
+ */
+data class ScreenBackdropRef(
+    val layerBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop,
+    val rootCoordsProvider: () -> androidx.compose.ui.layout.LayoutCoordinates?
+)
+
+val LocalScreenBackdrop = androidx.compose.runtime.compositionLocalOf<ScreenBackdropRef?> { null }
+
+/**
  * Liquid Glass DropdownMenu wrapper shared across all sort & selection lists.
- * Uses a transparent M3 DropdownMenu popup with a real Kyant0/AndroidLiquidGlass bezel & surface.
+ * Uses the real screen LayerBackdrop (when provided via LocalScreenBackdrop) with screen-space
+ * coordinate alignment so every popup menu refracts the live content behind it just like the navbar.
  */
 @Composable
 fun LiquidDropdownMenu(
@@ -929,6 +1042,7 @@ fun LiquidDropdownMenu(
     shape: Shape = VaultMenuShape,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val screenRef = LocalScreenBackdrop.current
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
@@ -940,27 +1054,59 @@ fun LiquidDropdownMenu(
         shadowElevation = 0.dp,
         modifier = modifier
     ) {
-        val menuBackdrop = rememberCanvasBackdrop {
+        val fallbackBackdrop = rememberCanvasBackdrop {
             drawRect(Color(0xFF1A1A1A).copy(alpha = 0.88f))
+        }
+        var menuCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+        val activeBackdrop: Backdrop = remember(screenRef, fallbackBackdrop) {
+            if (screenRef == null) {
+                fallbackBackdrop
+            } else {
+                object : Backdrop {
+                    override val isCoordinatesDependent: Boolean = true
+
+                    override fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBackdrop(
+                        density: androidx.compose.ui.unit.Density,
+                        coordinates: androidx.compose.ui.layout.LayoutCoordinates?,
+                        layerBlock: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)?
+                    ) {
+                        val rootCoords = screenRef.rootCoordsProvider()
+                        val targetCoords = menuCoords ?: coordinates
+                        if (rootCoords != null && rootCoords.isAttached && targetCoords != null && targetCoords.isAttached) {
+                            val rootPos = rootCoords.positionOnScreen()
+                            val targetPos = targetCoords.positionOnScreen()
+                            val dx = rootPos.x - targetPos.x
+                            val dy = rootPos.y - targetPos.y
+                            drawContext.canvas.save()
+                            drawContext.transform.translate(left = dx, top = dy)
+                            drawLayer(screenRef.layerBackdrop.graphicsLayer)
+                            drawContext.canvas.restore()
+                        } else {
+                            drawRect(Color(0xFF1A1A1A).copy(alpha = 0.88f))
+                        }
+                    }
+                }
+            }
         }
         Column(
             modifier = Modifier
+                .onGloballyPositioned { menuCoords = it }
                 .drawBackdrop(
-                    backdrop = menuBackdrop,
+                    backdrop = activeBackdrop,
                     shape = { shape },
                     effects = {
                         vibrancy()
-                        blur(12f.dp.toPx())
+                        blur(14f.dp.toPx())
                         lens(
                             refractionHeight = 20f.dp.toPx(),
                             refractionAmount = 22f.dp.toPx(),
-                            chromaticAberration = false
+                            chromaticAberration = true
                         )
                     },
                     highlight = { Highlight.Default },
                     shadow = {
                         Shadow(
-                            radius = 12f.dp,
+                            radius = 14f.dp,
                             color = Color.Black.copy(alpha = 0.36f)
                         )
                     },
@@ -968,8 +1114,8 @@ fun LiquidDropdownMenu(
                         drawRect(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xFF242424).copy(alpha = 0.86f),
-                                    Color(0xFF141414).copy(alpha = 0.82f)
+                                    Color(0xFF1E1E1E).copy(alpha = if (screenRef != null) 0.44f else 0.86f),
+                                    Color(0xFF121212).copy(alpha = if (screenRef != null) 0.38f else 0.82f)
                                 )
                             )
                         )
@@ -1150,6 +1296,25 @@ fun ArtworkPillBadge(
 }
 
 /**
+ * Compact inline trend indicator shown next to/opposite card or product price: "(+9%)" or "(-4%)".
+ * Returns null when the change is 0% (no visible badge).
+ */
+@Composable
+fun formatTrendSuffix(trend: com.example.domain.model.ItemPriceTrend): Pair<String, Color>? {
+    val pctAbs = kotlin.math.abs(trend.deltaPercent)
+    val isGain = trend.deltaPercent > 0.05 || trend.deltaPln > 0.005
+    val isLoss = trend.deltaPercent < -0.05 || trend.deltaPln < -0.005
+    if (!isGain && !isLoss) return null
+    val formattedPct = remember(trend.deltaPercent) {
+        com.example.ui.util.Formatters.formatPercentCompact(pctAbs)
+    }
+    if (formattedPct == "0%" || formattedPct == "0,0%") return null
+    val color = if (isGain) com.example.ui.theme.ProfitEmerald else com.example.ui.theme.LossCoral
+    val text = if (isGain) "(+$formattedPct)" else "(-$formattedPct)"
+    return text to color
+}
+
+/**
  * Helpers for correct Polish numeral declension across headers and settings.
  */
 object PolishPlurals {
@@ -1164,11 +1329,97 @@ object PolishPlurals {
         }
     }
 
-    fun sets(count: Int): String = "$count ${pluralForm(count, "set", "sety", "setów")}"
-    fun cards(count: Int): String = "$count ${pluralForm(count, "karta", "karty", "kart")}"
-    fun products(count: Int): String = "$count ${pluralForm(count, "produkt", "produkty", "produktów")}"
-    fun startedSets(count: Int): String = "$count ${pluralForm(count, "rozpoczęty", "rozpoczęte", "rozpoczętych")}"
-    fun completedSets(count: Int): String = "$count ${pluralForm(count, "kompletny", "kompletne", "kompletnych")}"
+    fun sets(count: Int): String = "${com.example.ui.util.Formatters.formatInt(count)} ${pluralForm(count, "set", "sety", "setów")}"
+    fun cards(count: Int): String = "${com.example.ui.util.Formatters.formatInt(count)} ${pluralForm(count, "karta", "karty", "kart")}"
+    fun products(count: Int): String = "${com.example.ui.util.Formatters.formatInt(count)} ${pluralForm(count, "produkt", "produkty", "produktów")}"
+}
+
+/**
+ * Horizontal swipe gesture that cycles a screen's segmented control / tab switch (1 <-> 2 <-> 3).
+ * Uses PointerEventPass.Initial without consuming events so taps, vertical scrolling, and
+ * pinch-to-zoom continue working untouched. Automatically skips when disabled (e.g. chart scrubbing).
+ */
+fun Modifier.horizontalTabSwipeGesture(
+    enabled: Boolean = true,
+    currentIndex: Int,
+    itemCount: Int,
+    onSelectIndex: (Int) -> Unit
+): Modifier = composed {
+    val haptic = LocalHapticFeedback.current
+    val enabledState = rememberUpdatedState(enabled)
+    val currentIdxState = rememberUpdatedState(currentIndex)
+    val onSelectState = rememberUpdatedState(onSelectIndex)
+    val density = LocalDensity.current
+    val thresholdPx = with(density) { 48.dp.toPx() }
+    val touchSlopPx = with(density) { 10.dp.toPx() }
+
+    pointerInput(itemCount) {
+        if (itemCount <= 1) return@pointerInput
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (!enabledState.value) return@awaitEachGesture
+            val startPos = down.position
+            var lastPos = startPos
+            var gestureDecided = false
+            var isHorizontal = false
+            var multiTouch = false
+            var startedConsumed = false
+            val pointerId = down.id
+
+            while (true) {
+                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                if (event.changes.count { it.pressed } >= 2) {
+                    multiTouch = true
+                    break
+                }
+                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                lastPos = change.position
+                if (!enabledState.value) {
+                    startedConsumed = true
+                    break
+                }
+                if (!change.pressed) {
+                    if (isHorizontal) {
+                        change.consume()
+                    }
+                    break
+                }
+                val dx = lastPos.x - startPos.x
+                val dy = lastPos.y - startPos.y
+                if (!gestureDecided && (kotlin.math.abs(dx) > touchSlopPx || kotlin.math.abs(dy) > touchSlopPx)) {
+                    gestureDecided = true
+                    isHorizontal = kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f
+                }
+                if (gestureDecided && !isHorizontal) {
+                    // Clearly a vertical scroll — stop observing and let scroll containers handle freely
+                    break
+                }
+                if (gestureDecided && isHorizontal) {
+                    // Lock out vertical scrolling while performing a horizontal tab swipe
+                    event.changes.forEach { it.consume() }
+                }
+            }
+
+            val totalDx = lastPos.x - startPos.x
+            if (!multiTouch &&
+                !startedConsumed &&
+                enabledState.value &&
+                isHorizontal &&
+                kotlin.math.abs(totalDx) >= thresholdPx
+            ) {
+                val cur = currentIdxState.value
+                val target = if (totalDx < 0f) {
+                    (cur + 1).coerceAtMost(itemCount - 1)
+                } else {
+                    (cur - 1).coerceAtLeast(0)
+                }
+                if (target != cur) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelectState.value(target)
+                }
+            }
+        }
+    }
 }
 
 /**

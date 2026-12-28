@@ -28,6 +28,207 @@ enum class ChartRange(val label: String, val days: Int?) {
     ALL("MAX", null)
 }
 
+data class ItemPriceTrend(
+    val deltaPln: Double,
+    val deltaPercent: Double
+) {
+    companion object {
+        fun key(itemType: String, itemId: String): String = "$itemType|$itemId"
+        fun holoCardKey(cardId: String): String = "card_holo|$cardId"
+    }
+}
+
+/**
+ * Deterministic Demo Mode generator (enabled only via Developer Settings -> demo_mode_enabled).
+ * Produces realistic, gentle fluctuations (mix of small gains, small dips, and ~10% flat 0%)
+ * so charts, AVG/LOW/HOLO switching, and tile trend layouts can be visually tested anytime.
+ */
+object DemoDataGenerator {
+    private fun seededRandom(seedKey: String): java.util.Random {
+        var h = 1125899906842597L
+        for (ch in seedKey) {
+            h = 31L * h + ch.code.toLong()
+        }
+        return java.util.Random(h)
+    }
+
+    fun portfolioChartPoints(
+        baseValuePln: Double,
+        baseCostPln: Double,
+        baseCount: Int,
+        eurPlnRate: Double,
+        priceType: CardmarketPriceType,
+        days: Int = 45
+    ): List<ChartPoint> {
+        val rng = seededRandom("portfolio_demo_${priceType.name}")
+        val startBase = if (baseValuePln > 50.0) baseValuePln else 4800.0
+        val metricScale = if (priceType == CardmarketPriceType.LOW) 0.87 else 1.0
+        var cur = startBase * metricScale * (0.93 + rng.nextDouble() * 0.08)
+        val today = java.time.LocalDate.now()
+        val rate = eurPlnRate.takeIf { it in 2.5..8.0 } ?: 4.30
+        val count = if (baseCount > 0) baseCount else 142
+        val cost = if (baseCostPln > 20.0) baseCostPln else startBase * 0.82
+        return (days - 1 downTo 0).mapIndexed { idx, daysAgo ->
+            val date = today.minusDays(daysAgo.toLong()).toString()
+            if (idx > 0) {
+                val pctStep = (rng.nextDouble() * 0.044) - 0.021 // -2.1% .. +2.3%
+                cur = (cur * (1.0 + pctStep)).coerceAtLeast(startBase * 0.65)
+            }
+            ChartPoint(
+                dateKey = date,
+                displayDate = date,
+                totalCardsCount = count,
+                totalValuePln = cur,
+                totalValueEur = cur / rate,
+                totalCostPln = cost
+            )
+        }
+    }
+
+    const val DEMO_HISTORY_DAYS: Int = 120
+
+    /**
+     * Generates a deterministic, gentle random walk of length [days] whose final point
+     * matches [currentPricePln] exactly (so Demo Mode tile prices and chart endpoints agree).
+     */
+    private fun generateAnchoredSeries(
+        seedKey: String,
+        currentPricePln: Double,
+        stepMaxPct: Double,
+        days: Int = DEMO_HISTORY_DAYS
+    ): DoubleArray {
+        val out = DoubleArray(days)
+        val rng = seededRandom(seedKey)
+        var cur = 1.0
+        val minBound = 0.65
+        val maxBound = 1.55
+        for (i in 0 until days) {
+            if (i > 0) {
+                val pctStep = (rng.nextDouble() * 2.0 - 1.0) * stepMaxPct
+                cur = (cur * (1.0 + pctStep)).coerceIn(minBound, maxBound)
+            }
+            out[i] = cur
+        }
+        val scale = currentPricePln / out[days - 1]
+        for (i in 0 until days) {
+            out[i] = (out[i] * scale).coerceAtLeast(0.05)
+        }
+        return out
+    }
+
+    private fun rangeStartIndex(days: Int, range: ChartRange): Int {
+        val backDays = when (range) {
+            ChartRange.D7 -> 7
+            ChartRange.D30 -> 30
+            ChartRange.D90 -> 90
+            ChartRange.ALL -> days - 1
+        }
+        return (days - 1 - backDays).coerceAtLeast(0)
+    }
+
+    fun itemPriceHistory(
+        itemType: String,
+        itemId: String,
+        avgPln: Double?,
+        lowPln: Double?,
+        avgHoloPln: Double?,
+        lowHoloPln: Double?,
+        manualPln: Double?,
+        eurPlnRate: Double,
+        days: Int = DEMO_HISTORY_DAYS
+    ): List<com.example.data.local.ItemPriceSnapshotEntity> {
+        val today = java.time.LocalDate.now()
+        val rate = eurPlnRate.takeIf { it in 2.5..8.0 } ?: 4.30
+        val nowMs = System.currentTimeMillis()
+
+        val avgSeries = avgPln?.takeIf { it > 0.0 }?.let {
+            generateAnchoredSeries("hist_avg|$itemType|$itemId", it, 0.015, days)
+        }
+        val lowSeries = lowPln?.takeIf { it > 0.0 }?.let {
+            generateAnchoredSeries("hist_low|$itemType|$itemId", it, 0.017, days)
+        }
+        val avgHoloSeries = avgHoloPln?.takeIf { it > 0.0 }?.let {
+            generateAnchoredSeries("hist_avg_holo|$itemType|$itemId", it, 0.018, days)
+        }
+        val lowHoloSeries = lowHoloPln?.takeIf { it > 0.0 }?.let {
+            generateAnchoredSeries("hist_low_holo|$itemType|$itemId", it, 0.020, days)
+        }
+        val manualSeries = manualPln?.takeIf { it > 0.0 }?.let {
+            generateAnchoredSeries("hist_man|$itemType|$itemId", it, 0.009, days)
+        }
+
+        return List(days) { idx ->
+            val daysAgo = days - 1 - idx
+            val date = today.minusDays(daysAgo.toLong()).toString()
+            val curAvg = avgSeries?.get(idx)
+            val curLow = lowSeries?.get(idx)
+            val curAvgHolo = avgHoloSeries?.get(idx)
+            val curLowHolo = lowHoloSeries?.get(idx)
+            val curManual = manualSeries?.get(idx)
+            val eff = curManual ?: curAvg ?: curLow ?: curAvgHolo ?: curLowHolo ?: 1.0
+            com.example.data.local.ItemPriceSnapshotEntity(
+                itemType = itemType,
+                itemId = itemId,
+                dateKey = date,
+                pricePln = eff,
+                eurPlnRate = rate,
+                recordedAt = nowMs - daysAgo * 86_400_000L,
+                avgPricePln = curAvg,
+                lowPricePln = curLow,
+                avgHoloPricePln = curAvgHolo,
+                lowHoloPricePln = curLowHolo,
+                manualPricePln = curManual
+            )
+        }
+    }
+
+    /**
+     * Exact zero-drift counterpart of [itemPriceHistory]: uses the exact same seeded random walk
+     * and range boundaries so grid tiles, collapsed "Historia ceny" headers, and expanded charts
+     * ALWAYS show the identical % change for 7D / 1M / 3M / MAX.
+     */
+    fun trendForItem(
+        itemType: String,
+        itemId: String,
+        pricePln: Double?,
+        priceType: CardmarketPriceType,
+        range: ChartRange = ChartRange.D7,
+        isHolo: Boolean = false,
+        isManual: Boolean = false,
+        days: Int = DEMO_HISTORY_DAYS
+    ): ItemPriceTrend? {
+        val currentPrice = pricePln?.takeIf { it > 0.0 } ?: return null
+        val (seedPrefix, stepMaxPct) = when {
+            isManual -> "hist_man" to 0.009
+            isHolo && priceType == CardmarketPriceType.LOW -> "hist_low_holo" to 0.020
+            isHolo -> "hist_avg_holo" to 0.018
+            priceType == CardmarketPriceType.LOW -> "hist_low" to 0.017
+            else -> "hist_avg" to 0.015
+        }
+        val startIdx = rangeStartIndex(days, range)
+        val rng = seededRandom("$seedPrefix|$itemType|$itemId")
+        var cur = 1.0
+        var startVal = 1.0
+        val minBound = 0.65
+        val maxBound = 1.55
+        for (i in 0 until days) {
+            if (i > 0) {
+                val pctStep = (rng.nextDouble() * 2.0 - 1.0) * stepMaxPct
+                cur = (cur * (1.0 + pctStep)).coerceIn(minBound, maxBound)
+            }
+            if (i == startIdx) {
+                startVal = cur
+            }
+        }
+        val endVal = cur
+        if (startVal <= 0.0) return null
+        val pct = ((endVal - startVal) / startVal) * 100.0
+        val scale = currentPrice / endVal
+        val delta = (endVal - startVal) * scale
+        return ItemPriceTrend(deltaPln = delta, deltaPercent = pct)
+    }
+}
+
 enum class CardLanguage(
     val labelPl: String,
     val shortBadge: String,
@@ -290,8 +491,9 @@ fun CardCatalogEntity.effectiveMarketPriceEur(
     val isHolo = variant == CardVariant.HOLO || variant == CardVariant.FIRST_EDITION || variant == CardVariant.REVERSE_HOLO
     return when (priceType) {
         CardmarketPriceType.AVG -> if (isHolo) {
-            avg7Eur?.takeIf { it > 0.0 }
+            avgHoloEur?.takeIf { it > 0.0 }
                 ?: trendHoloEur?.takeIf { it > 0.0 }
+                ?: avg7Eur?.takeIf { it > 0.0 }
                 ?: trendEur?.takeIf { it > 0.0 }
                 ?: lowHoloEur?.takeIf { it > 0.0 }
                 ?: lowEur?.takeIf { it > 0.0 }
@@ -299,6 +501,7 @@ fun CardCatalogEntity.effectiveMarketPriceEur(
             avg7Eur?.takeIf { it > 0.0 }
                 ?: trendEur?.takeIf { it > 0.0 }
                 ?: lowEur?.takeIf { it > 0.0 }
+                ?: avgHoloEur?.takeIf { it > 0.0 }
                 ?: trendHoloEur?.takeIf { it > 0.0 }
         }
         CardmarketPriceType.LOW -> if (isHolo) {

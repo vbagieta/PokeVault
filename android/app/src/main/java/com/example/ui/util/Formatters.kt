@@ -8,7 +8,9 @@ import java.util.Locale
 
 object Formatters {
     private val plLocale = Locale.forLanguageTag("pl-PL")
-    private val dateTimeFormat = SimpleDateFormat("dd.MM.yyyy · HH:mm", plLocale)
+    private val dateTimeFormat = ThreadLocal.withInitial {
+        SimpleDateFormat("dd.MM.yyyy · HH:mm", plLocale)
+    }
     private val currencySymbols = DecimalFormatSymbols(plLocale).apply {
         decimalSeparator = ','
         groupingSeparator = ' '
@@ -16,7 +18,7 @@ object Formatters {
 
     fun formatTimestamp(millis: Long): String {
         if (millis <= 0L) return "Brak synchronizacji"
-        return dateTimeFormat.format(Date(millis))
+        return dateTimeFormat.get()!!.format(Date(millis))
     }
 
     private val polishShortMonths = arrayOf(
@@ -59,18 +61,46 @@ object Formatters {
         }.getOrDefault(dateKey)
     }
 
+    private val intFormat = object : ThreadLocal<DecimalFormat>() {
+        override fun initialValue(): DecimalFormat = DecimalFormat("#,##0", currencySymbols)
+    }
+
+    private val decimalFormat = object : ThreadLocal<DecimalFormat>() {
+        override fun initialValue(): DecimalFormat = DecimalFormat("#,##0.00", currencySymbols)
+    }
+
+    private val pct0Format = object : ThreadLocal<DecimalFormat>() {
+        override fun initialValue(): DecimalFormat = DecimalFormat("0", currencySymbols)
+    }
+
+    private val pct1Format = object : ThreadLocal<DecimalFormat>() {
+        override fun initialValue(): DecimalFormat = DecimalFormat("0.0", currencySymbols)
+    }
+
+    private val rate4Format = object : ThreadLocal<DecimalFormat>() {
+        override fun initialValue(): DecimalFormat = DecimalFormat("0.0000", currencySymbols)
+    }
+
+    fun formatInt(value: Int): String = intFormat.get()!!.format(value)
+
+    fun formatLong(value: Long): String = intFormat.get()!!.format(value)
+
+    fun formatRate4Pln(rate: Double): String = "${rate4Format.get()!!.format(rate)} zł"
+
+    fun formatPercentCompact(percent: Double): String {
+        val df = if (kotlin.math.abs(percent) >= 10.0) pct0Format.get()!! else pct1Format.get()!!
+        return "${df.format(percent)}%"
+    }
+
     fun formatPlnNumberOnly(amount: Double): String {
-        val df = DecimalFormat("#,##0.00", currencySymbols)
-        return df.format(amount)
+        return decimalFormat.get()!!.format(amount)
     }
 
     fun formatPln(amount: Double): String {
-        val df = DecimalFormat("#,##0.00", currencySymbols)
-        return "${df.format(amount)} zł"
+        return "${decimalFormat.get()!!.format(amount)} zł"
     }
 
     fun formatEur(amount: Double): String {
-        val df = DecimalFormat("#,##0.00", currencySymbols)
-        return "${df.format(amount)} €"
+        return "${decimalFormat.get()!!.format(amount)} €"
     }
 }

@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.PortfolioSnapshotEntity
 import com.example.data.local.SetEntity
 import com.example.data.remote.RemoteCatalogManager
 import com.example.data.remote.RemoteEraDto
@@ -18,11 +19,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class SettingsUiState(
+    val isLoaded: Boolean = false,
     val summary: PortfolioSummary = PortfolioSummary(),
     val databaseSetsCount: Int = 0,
     val databaseCardsCount: Int = 0,
@@ -39,7 +42,7 @@ data class SettingsUiState(
     val defaultCollectionSealedSort: CollectionSealedSort = CollectionSealedSort.DEFAULT,
     val defaultSetCardsSort: SetCardsSort = SetCardsSort.NUMBER,
     val defaultSetSealedSort: SetSealedSort = SetSealedSort.DEFAULT,
-    val hideUnmappedSealed: Boolean = true,
+    val hideUnmappedSealed: Boolean = false,
     val customSets: List<com.example.data.local.CustomSetEntry> = emptyList(),
     val priceMetricMode: CardmarketPriceType = CardmarketPriceType.AVG,
     val dailyPriceSnapshotsEnabled: Boolean = true,
@@ -52,7 +55,12 @@ data class SettingsUiState(
     val remoteCatalogError: String? = null,
     val downloadingEraId: String? = null,
     val downloadProgress: Float = 0f,
-    val downloadStatusText: String? = null
+    val downloadStatusText: String? = null,
+    val developerModeEnabled: Boolean = false,
+    val defaultGridColumns: Int = 2,
+    val cardTrendRange: com.example.domain.model.ChartRange = com.example.domain.model.ChartRange.D7,
+    val portfolioSnapshots: List<PortfolioSnapshotEntity> = emptyList(),
+    val persistedStates: List<com.example.data.local.PersistedStateEntry> = emptyList()
 )
 
 private data class RemoteCatalogSlice(
@@ -61,7 +69,12 @@ private data class RemoteCatalogSlice(
     val error: String? = null,
     val downloadingEraId: String? = null,
     val downloadProgress: Float = 0f,
-    val downloadStatusText: String? = null
+    val downloadStatusText: String? = null,
+    val developerModeEnabled: Boolean = false,
+    val defaultGridColumns: Int = 2,
+    val cardTrendRange: com.example.domain.model.ChartRange = com.example.domain.model.ChartRange.D7,
+    val portfolioSnapshots: List<PortfolioSnapshotEntity> = emptyList(),
+    val persistedStates: List<com.example.data.local.PersistedStateEntry> = emptyList()
 )
 
 class SettingsViewModel(
@@ -73,6 +86,12 @@ class SettingsViewModel(
     private val busyFlow = MutableStateFlow(false)
     private val remoteSliceFlow = MutableStateFlow(RemoteCatalogSlice())
 
+    init {
+        viewModelScope.launch {
+            repository.removeObsoletePreferences()
+        }
+    }
+
     val uiState: StateFlow<SettingsUiState> = combine(
         repository.observePortfolioSummary(),
         repository.prefsFlow,
@@ -80,7 +99,9 @@ class SettingsViewModel(
         repository.observeDistinctRarities(),
         statusMessageFlow,
         busyFlow,
-        remoteSliceFlow
+        remoteSliceFlow,
+        repository.observePortfolioSnapshots(),
+        repository.observeAllPersistedStates()
     ) { values ->
         val summary = values[0] as PortfolioSummary
         val prefs = values[1] as com.example.data.local.VaultPrefsSnapshot
@@ -91,6 +112,10 @@ class SettingsViewModel(
         val statusMsg = values[4] as String?
         val isBusy = values[5] as Boolean
         val remoteSlice = values[6] as RemoteCatalogSlice
+        @Suppress("UNCHECKED_CAST")
+        val snapshots = values[7] as List<PortfolioSnapshotEntity>
+        @Suppress("UNCHECKED_CAST")
+        val persistedStates = values[8] as List<com.example.data.local.PersistedStateEntry>
 
         val orderedRarities = if (prefs.customRarityOrder.isNotEmpty()) {
             val customIndex = prefs.customRarityOrder.withIndex().associate { it.value.lowercase() to it.index }
@@ -105,6 +130,7 @@ class SettingsViewModel(
         }
 
         SettingsUiState(
+            isLoaded = true,
             summary = summary,
             databaseSetsCount = prefs.databaseSetsCount,
             databaseCardsCount = prefs.databaseCardsCount,
@@ -148,9 +174,16 @@ class SettingsViewModel(
             remoteCatalogError = remoteSlice.error,
             downloadingEraId = remoteSlice.downloadingEraId,
             downloadProgress = remoteSlice.downloadProgress,
-            downloadStatusText = remoteSlice.downloadStatusText
+            downloadStatusText = remoteSlice.downloadStatusText,
+            developerModeEnabled = prefs.developerModeEnabled,
+            defaultGridColumns = prefs.defaultGridColumns,
+            cardTrendRange = runCatching {
+                com.example.domain.model.ChartRange.valueOf(prefs.cardTrendRange)
+            }.getOrDefault(com.example.domain.model.ChartRange.D7),
+            portfolioSnapshots = snapshots.sortedByDescending { it.dateKey },
+            persistedStates = persistedStates
         )
-    }.stateIn(
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = SettingsUiState()
@@ -162,39 +195,16 @@ class SettingsViewModel(
         }
     }
 
-    fun toggleCatalogLanguage(language: CardLanguage) {
+    fun setDefaultGridColumns(columns: Int) {
         viewModelScope.launch {
-            val current = uiState.value.selectedCatalogLanguages
-            val updated = if (language in current) {
-                if (current.size <= 1) return@launch
-                current - language
-            } else {
-                current + language
-            }
-            repository.setEnabledLanguages(updated)
+            repository.setDefaultGridColumns(columns)
         }
     }
 
-    fun toggleHiddenSet(setId: String) {
+    fun setCardTrendRange(range: com.example.domain.model.ChartRange) {
         viewModelScope.launch {
-            val current = uiState.value.hiddenSetIds
-            val updated = if (setId in current) current - setId else current + setId
-            repository.setHiddenSetIds(updated)
+            repository.setCardTrendRange(range)
         }
-    }
-
-    fun clearHiddenSets() {
-        viewModelScope.launch {
-            repository.setHiddenSetIds(emptySet())
-        }
-    }
-
-    fun moveRarity(fromIndex: Int, toIndex: Int) {
-        val current = uiState.value.rarityHierarchy.toMutableList()
-        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
-        val item = current.removeAt(fromIndex)
-        current.add(toIndex, item)
-        saveRarityHierarchy(current)
     }
 
     fun setDefaultCollectionSort(sort: CollectionCardsSort) {
@@ -267,9 +277,31 @@ class SettingsViewModel(
         }
     }
 
-    fun resetRarityHierarchy() {
+    fun exportAllPriceHistory(context: Context, uri: Uri) {
         viewModelScope.launch {
-            repository.setCustomRarityOrder(emptyList())
+            busyFlow.value = true
+            repository.exportAllPriceHistoryToUri(context, uri)
+                .onSuccess { (itemCount, portfolioCount) ->
+                    statusMessageFlow.value = "Wyeksportowano historię cen: ${com.example.ui.util.Formatters.formatInt(itemCount)} wpisów kart/produktów i ${com.example.ui.util.Formatters.formatInt(portfolioCount)} snapshotów kolekcji."
+                }
+                .onFailure { err ->
+                    statusMessageFlow.value = "Błąd eksportu historii cen: ${err.localizedMessage ?: "nieznany błąd"}"
+                }
+            busyFlow.value = false
+        }
+    }
+
+    fun importAllPriceHistory(context: Context, uri: Uri, overwriteExistingPortfolioDays: Boolean) {
+        viewModelScope.launch {
+            busyFlow.value = true
+            repository.importAllPriceHistoryFromUri(context, uri, overwriteExistingPortfolioDays)
+                .onSuccess { stats ->
+                    statusMessageFlow.value = "Zaimportowano ${com.example.ui.util.Formatters.formatInt(stats.importedItemSnapshots)} wpisów cen i wzbogacono główny wykres o ${com.example.ui.util.Formatters.formatInt(stats.updatedPortfolioDays)} dni."
+                }
+                .onFailure { err ->
+                    statusMessageFlow.value = "Błąd importu historii cen: ${err.localizedMessage ?: "nieznany błąd"}"
+                }
+            busyFlow.value = false
         }
     }
 
@@ -285,7 +317,7 @@ class SettingsViewModel(
                 repository.importModuleZip(context, uris.first())
                     .onSuccess { stats ->
                         statusMessageFlow.value =
-                            "Zaimportowano moduł ${stats.moduleId} (${stats.eraLabel}): ${stats.setsCount} setów, ${stats.cardsCount} kart."
+                            "Zaimportowano moduł ${stats.moduleId} (${stats.eraLabel}): ${com.example.ui.util.Formatters.formatInt(stats.setsCount)} setów, ${com.example.ui.util.Formatters.formatInt(stats.cardsCount)} kart."
                     }
                     .onFailure { err ->
                         statusMessageFlow.value = "Błąd importu modułu: ${err.localizedMessage ?: "nieznany błąd"}"
@@ -313,11 +345,11 @@ class SettingsViewModel(
                 }
                 statusMessageFlow.value = when {
                     failureCount == 0 ->
-                        "Zaimportowano $successCount modułów: $totalSets setów, $totalCards kart."
+                        "Zaimportowano ${com.example.ui.util.Formatters.formatInt(successCount)} modułów: ${com.example.ui.util.Formatters.formatInt(totalSets)} setów, ${com.example.ui.util.Formatters.formatInt(totalCards)} kart."
                     successCount == 0 ->
                         "Błąd importu modułów ($failureCount): ${lastError ?: "nieznany błąd"}"
                     else ->
-                        "Zaimportowano $successCount/${uris.size} modułów ($totalSets setów, $totalCards kart). Błędów: $failureCount."
+                        "Zaimportowano ${com.example.ui.util.Formatters.formatInt(successCount)}/${com.example.ui.util.Formatters.formatInt(uris.size)} modułów (${com.example.ui.util.Formatters.formatInt(totalSets)} setów, ${com.example.ui.util.Formatters.formatInt(totalCards)} kart). Błędów: ${com.example.ui.util.Formatters.formatInt(failureCount)}."
                 }
             }
             busyFlow.value = false
@@ -338,7 +370,7 @@ class SettingsViewModel(
             busyFlow.value = true
             repository.importDatabaseZip(context, uri)
                 .onSuccess { stats ->
-                    statusMessageFlow.value = "Zaktualizowano bazę: ${stats.setsCount} setów, ${stats.cardsCount} kart."
+                    statusMessageFlow.value = "Zaktualizowano bazę: ${com.example.ui.util.Formatters.formatInt(stats.setsCount)} setów, ${com.example.ui.util.Formatters.formatInt(stats.cardsCount)} kart."
                 }
                 .onFailure { err ->
                     statusMessageFlow.value = "Błąd importu bazy: ${err.localizedMessage ?: "nieznany błąd"}"
@@ -352,7 +384,7 @@ class SettingsViewModel(
             busyFlow.value = true
             repository.exportBackupToUri(context, uri)
                 .onSuccess { count ->
-                    statusMessageFlow.value = "Wyeksportowano $count pozycji kolekcji do pliku JSON."
+                    statusMessageFlow.value = "Wyeksportowano ${com.example.ui.util.Formatters.formatInt(count)} pozycji kolekcji do pliku JSON."
                 }
                 .onFailure { err ->
                     statusMessageFlow.value = "Błąd eksportu: ${err.localizedMessage ?: "nieznany błąd"}"
@@ -366,11 +398,95 @@ class SettingsViewModel(
             busyFlow.value = true
             repository.importBackupFromUri(context, uri, replaceExisting)
                 .onSuccess { count ->
-                    statusMessageFlow.value = "Zaimportowano $count pozycji z lokalnego backupu JSON."
+                    statusMessageFlow.value = "Zaimportowano ${com.example.ui.util.Formatters.formatInt(count)} pozycji z lokalnego backupu JSON."
                 }
                 .onFailure { err ->
                     statusMessageFlow.value = "Błąd importu: ${err.localizedMessage ?: "nieznany błąd"}"
                 }
+            busyFlow.value = false
+        }
+    }
+
+    fun toggleDeveloperMode() {
+        viewModelScope.launch {
+            val next = !repository.prefsFlow.first().developerModeEnabled
+            repository.setDeveloperModeEnabled(next)
+            statusMessageFlow.value = if (next) {
+                "Tryb dewelopera włączony."
+            } else {
+                "Tryb dewelopera wyłączony."
+            }
+        }
+    }
+
+    fun resetHiddenStates(context: Context) {
+        viewModelScope.launch {
+            busyFlow.value = true
+            repository.resetHiddenStates(context)
+            statusMessageFlow.value = "Ukryte stany i podpowiedzi zostały zresetowane."
+            busyFlow.value = false
+        }
+    }
+
+    fun updatePersistedState(
+        entry: com.example.data.local.PersistedStateEntry,
+        newValue: String,
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.updatePersistedState(
+                store = entry.store,
+                key = entry.key,
+                type = entry.type,
+                rawValue = newValue
+            )
+            res.onFailure { err ->
+                onError(err.localizedMessage ?: "Nieprawidłowa wartość")
+            }
+        }
+    }
+
+    fun resetPersistedState(entry: com.example.data.local.PersistedStateEntry) {
+        viewModelScope.launch {
+            repository.resetPersistedState(
+                store = entry.store,
+                key = entry.key,
+                type = entry.type
+            )
+        }
+    }
+
+    fun resetAllPersistedStates() {
+        viewModelScope.launch {
+            busyFlow.value = true
+            repository.resetAllPersistedStates(keepDeveloperMode = true)
+            statusMessageFlow.value = "Wszystkie stany przywrócono do wartości domyślnych."
+            busyFlow.value = false
+        }
+    }
+
+    fun deleteSnapshot(dateKey: String) {
+        viewModelScope.launch {
+            repository.deleteSnapshot(dateKey)
+            statusMessageFlow.value = "Usunięto snapshot: ${com.example.ui.util.Formatters.formatDateKeyNatural(dateKey)}."
+        }
+    }
+
+    fun clearPriceHistory() {
+        viewModelScope.launch {
+            busyFlow.value = true
+            repository.clearPriceHistory()
+            val syncResult = repository.syncCollectionPricesAndRecordSnapshot(forceAll = true)
+            statusMessageFlow.value = syncResult.fold(
+                onSuccess = {
+                    "Wyczyszczono historię i zapisano świeże ceny na dziś."
+                },
+                onFailure = {
+                    // Fallback: recreate today's snapshot from currently cached prices even when offline
+                    runCatching { repository.recordTodaySnapshot() }
+                    "Wyczyszczono historię i odtworzono wykresy z lokalnych cen (brak synchronizacji online)."
+                }
+            )
             busyFlow.value = false
         }
     }

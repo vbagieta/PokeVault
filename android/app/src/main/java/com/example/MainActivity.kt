@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Box
@@ -144,6 +145,8 @@ private fun PokeVaultUnlockedContent(
     var scannerBackProgress by remember { mutableFloatStateOf(0f) }
     var isRemoteErasOpen by remember { mutableStateOf(false) }
     var remoteErasBackProgress by remember { mutableFloatStateOf(0f) }
+    var isDeveloperStatesOpen by remember { mutableStateOf(false) }
+    var developerStatesBackProgress by remember { mutableFloatStateOf(0f) }
 
     val setsVm: SetsViewModel = viewModel(
         factory = SetsViewModel.Factory(container.repository)
@@ -279,8 +282,8 @@ private fun PokeVaultUnlockedContent(
         isScannerOpen = true
     }
 
-    val isInnerOverlayOpen = isCustomItemEditorOpen || (isSetDetailOpen && currentPage == 1) || isSettingsOpen || isScannerOpen || isRemoteErasOpen
-    val isFullScreenOverlayOpen = isCustomItemEditorOpen || isSettingsOpen || isScannerOpen || isRemoteErasOpen
+    val isInnerOverlayOpen = isCustomItemEditorOpen || (isSetDetailOpen && currentPage == 1) || isSettingsOpen || isScannerOpen || isRemoteErasOpen || isDeveloperStatesOpen
+    val isFullScreenOverlayOpen = isCustomItemEditorOpen || isSettingsOpen || isScannerOpen || isRemoteErasOpen || isDeveloperStatesOpen
 
     // Brief transparent touch shield whenever the keyboard/search closes so back-swipe never taps a random card
     val density = LocalDensity.current
@@ -315,6 +318,25 @@ private fun PokeVaultUnlockedContent(
         }
     }
 
+    var mainLayerCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    val settingsBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
+    var settingsLayerCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    val mainScreenBackdropRef = remember(navBackdrop) {
+        com.example.ui.components.ScreenBackdropRef(
+            layerBackdrop = navBackdrop,
+            rootCoordsProvider = { mainLayerCoords }
+        )
+    }
+    val settingsScreenBackdropRef = remember(settingsBackdrop) {
+        com.example.ui.components.ScreenBackdropRef(
+            layerBackdrop = settingsBackdrop,
+            rootCoordsProvider = { settingsLayerCoords }
+        )
+    }
+
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.example.ui.components.LocalScreenBackdrop provides mainScreenBackdropRef
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -323,10 +345,11 @@ private fun PokeVaultUnlockedContent(
         HorizontalPager(
             state = pagerState,
             beyondViewportPageCount = 2,
-            userScrollEnabled = !isInnerOverlayOpen && !isSearchOpen && !isFilterRowInteracting,
+            userScrollEnabled = false,
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
+                .onGloballyPositioned { mainLayerCoords = it }
                 .layerBackdrop(navBackdrop)
                 .graphicsLayer {
                     when {
@@ -353,6 +376,7 @@ private fun PokeVaultUnlockedContent(
                     resetTrigger = collectionResetTrigger,
                     openAddCustomTrigger = openAddCustomTrigger,
                     externalSearchQuery = collectionSearchQuery,
+                    isScreenVisible = pagerState.currentPage == 0 && !isSettingsOpen && !isDeveloperStatesOpen && !isCustomItemEditorOpen,
                     onScrollCollapsedChanged = { collapsed ->
                         if (pagerState.currentPage == 0) {
                             isBarCollapsed = collapsed
@@ -431,9 +455,6 @@ private fun PokeVaultUnlockedContent(
                 },
                 isCollapsed = isBarCollapsed,
                 onExpandFromCollapse = { isBarCollapsed = false },
-                isSetDetailOpen = isSetDetailOpen,
-                onAddCustomClick = { openAddCustomTrigger++ },
-                onScannerClick = openScanner,
                 isSearchOpen = isSearchOpen,
                 allowSearchFocus = (currentPage == 0 || currentPage == 1) && !isFullScreenOverlayOpen,
                 searchQuery = activeSearchQuery,
@@ -454,8 +475,6 @@ private fun PokeVaultUnlockedContent(
                     if (currentPage == 1) {
                         setsVm.submitSearch()
                     }
-                    focusManager.clearFocus()
-                    keyboardController?.hide()
                 },
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
@@ -500,9 +519,11 @@ private fun PokeVaultUnlockedContent(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .onGloballyPositioned { settingsLayerCoords = it }
+                    .layerBackdrop(settingsBackdrop)
                     .graphicsLayer {
-                        if (isRemoteErasOpen) {
-                            val p = remoteErasBackProgress
+                        if (isRemoteErasOpen || isDeveloperStatesOpen) {
+                            val p = if (isDeveloperStatesOpen) developerStatesBackProgress else remoteErasBackProgress
                             translationX = -((1f - p) * 28.dp.toPx())
                             val scale = 0.96f + (0.04f * p)
                             scaleX = scale
@@ -510,16 +531,22 @@ private fun PokeVaultUnlockedContent(
                         }
                     }
             ) {
-                SettingsScreen(
-                    viewModel = settingsVm,
-                    onBack = {
-                        settingsBackProgress = 0f
-                        isRemoteErasOpen = false
-                        isSettingsOpen = false
-                    },
-                    onOpenRemoteEras = { isRemoteErasOpen = true },
-                    onBackProgressChanged = { settingsBackProgress = it }
-                )
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.example.ui.components.LocalScreenBackdrop provides settingsScreenBackdropRef
+                ) {
+                    SettingsScreen(
+                        viewModel = settingsVm,
+                        onBack = {
+                            settingsBackProgress = 0f
+                            isRemoteErasOpen = false
+                            isDeveloperStatesOpen = false
+                            isSettingsOpen = false
+                        },
+                        onOpenRemoteEras = { isRemoteErasOpen = true },
+                        onOpenDeveloperStates = { isDeveloperStatesOpen = true },
+                        onBackProgressChanged = { settingsBackProgress = it }
+                    )
+                }
             }
 
             if (isRemoteErasOpen) {
@@ -544,6 +571,43 @@ private fun PokeVaultUnlockedContent(
                     onBackProgressChanged = { remoteErasBackProgress = it }
                 )
             }
+
+            if (isDeveloperStatesOpen) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = (1f - developerStatesBackProgress) * 0.35f
+                        }
+                        .background(androidx.compose.ui.graphics.Color.Black)
+                )
+                com.example.ui.screens.DeveloperStatesScreen(
+                    states = settingsState.persistedStates,
+                    portfolioSnapshots = settingsState.portfolioSnapshots,
+                    priceMetricMode = settingsState.priceMetricMode,
+                    defaultGridColumns = settingsState.defaultGridColumns,
+                    cardTrendRange = settingsState.cardTrendRange,
+                    onSelectDefaultGridColumns = { cols -> settingsVm.setDefaultGridColumns(cols) },
+                    onSelectCardTrendRange = { range -> settingsVm.setCardTrendRange(range) },
+                    onDeleteSnapshot = { dateKey -> settingsVm.deleteSnapshot(dateKey) },
+                    onClearPriceHistory = settingsVm::clearPriceHistory,
+                    onExportAllPriceHistory = { ctx, uri -> settingsVm.exportAllPriceHistory(ctx, uri) },
+                    onImportAllPriceHistory = { ctx, uri, overwrite ->
+                        settingsVm.importAllPriceHistory(ctx, uri, overwrite)
+                    },
+                    onUpdateState = { entry, newVal, onErr ->
+                        settingsVm.updatePersistedState(entry, newVal, onErr)
+                    },
+                    onResetState = { entry -> settingsVm.resetPersistedState(entry) },
+                    onResetAll = settingsVm::resetAllPersistedStates,
+                    onBack = {
+                        developerStatesBackProgress = 0f
+                        isDeveloperStatesOpen = false
+                    },
+                    onBackProgressChanged = { developerStatesBackProgress = it }
+                )
+            }
         }
+    }
     }
 }

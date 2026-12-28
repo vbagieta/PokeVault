@@ -40,8 +40,8 @@ class AppContainer(application: Application) {
         collectionDao = database.collectionDao(),
         snapshotDao = database.snapshotDao(),
         sealedProductDao = database.sealedProductDao(),
-        cardVisualHashDao = database.cardVisualHashDao(),
         sealedCollectionDao = database.sealedCollectionDao(),
+        itemPriceSnapshotDao = database.itemPriceSnapshotDao(),
         priceClient = cardmarketPriceClient,
         database = database,
         preferences = preferences,
@@ -75,7 +75,8 @@ class PokeVaultApp : Application(), ImageLoaderFactory {
                     .build()
             }
             .respectCacheHeaders(false)
-            .crossfade(true)
+            .allowRgb565(true)
+            .crossfade(false)
             .build()
     }
 }

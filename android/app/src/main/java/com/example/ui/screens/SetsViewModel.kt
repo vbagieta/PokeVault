@@ -18,6 +18,7 @@ import com.example.domain.model.effectiveUnitPricePln
 import com.example.domain.model.CardVariant
 import com.example.domain.model.GroupedCollectionCard
 import com.example.domain.model.GroupedCollectionSealed
+import com.example.domain.model.ItemPriceTrend
 import com.example.domain.model.cardLanguage
 import com.example.domain.model.cardNumberGroupKey
 import com.example.domain.model.effectiveApiSetId
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -64,6 +66,8 @@ enum class SetCardsSort(val label: String, val shortLabel: String) {
     NUMBER("Numer karty", "Numer"),
     PRICE_DESC("Cena malejąco", "Cena ↓"),
     PRICE_ASC("Cena rosnąco", "Cena ↑"),
+    TREND_DESC("Trend wzrost", "Trend ↑"),
+    TREND_ASC("Trend spadek", "Trend ↓"),
     RARITY_DESC("Rzadkość malejąco", "Rzadkość ↓"),
     RARITY_ASC("Rzadkość rosnąco", "Rzadkość ↑")
 }
@@ -71,13 +75,17 @@ enum class SetCardsSort(val label: String, val shortLabel: String) {
 enum class SetSealedSort(val label: String, val shortLabel: String) {
     DEFAULT("Domyślnie", "Sortuj"),
     PRICE_DESC("Cena malejąco", "Cena ↓"),
-    PRICE_ASC("Cena rosnąco", "Cena ↑")
+    PRICE_ASC("Cena rosnąco", "Cena ↑"),
+    TREND_DESC("Trend wzrost", "Trend ↑"),
+    TREND_ASC("Trend spadek", "Trend ↓")
 }
 
 enum class CardSearchSort(val label: String, val shortLabel: String) {
     DEFAULT("Domyślnie", "Sortuj"),
     PRICE_DESC("Cena malejąco", "Cena ↓"),
     PRICE_ASC("Cena rosnąco", "Cena ↑"),
+    TREND_DESC("Trend wzrost", "Trend ↑"),
+    TREND_ASC("Trend spadek", "Trend ↓"),
     RARITY_DESC("Rzadkość malejąco", "Rzadkość ↓"),
     RARITY_ASC("Rzadkość rosnąco", "Rzadkość ↑")
 }
@@ -154,7 +162,9 @@ data class SetsUiState(
     val sealedToAdd: SealedProductEntity? = null,
     val editingSealedEntry: SealedCollectionItemEntity? = null,
     val eurPlnRate: Double = 4.30,
-    val priceType: CardmarketPriceType = CardmarketPriceType.AVG
+    val priceType: CardmarketPriceType = CardmarketPriceType.AVG,
+    val priceTrends: Map<String, ItemPriceTrend> = emptyMap(),
+    val defaultGridColumns: Int = 2
 )
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
@@ -248,7 +258,8 @@ class SetsViewModel(
         val editingSealedEntry: SealedCollectionItemEntity?,
         val fallbackInspectedVariants: List<CardCatalogEntity>,
         val cardToAddVariants: List<CardCatalogEntity>,
-        val eurPlnRate: Double
+        val eurPlnRate: Double,
+        val priceTrends: Map<String, ItemPriceTrend>
     )
 
     private val sealedDetailSliceFlow = combine(
@@ -261,7 +272,8 @@ class SetsViewModel(
         editingSealedEntryFlow,
         fallbackInspectedVariantsFlow,
         cardToAddVariantsFlow,
-        repository.prefsFlow.map { it.eurPlnRate }.distinctUntilChanged()
+        repository.prefsFlow.map { it.eurPlnRate }.distinctUntilChanged(),
+        repository.observeItemPriceTrends()
     ) { values ->
         val category = values[0] as SetDetailCategory
         @Suppress("UNCHECKED_CAST")
@@ -278,6 +290,8 @@ class SetsViewModel(
         @Suppress("UNCHECKED_CAST")
         val addVariants = values[8] as List<CardCatalogEntity>
         val eurRate = values[9] as Double
+        @Suppress("UNCHECKED_CAST")
+        val trends = values[10] as Map<String, ItemPriceTrend>
         SealedDetailSlice(
             selectedCategory = category,
             sealedProducts = sealedProducts,
@@ -288,7 +302,8 @@ class SetsViewModel(
             editingSealedEntry = editingSealedEntry,
             fallbackInspectedVariants = fallbackVariants,
             cardToAddVariants = addVariants,
-            eurPlnRate = eurRate
+            eurPlnRate = eurRate,
+            priceTrends = trends
         )
     }
 
@@ -471,6 +486,16 @@ class SetsViewModel(
                 CardSearchSort.PRICE_ASC -> filtered.sortedWith { a, b ->
                     CardSortUtils.compareByPriceAsc(a, b, eurPlnRate, priceType = priceType)
                 }
+                CardSearchSort.TREND_DESC -> filtered.sortedWith { a, b ->
+                    val ta = sealedSlice.priceTrends[ItemPriceTrend.key("card", a.cardId)]
+                    val tb = sealedSlice.priceTrends[ItemPriceTrend.key("card", b.cardId)]
+                    CardSortUtils.compareByTrendDesc(ta, tb) { CardSortUtils.compareByNumber(a, b) }
+                }
+                CardSearchSort.TREND_ASC -> filtered.sortedWith { a, b ->
+                    val ta = sealedSlice.priceTrends[ItemPriceTrend.key("card", a.cardId)]
+                    val tb = sealedSlice.priceTrends[ItemPriceTrend.key("card", b.cardId)]
+                    CardSortUtils.compareByTrendAsc(ta, tb) { CardSortUtils.compareByNumber(a, b) }
+                }
                 CardSearchSort.RARITY_DESC -> filtered.sortedWith { a, b ->
                     CardSortUtils.compareByRarityDesc(a, b, customRarityOrder)
                 }
@@ -534,6 +559,16 @@ class SetsViewModel(
             }
             SetCardsSort.PRICE_ASC -> filteredCards.sortedWith { a, b ->
                 CardSortUtils.compareByPriceAsc(a.card, b.card, eurPlnRate, a.variantCards, b.variantCards, priceType)
+            }
+            SetCardsSort.TREND_DESC -> filteredCards.sortedWith { a, b ->
+                val ta = sealedSlice.priceTrends[ItemPriceTrend.key("card", a.card.cardId)]
+                val tb = sealedSlice.priceTrends[ItemPriceTrend.key("card", b.card.cardId)]
+                CardSortUtils.compareByTrendDesc(ta, tb) { CardSortUtils.compareByNumber(a.card, b.card) }
+            }
+            SetCardsSort.TREND_ASC -> filteredCards.sortedWith { a, b ->
+                val ta = sealedSlice.priceTrends[ItemPriceTrend.key("card", a.card.cardId)]
+                val tb = sealedSlice.priceTrends[ItemPriceTrend.key("card", b.card.cardId)]
+                CardSortUtils.compareByTrendAsc(ta, tb) { CardSortUtils.compareByNumber(a.card, b.card) }
             }
             SetCardsSort.RARITY_ASC -> filteredCards.sortedWith { a, b ->
                 CardSortUtils.compareByRarityAsc(a.card, b.card, customRarityOrder)
@@ -623,6 +658,16 @@ class SetsViewModel(
                     else -> pa.compareTo(pb)
                 }
             }
+            SetSealedSort.TREND_DESC -> filteredSealedProducts.sortedWith { a, b ->
+                val ta = sealedSlice.priceTrends[ItemPriceTrend.key("sealed", a.sealedId)]
+                val tb = sealedSlice.priceTrends[ItemPriceTrend.key("sealed", b.sealedId)]
+                CardSortUtils.compareByTrendDesc(ta, tb) { a.name.compareTo(b.name, ignoreCase = true) }
+            }
+            SetSealedSort.TREND_ASC -> filteredSealedProducts.sortedWith { a, b ->
+                val ta = sealedSlice.priceTrends[ItemPriceTrend.key("sealed", a.sealedId)]
+                val tb = sealedSlice.priceTrends[ItemPriceTrend.key("sealed", b.sealedId)]
+                CardSortUtils.compareByTrendAsc(ta, tb) { a.name.compareTo(b.name, ignoreCase = true) }
+            }
         }
 
         SetsUiState(
@@ -665,9 +710,11 @@ class SetsViewModel(
             sealedToAdd = sealedSlice.sealedToAdd,
             editingSealedEntry = sealedSlice.editingSealedEntry,
             eurPlnRate = sealedSlice.eurPlnRate,
-            priceType = priceType
+            priceType = priceType,
+            priceTrends = sealedSlice.priceTrends,
+            defaultGridColumns = prefs.defaultGridColumns
         )
-    }.stateIn(
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = SetsUiState()
@@ -681,6 +728,12 @@ class SetsViewModel(
 
     fun setSetListSort(sort: SetListSort) {
         setListSortFlow.value = sort
+    }
+
+    fun setDefaultGridColumns(columns: Int) {
+        viewModelScope.launch {
+            repository.setDefaultGridColumns(columns)
+        }
     }
 
     fun setCardSearchSort(sort: CardSearchSort) {
@@ -860,7 +913,7 @@ class SetsViewModel(
             )
             cardToAddFlow.value = null
             if (setsQueryFlow.value.isNotBlank() && selectedSetIdFlow.value == null) {
-                searchStatusBannerFlow.value = "Dodano ${card.name} (${variant.labelPl}) ×$quantity do kolekcji."
+                searchStatusBannerFlow.value = "Dodano ${card.name} (${variant.labelPl}) ×${com.example.ui.util.Formatters.formatInt(quantity)} do kolekcji."
             }
         }
     }
@@ -911,7 +964,7 @@ class SetsViewModel(
             )
             sealedToAddFlow.value = null
             if (setsQueryFlow.value.isNotBlank() && selectedSetIdFlow.value == null) {
-                searchStatusBannerFlow.value = "Dodano produkt: ${sealed.name} ×$quantity do kolekcji."
+                searchStatusBannerFlow.value = "Dodano produkt: ${sealed.name} ×${com.example.ui.util.Formatters.formatInt(quantity)} do kolekcji."
             }
         }
     }

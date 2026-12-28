@@ -382,83 +382,38 @@ class PokeVaultCoreUnitTest {
         )
 
         val catalog = listOf(bulbasaur, pikachuJp, charizard)
-        val hashes = listOf(
-            com.example.data.local.CardVisualHashEntity("ME01-001", "en", 0x1111111111111111L, 0x1111111111111111L, 0x0F0F0F0F0F0F0F0FL),
-            com.example.data.local.CardVisualHashEntity("SP-214", "ja", 0x2222222222222222L, 0x2222222222222222L, 0x3333333333333333L),
-            com.example.data.local.CardVisualHashEntity("ME01-006", "en", -1L, -1L, -1L)
-        )
 
-        // 1. OCR confusion O01/I32 + name + matching visual hash -> confident single match
-        val res1 = com.example.scanner.CardScannerMatcher.match(
-            rawBottomText = "O01/I32",
-            rawTopText = "BASIC Bulbasaur HP 70",
-            fingerprint = com.example.scanner.VisualFingerprint(0x1111111111111111L, 0x1111111111111111L, 0x0F0F0F0F0F0F0F0FL),
-            catalogCards = catalog,
-            visualHashes = hashes
+        // 1. OCR confusion O01/I32 -> exact single match on 001/132
+        val res1 = com.example.scanner.CardScannerMatcher.matchByNumber(
+            rawText = "O01/I32",
+            catalogCards = catalog
         )
         assertTrue(res1.isConfidentSingleMatch)
-        assertEquals("ME01-001", res1.topMatches.first().card.cardId)
+        assertEquals("ME01-001", res1.matches.first().card.cardId)
 
-        // 2. JP card with garbled Latin name but clear 214/S-P number -> matches JP card
-        val res2 = com.example.scanner.CardScannerMatcher.match(
-            rawBottomText = "214/S-P",
-            rawTopText = "???",
-            fingerprint = com.example.scanner.VisualFingerprint(0x2222222222222222L, 0x2222222222222222L, 0x3333333333333333L),
-            catalogCards = catalog,
-            visualHashes = hashes
+        // 2. JP promo number 214/S-P -> matches JP card regardless of language
+        val res2 = com.example.scanner.CardScannerMatcher.matchByNumber(
+            rawText = "214/S-P",
+            catalogCards = catalog
         )
-        assertEquals("SP-214", res2.topMatches.first().card.cardId)
+        assertTrue(res2.isConfidentSingleMatch)
+        assertEquals("SP-214", res2.matches.first().card.cardId)
 
-        // 3. Empty OCR -> exact visual dHash fallback still finds Charizard
-        val res3 = com.example.scanner.CardScannerMatcher.match(
-            rawBottomText = "",
-            rawTopText = "",
-            fingerprint = com.example.scanner.VisualFingerprint(-1L, -1L, -1L),
-            catalogCards = catalog,
-            visualHashes = hashes
+        // 3. Random non-number text -> must return NO matches!
+        val res3 = com.example.scanner.CardScannerMatcher.matchByNumber(
+            rawText = "living room chair",
+            catalogCards = catalog
         )
-        assertEquals("ME01-006", res3.topMatches.first().card.cardId)
+        assertTrue(res3.matches.isEmpty())
 
-        // 4. Random non-card photo (no OCR + unrelated hash) -> must return NO matches!
-        val res4 = com.example.scanner.CardScannerMatcher.match(
-            rawBottomText = "living room chair",
-            rawTopText = "table lamp",
-            fingerprint = com.example.scanner.VisualFingerprint(0x00FF00FF00FF00FFL, 0x0F0F0000FFFF0000L, 0x123456789ABCDEF0L),
-            catalogCards = catalog,
-            visualHashes = hashes
-        )
-        assertTrue(res4.topMatches.isEmpty())
-
-        // 5. Stage 1 / Stage 2 / Basic / Evolves from headers must be skipped to find real Pokémon name
-        val stageCandidates = com.example.scanner.CardScannerMatcher.extractNameCandidates(
-            "STAGE 2\nEvolves from Charmeleon\nCharizard ex HP 330"
-        )
-        assertEquals(listOf("Charizard ex"), stageCandidates)
-
-        val basicCandidates = com.example.scanner.CardScannerMatcher.extractNameCandidates(
-            "BASIC\nBulbasaur 70 HP\nSTAGE I HP120 Pikachu"
-        )
-        assertTrue(basicCandidates.containsAll(listOf("Bulbasaur", "Pikachu")))
-
-        // 6. Real card where OCR reads Pokémon name cleanly even if number & visual hash miss -> still matches!
-        val resNameOnly = com.example.scanner.CardScannerMatcher.match(
-            rawBottomText = "",
-            rawTopText = "STAGE 2\nCharizard ex HP 330",
-            fingerprint = null,
-            catalogCards = catalog,
-            visualHashes = emptyList()
-        )
-        assertTrue(resNameOnly.topMatches.isNotEmpty())
-        assertEquals("ME01-006", resNameOnly.topMatches.first().card.cardId)
-
-        // 7. SWSHXXX and standalone promo number (049) parsing & matching
+        // 4. SWSH284, standalone 049 across EN/JP/promo cards -> returns ALL cards with that number!
         val swshPromo = CardCatalogEntity(
-            cardId = "SWSHP-203",
+            cardId = "SWSHP-284",
             setId = "SWSHP",
             setName = "SWSH Black Star Promos",
-            localId = "SWSH203",
+            localId = "SWSH284",
             setCardCount = 0,
-            displayNumber = "SWSH203",
+            displayNumber = "SWSH284",
             name = "Eevee V",
             rarity = "Promo",
             imageUrl = null,
@@ -476,27 +431,6 @@ class PokeVaultCoreUnitTest {
             imageUrl = null,
             language = "en"
         )
-        val promoCatalog = catalog + listOf(swshPromo, barePromo)
-
-        val resSwsh = com.example.scanner.CardScannerMatcher.match(
-            rawBottomText = "SWSH 2O3",
-            rawTopText = "",
-            fingerprint = null,
-            catalogCards = promoCatalog,
-            visualHashes = emptyList()
-        )
-        assertEquals("SWSHP-203", resSwsh.topMatches.first().card.cardId)
-
-        val resBarePromo = com.example.scanner.CardScannerMatcher.match(
-            rawBottomText = "©2024 Pokémon  049",
-            rawTopText = "BASIC Snorlax HP 150",
-            fingerprint = null,
-            catalogCards = promoCatalog,
-            visualHashes = emptyList()
-        )
-        assertEquals("WOTC-049", resBarePromo.topMatches.first().card.cardId)
-
-        // 8. Prefixed promo in DB ("SVP 049") when OCR only catches bare "049" (stamp missed) + multi-line name
         val svpPromo = CardCatalogEntity(
             cardId = "SVP-049",
             setId = "SVP",
@@ -509,14 +443,182 @@ class PokeVaultCoreUnitTest {
             imageUrl = null,
             language = "en"
         )
-        val resSvpBare = com.example.scanner.CardScannerMatcher.match(
-            rawBottomText = "©2025 Pokémon 049",
-            rawTopText = "STAGE 2\nMega\nGardevoir ex HP 310",
-            fingerprint = null,
-            catalogCards = promoCatalog + svpPromo,
-            visualHashes = emptyList()
+        val jp049 = CardCatalogEntity(
+            cardId = "SV8-049",
+            setId = "SV8",
+            setName = "Super Electric Breaker",
+            localId = "049",
+            setCardCount = 106,
+            displayNumber = "049/106",
+            name = "Pikachu ex",
+            rarity = "RR",
+            imageUrl = null,
+            language = "ja"
         )
-        assertEquals("SVP-049", resSvpBare.topMatches.first().card.cardId)
+        val promoCatalog = catalog + listOf(swshPromo, barePromo, svpPromo, jp049)
+
+        val resSwsh = com.example.scanner.CardScannerMatcher.matchByNumber(
+            rawText = "SWSH 284",
+            catalogCards = promoCatalog
+        )
+        assertTrue(resSwsh.isConfidentSingleMatch)
+        assertEquals("SWSHP-284", resSwsh.matches.first().card.cardId)
+
+        val resAll049 = com.example.scanner.CardScannerMatcher.matchByNumber(
+            rawText = "©2025 Pokémon 049",
+            catalogCards = promoCatalog
+        )
+        assertEquals(3, resAll049.matches.size)
+        assertEquals(
+            setOf("WOTC-049", "SVP-049", "SV8-049"),
+            resAll049.matches.map { it.card.cardId }.toSet()
+        )
+
+        // 5. Black Star Promo star symbol narrows results strictly to promo cards
+        val resPromoOnly = com.example.scanner.CardScannerMatcher.matchByNumber(
+            rawText = "★ 049\nIllus. Ken Sugimori\n(c) Pokemon 2025",
+            catalogCards = promoCatalog
+        )
+        assertTrue(resPromoOnly.isPromoDetected)
+        assertEquals(setOf("WOTC-049", "SVP-049"), resPromoOnly.matches.map { it.card.cardId }.toSet())
+
+        // 6. Japanese rarity (AR / RR) narrows results to Japanese cards
+        val resJpAr = com.example.scanner.CardScannerMatcher.matchByNumber(
+            rawText = "049/106 AR\nIllus. 2024\n©Pokémon",
+            catalogCards = promoCatalog
+        )
+        assertEquals("AR", resJpAr.detectedJpRarity)
+        assertTrue(resJpAr.isConfidentSingleMatch)
+        assertEquals("SV8-049", resJpAr.matches.first().card.cardId)
+
+        // 7. Set code ("MEG EN", "m2a", "JTG EN") boosts matching set card to #1
+        val megCard = CardCatalogEntity(
+            cardId = "MEG-012",
+            setId = "MEG",
+            setName = "Mega Evolution",
+            localId = "012",
+            setCardCount = 180,
+            displayNumber = "012/180",
+            name = "Charizard ex",
+            rarity = "RR",
+            imageUrl = null,
+            language = "en"
+        )
+        val other012 = CardCatalogEntity(
+            cardId = "AAA-012",
+            setId = "AAA",
+            setName = "Alpha Set",
+            localId = "012",
+            setCardCount = 180,
+            displayNumber = "012/180",
+            name = "Bulbasaur",
+            rarity = "Common",
+            imageUrl = null,
+            language = "en"
+        )
+        val resSetBoost = com.example.scanner.CardScannerMatcher.matchByNumber(
+            rawText = "MEG EN 012/180\nIllus. Arita\n(c) Pokemon",
+            catalogCards = listOf(other012, megCard)
+        )
+        assertEquals("MEG", resSetBoost.detectedSetCode)
+        assertEquals(com.example.scanner.DetectedCardLanguage.EN, resSetBoost.detectedLanguage)
+        assertEquals("MEG-012", resSetBoost.matches.first().card.cardId)
+
+        // 8. "EN" next to set tag (including digit-leading tag like "30C EN") immediately filters out Japanese cards,
+        //    and "30C" is recognized as a set tag (NOT mistaken for card number 30!)
+        val en30c = CardCatalogEntity(
+            cardId = "30C-049",
+            setId = "30C",
+            setName = "30th Collection",
+            localId = "049",
+            setCardCount = 106,
+            displayNumber = "049/106",
+            name = "Pikachu",
+            rarity = "Rare",
+            imageUrl = null,
+            language = "en"
+        )
+        val jpM2a = CardCatalogEntity(
+            cardId = "M2A-049",
+            setId = "m2a",
+            setName = "Mega Pack JP",
+            localId = "049",
+            setCardCount = 106,
+            displayNumber = "049/106",
+            name = "Pikachu JP",
+            rarity = "RR",
+            imageUrl = null,
+            language = "ja"
+        )
+        val mixedLangPool = listOf(en30c, jpM2a, jp049)
+
+        val res30cEn = com.example.scanner.CardScannerMatcher.matchByNumber(
+            rawText = "G 30C EN 049/106",
+            catalogCards = mixedLangPool
+        )
+        assertEquals("049/106", res30cEn.detectedNumber)
+        assertEquals("30C", res30cEn.detectedSetCode)
+        assertEquals(com.example.scanner.DetectedCardLanguage.EN, res30cEn.detectedLanguage)
+        assertEquals(listOf("30C-049"), res30cEn.matches.map { it.card.cardId })
+
+        // 9. Japanese set tag "m2a" or Japanese rarity "RR" / "SAR" filters out English cards and ranks m2a #1
+        val resJpM2a = com.example.scanner.CardScannerMatcher.matchByNumber(
+            rawText = "H m2a 049/106 RR",
+            catalogCards = mixedLangPool
+        )
+        assertEquals("M2A", resJpM2a.detectedSetCode)
+        assertEquals("RR", resJpM2a.detectedJpRarity)
+        assertEquals(com.example.scanner.DetectedCardLanguage.JA, resJpM2a.detectedLanguage)
+        assertTrue(resJpM2a.matches.none { it.card.language == "en" })
+        assertEquals("M2A-049", resJpM2a.matches.first().card.cardId)
+
+        // 10. Curved Black Star Promo OCR fragment ("ROMO" / visual star) filters strictly to promo cards
+        val resCurvedPromo = com.example.scanner.CardScannerMatcher.matchByNumber(
+            rawText = "SVP EN 049 ROMO",
+            catalogCards = promoCatalog + en30c
+        )
+        assertTrue(resCurvedPromo.isPromoDetected)
+        assertEquals(com.example.scanner.DetectedCardLanguage.EN, resCurvedPromo.detectedLanguage)
+        assertTrue(resCurvedPromo.matches.all { it.card.cardId in setOf("SVP-049", "WOTC-049") })
+        assertEquals("SVP-049", resCurvedPromo.matches.first().card.cardId)
+
+        // 11. Real-world OCR edge cases found by scanning SCRAPnMAP sets:
+        //     - Glued split-badge EN ("PFLENI", "IM26EN", "MEPEN")
+        //     - Glued 4th-digit rarity dot on denominator ("001/1920" -> "001/192")
+        //     - 7-digit merged slash on gold Hyper Rare ("2184162" -> "218/162")
+        //     - Glued JP rarity + DB full-name rarity mapping ("205/16S2SAR" -> "205/165" + "Special Art Rare")
+        //     - Alternate art trailing letter ("055a/111") & JP dot-promo ("OO'/SV.P" -> "001/SV-P")
+        val pflCard = CardCatalogEntity("ME02-095", "ME02", "Phantasmal Flames", "095", 94, "095/094", "Gengar", "Illustration Rare", imageUrl = null, language = "en")
+        val rclCard = CardCatalogEntity("SWSH02-001", "SWSH02", "Rebel Clash", "001", 192, "001/192", "Caterpie", "Common", imageUrl = null, language = "en")
+        val tefGold = CardCatalogEntity("SV05-218", "SV05", "Temporal Forces", "218", 162, "218/162", "Iron Crown ex", "Hyper Rare", imageUrl = null, language = "en")
+        val sv2aCommon = CardCatalogEntity("SV2A-205-C", "SV2A", "151", "205", 165, "205/165", "Mew ex", "Super Rare", imageUrl = null, language = "ja")
+        val sv2aSar = CardCatalogEntity("SV2A-205-SAR", "SV2A", "151", "205", 165, "205/165", "Mew ex SAR", "Special Art Rare", imageUrl = null, language = "ja")
+        val altArt = CardCatalogEntity("SMAA-055A", "SMAA", "Alternate Art Promos", "055a", 111, "055a/111", "Zeraora GX", "Promo", imageUrl = null, language = "en")
+        val svpJp = CardCatalogEntity("SVPJP-001", "SVP_JP", "Promo Cards", "001", 0, "001/SV-P", "Pikachu", "Promo", imageUrl = null, language = "ja")
+        val realEdgePool = listOf(pflCard, rclCard, tefGold, sv2aCommon, sv2aSar, altArt, svpJp)
+
+        val resGluedEn = com.example.scanner.CardScannerMatcher.matchByNumber("D PFLENI 095/094", realEdgePool)
+        assertEquals("PFL", resGluedEn.detectedSetCode)
+        assertEquals(com.example.scanner.DetectedCardLanguage.EN, resGluedEn.detectedLanguage)
+        assertEquals("ME02-095", resGluedEn.matches.first().card.cardId)
+
+        val resGluedDot = com.example.scanner.CardScannerMatcher.matchByNumber("D 001/1920", realEdgePool)
+        assertEquals("SWSH02-001", resGluedDot.matches.first().card.cardId)
+
+        val resMerged7 = com.example.scanner.CardScannerMatcher.matchByNumber("aki CG Works 2184162", realEdgePool)
+        assertEquals("SV05-218", resMerged7.matches.first().card.cardId)
+
+        val resGluedSar = com.example.scanner.CardScannerMatcher.matchByNumber("205/16S2SAR", realEdgePool)
+        assertEquals("SAR", resGluedSar.detectedJpRarity)
+        assertEquals("SV2A-205-SAR", resGluedSar.matches.first().card.cardId)
+
+        val resAltA = com.example.scanner.CardScannerMatcher.matchByNumber("055a/111", realEdgePool)
+        assertEquals("SMAA-055A", resAltA.matches.first().card.cardId)
+
+        val resDotSvP = com.example.scanner.CardScannerMatcher.matchByNumber("OO'/SV.P", realEdgePool)
+        assertTrue(resDotSvP.isPromoDetected)
+        assertEquals(com.example.scanner.DetectedCardLanguage.JA, resDotSvP.detectedLanguage)
+        assertEquals("SVPJP-001", resDotSvP.matches.first().card.cardId)
     }
 
     @Test
@@ -560,5 +662,115 @@ class PokeVaultCoreUnitTest {
         assertEquals("The Glory of Team Rocket", resolved.sets.first().name)
         assertEquals("SV_JP_SV10__SV10-001", resolved.cards.first().cardId)
         assertEquals("SV_JP_SV10", resolved.cards.first().setId)
+    }
+
+    @Test
+    fun detectBlackStarPromoVisual_detectsSmallLowContrastPromoStarAndRejectsRectPill() {
+        val w = 440
+        val h = 140
+        // 1. Synthetic small, soft/low-contrast 5-point Black Star Promo on a card strip (star height ~34px = 24% of strip)
+        val promoLuma = IntArray(w * h) { 210 }
+        val cx = 310f
+        val cy = 74f
+        val rOut = 18f
+        val rIn = 7.5f
+        val vx = FloatArray(10)
+        val vy = FloatArray(10)
+        for (i in 0 until 10) {
+            val ang = -kotlin.math.PI / 2.0 + i * (kotlin.math.PI / 5.0)
+            val r = if (i % 2 == 0) rOut else rIn
+            vx[i] = (cx + r * kotlin.math.cos(ang)).toFloat()
+            vy[i] = (cy + r * kotlin.math.sin(ang)).toFloat()
+        }
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                var inside = false
+                var j = 9
+                for (i in 0 until 10) {
+                    if ((vy[i] > y) != (vy[j] > y)) {
+                        val xInt = vx[i] + (y - vy[i]) * (vx[j] - vx[i]) / (vy[j] - vy[i])
+                        if (x < xInt) inside = !inside
+                    }
+                    j = i
+                }
+                if (inside) {
+                    promoLuma[y * w + x] = 45
+                }
+            }
+        }
+        // Subtle blurred grey "PROMO" arch inside star (simulating small card where white letters lose contrast)
+        for (y in (cy - 4).toInt()..(cy + 5).toInt()) {
+            for (x in (cx - 8).toInt()..(cx + 8).toInt()) {
+                val dx = x - cx
+                val dy = y - (cy + 5f)
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+                if (kotlin.math.abs(dist - 9f) <= 2.5f && dy < 0f) {
+                    promoLuma[y * w + x] = 130
+                }
+            }
+        }
+        assertTrue(
+            com.example.scanner.ScannerPhotoProcessor.detectBlackStarPromoVisual(promoLuma, w, h)
+        )
+
+        // 2. Solid black rectangular set pill "[PFL EN]" should NOT trigger Black Star Promo
+        val pillLuma = IntArray(w * h) { 225 }
+        for (y in 45..95) {
+            for (x in 40..170) {
+                pillLuma[y * w + x] = 25
+            }
+        }
+        assertFalse(
+            com.example.scanner.ScannerPhotoProcessor.detectBlackStarPromoVisual(pillLuma, w, h)
+        )
+    }
+
+    @Test
+    fun cardScannerMatcher_strictSetFilter_3vs8Recovery_andSameCardVariantsAutoOpen() {
+        val m2aCard = CardCatalogEntity("M2A-083", "m2a", "MEGA Dream ex", "083", 193, "083/193", "Gengar", "Rare", imageUrl = null, language = "ja")
+        val otherSetSameNum = CardCatalogEntity("SV10-083", "SV10", "Other JP Set", "083", 193, "083/193", "Pikachu", "Rare", imageUrl = null, language = "ja")
+        val otherSet198 = CardCatalogEntity("SV01-083", "SV01", "Scarlet & Violet", "083", 198, "083/198", "Magnemite", "Common", imageUrl = null, language = "en")
+
+        // 1. Detected set code "m2a" filters strictly to ONLY cards from set m2a
+        val resStrictSet = com.example.scanner.CardScannerMatcher.matchByNumber(
+            rawText = "m2a 083/193",
+            catalogCards = listOf(otherSetSameNum, m2aCard, otherSet198)
+        )
+        assertEquals("M2A", resStrictSet.detectedSetCode)
+        assertEquals(listOf("M2A-083"), resStrictSet.matches.map { it.card.cardId })
+        assertTrue(resStrictSet.isConfidentSingleMatch)
+
+        // 2. 3 <-> 8 OCR confusion recovery ("083/198" read on m2a card "083/193") still resolves ONLY M2A-083
+        val resThreeEight = com.example.scanner.CardScannerMatcher.matchByNumber(
+            rawText = "m2a 083/198",
+            catalogCards = listOf(otherSet198, m2aCard)
+        )
+        assertEquals(listOf("M2A-083"), resThreeEight.matches.map { it.card.cardId })
+        assertTrue(resThreeEight.isConfidentSingleMatch)
+
+        // 3. Multiple print variants of the exact same card in the same set (e.g. Ascended Heroes) set isConfidentSingleMatch = true
+        val ascNormal = CardCatalogEntity("MEAH-042", "MEAH", "Ascended Heroes", "042", 217, "042/217", "Pikachu", "Common", imageUrl = null, language = "en")
+        val ascPokeBall = CardCatalogEntity("MEAH-042-PB", "MEAH", "Ascended Heroes", "042", 217, "042/217", "Pikachu (Poke Ball)", "Common", imageUrl = null, language = "en")
+        val ascMasterBall = CardCatalogEntity("MEAH-042-MB", "MEAH", "Ascended Heroes", "042", 217, "042/217", "Pikachu (Master Ball)", "Common", imageUrl = null, language = "en")
+        val resVariants = com.example.scanner.CardScannerMatcher.matchByNumber(
+            rawText = "ASC EN 042/217",
+            catalogCards = listOf(ascNormal, ascPokeBall, ascMasterBall, otherSet198)
+        )
+        assertEquals(3, resVariants.matches.size)
+        assertTrue(resVariants.isConfidentSingleMatch)
+    }
+
+    @Test
+    fun cardSortUtils_trendSortingOrdersGainersFirstAndNullsLast() {
+        val gain = com.example.domain.model.ItemPriceTrend(deltaPln = 15.0, deltaPercent = 25.0)
+        val smallGain = com.example.domain.model.ItemPriceTrend(deltaPln = 2.0, deltaPercent = 5.0)
+        val loss = com.example.domain.model.ItemPriceTrend(deltaPln = -10.0, deltaPercent = -20.0)
+        val items = listOf(loss, null, smallGain, gain)
+
+        val desc = items.sortedWith { a, b -> com.example.ui.util.CardSortUtils.compareByTrendDesc(a, b) }
+        assertEquals(listOf(gain, smallGain, loss, null), desc)
+
+        val asc = items.sortedWith { a, b -> com.example.ui.util.CardSortUtils.compareByTrendAsc(a, b) }
+        assertEquals(listOf(loss, smallGain, gain, null), asc)
     }
 }

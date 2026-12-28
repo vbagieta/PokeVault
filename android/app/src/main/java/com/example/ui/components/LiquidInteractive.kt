@@ -25,6 +25,8 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.fastCoerceIn
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -47,6 +49,7 @@ internal class LiquidDampedDragAnimation(
 ) {
     private val valueAnimationSpec = spring(1f, 1000f, visibilityThreshold)
     private val velocityAnimationSpec = spring(0.5f, 300f, visibilityThreshold * 10f)
+    private val velocityResetAnimationSpec = spring(0.75f, 520f, visibilityThreshold * 10f)
     private val pressProgressAnimationSpec = spring(1f, 1000f, 0.001f)
     private val scaleXAnimationSpec = spring(0.6f, 250f, 0.001f)
     private val scaleYAnimationSpec = spring(0.7f, 250f, 0.001f)
@@ -59,6 +62,7 @@ internal class LiquidDampedDragAnimation(
 
     private val mutatorMutex = MutatorMutex()
     private val velocityTracker = VelocityTracker()
+    private var velocityDecayJob: Job? = null
 
     var lastPointerPosition: Offset = Offset.Zero
         private set
@@ -154,33 +158,39 @@ internal class LiquidDampedDragAnimation(
     }
 
     fun animateToValue(newValue: Float) {
+        velocityDecayJob?.cancel()
+        velocityDecayJob = null
         animationScope.launch {
             mutatorMutex.mutate {
                 press()
                 val target = newValue.coerceIn(valueRange)
-                launch { valueAnimation.animateTo(target, valueAnimationSpec) }
-                if (velocity != 0f) {
-                    launch { velocityAnimation.animateTo(0f, velocityAnimationSpec) }
-                }
+                valueAnimation.animateTo(target, valueAnimationSpec) { updateVelocity() }
+                velocityAnimation.animateTo(0f, velocityResetAnimationSpec)
                 release()
             }
         }
     }
 
     fun settleToValue(newValue: Float) {
+        velocityDecayJob?.cancel()
+        velocityDecayJob = null
         val target = newValue.coerceIn(valueRange)
         animationScope.launch {
             mutatorMutex.mutate {
                 launch { valueAnimation.animateTo(target, valueAnimationSpec) }
-                if (velocity != 0f) {
-                    launch { velocityAnimation.animateTo(0f, velocityAnimationSpec) }
-                }
+                launch { velocityAnimation.animateTo(0f, velocityResetAnimationSpec) }
             }
         }
     }
 
     private fun updateVelocity() {
-        updateVelocityFor(value)
+        velocityTracker.addPosition(
+            SystemClock.uptimeMillis(),
+            Offset(value, 0f)
+        )
+        val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.001f)
+        val targetVelocity = velocityTracker.calculateVelocity().x / span
+        animationScope.launch { velocityAnimation.animateTo(targetVelocity, velocityAnimationSpec) }
     }
 
     private fun updateVelocityFor(currentValue: Float) {
@@ -190,8 +200,12 @@ internal class LiquidDampedDragAnimation(
         )
         val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.001f)
         val targetVelocity = velocityTracker.calculateVelocity().x / span
-        animationScope.launch {
-            velocityAnimation.animateTo(targetVelocity, velocityAnimationSpec)
+        velocityDecayJob?.cancel()
+        animationScope.launch { velocityAnimation.animateTo(targetVelocity, velocityAnimationSpec) }
+        velocityDecayJob = animationScope.launch {
+            // Allow full bouncy stretch while moving; if finger stops for 85ms (e.g. held at edge), reset cleanly.
+            delay(85L)
+            velocityAnimation.animateTo(0f, velocityResetAnimationSpec)
         }
     }
 }

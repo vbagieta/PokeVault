@@ -16,6 +16,7 @@ import com.example.domain.model.CardmarketPriceType
 import com.example.domain.model.CardVariant
 import com.example.domain.model.GroupedCollectionCard
 import com.example.domain.model.GroupedCollectionSealed
+import com.example.domain.model.ItemPriceTrend
 import com.example.domain.model.PortfolioSummary
 import com.example.domain.model.cardLanguage
 import com.example.domain.model.effectiveUnitPricePln
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -63,6 +65,8 @@ enum class CollectionCardsSort(val label: String, val shortLabel: String) {
     DEFAULT("Ostatnio dodane", "Ostatnie"),
     PRICE_DESC("Cena malejąco", "Cena ↓"),
     PRICE_ASC("Cena rosnąco", "Cena ↑"),
+    TREND_DESC("Trend wzrost", "Trend ↑"),
+    TREND_ASC("Trend spadek", "Trend ↓"),
     RARITY_DESC("Rzadkość malejąco", "Rzadkość ↓"),
     RARITY_ASC("Rzadkość rosnąco", "Rzadkość ↑"),
     NUMBER("Numer karty", "Numer")
@@ -71,7 +75,9 @@ enum class CollectionCardsSort(val label: String, val shortLabel: String) {
 enum class CollectionSealedSort(val label: String, val shortLabel: String) {
     DEFAULT("Ostatnio dodane", "Ostatnie"),
     PRICE_DESC("Cena malejąco", "Cena ↓"),
-    PRICE_ASC("Cena rosnąco", "Cena ↑")
+    PRICE_ASC("Cena rosnąco", "Cena ↑"),
+    TREND_DESC("Trend wzrost", "Trend ↑"),
+    TREND_ASC("Trend spadek", "Trend ↓")
 }
 
 data class CollectionUiState(
@@ -101,7 +107,11 @@ data class CollectionUiState(
     val hasDatabaseData: Boolean = false,
     val isLoaded: Boolean = false,
     val customSets: List<com.example.data.local.CustomSetEntry> = emptyList(),
-    val priceType: CardmarketPriceType = CardmarketPriceType.AVG
+    val priceType: CardmarketPriceType = CardmarketPriceType.AVG,
+    val priceTrends: Map<String, ItemPriceTrend> = emptyMap(),
+    val alternativeCollectionView: Boolean = false,
+    val hideCardNumberInCollection: Boolean = true,
+    val defaultGridColumns: Int = 2
 ) {
     val hasAnyCards: Boolean get() = allCards.isNotEmpty() || allSealedItems.isNotEmpty()
     val hasBothCardsAndSealed: Boolean get() = allCards.isNotEmpty() && allSealedItems.isNotEmpty()
@@ -132,7 +142,8 @@ class CollectionViewModel(
         val sealedToAdd: SealedProductEntity?,
         val editingSealedEntry: SealedCollectionItemEntity?,
         val isSearchVisible: Boolean,
-        val searchQuery: String
+        val searchQuery: String,
+        val priceTrends: Map<String, ItemPriceTrend>
     )
 
     private val sealedSliceFlow = combine(
@@ -142,7 +153,8 @@ class CollectionViewModel(
         sealedToAddFlow,
         editingSealedEntryFlow,
         searchVisibleFlow,
-        searchQueryFlow
+        searchQueryFlow,
+        repository.observeItemPriceTrends()
     ) { values ->
         val tab = values[0] as CollectionContentTab
         @Suppress("UNCHECKED_CAST")
@@ -152,6 +164,8 @@ class CollectionViewModel(
         val editSealed = values[4] as SealedCollectionItemEntity?
         val isSearchVisible = values[5] as Boolean
         val searchQuery = values[6] as String
+        @Suppress("UNCHECKED_CAST")
+        val trends = values[7] as Map<String, ItemPriceTrend>
         SealedCollectionSlice(
             selectedTab = tab,
             allSealed = allSealed,
@@ -159,7 +173,8 @@ class CollectionViewModel(
             sealedToAdd = addSealed,
             editingSealedEntry = editSealed,
             isSearchVisible = isSearchVisible,
-            searchQuery = searchQuery
+            searchQuery = searchQuery,
+            priceTrends = trends
         )
     }
 
@@ -205,7 +220,13 @@ class CollectionViewModel(
         val sealedSort = manualSealedSort ?: defaultSealedSort
         val sealedSlice = values[11] as SealedCollectionSlice
 
-        val presentLanguagesSet = if (sealedSlice.selectedTab == CollectionContentTab.SEALED) {
+        val effectiveTab = when {
+            allCards.isEmpty() && sealedSlice.allSealed.isNotEmpty() -> CollectionContentTab.SEALED
+            sealedSlice.allSealed.isEmpty() -> CollectionContentTab.CARDS
+            else -> sealedSlice.selectedTab
+        }
+
+        val presentLanguagesSet = if (effectiveTab == CollectionContentTab.SEALED) {
             sealedSlice.allSealed.mapTo(mutableSetOf()) { it.sealed.cardLanguage() }
         } else {
             allCards.mapTo(mutableSetOf()) { it.card.cardLanguage() }
@@ -236,7 +257,8 @@ class CollectionViewModel(
             query = sealedSlice.searchQuery,
             eurPlnRate = summary.eurPlnRate,
             customRarityOrder = prefs.customRarityOrder,
-            priceType = priceType
+            priceType = priceType,
+            priceTrends = sealedSlice.priceTrends
         )
 
         val cleanQuery = sealedSlice.searchQuery.trim().lowercase()
@@ -278,12 +300,16 @@ class CollectionViewModel(
                     else -> pa.compareTo(pb)
                 }
             }
-        }
-
-        val effectiveTab = when {
-            allCards.isEmpty() && sealedSlice.allSealed.isNotEmpty() -> CollectionContentTab.SEALED
-            sealedSlice.allSealed.isEmpty() -> CollectionContentTab.CARDS
-            else -> sealedSlice.selectedTab
+            CollectionSealedSort.TREND_DESC -> filteredSealed.sortedWith { a, b ->
+                val ta = sealedSlice.priceTrends[ItemPriceTrend.key("sealed", a.sealed.sealedId)]
+                val tb = sealedSlice.priceTrends[ItemPriceTrend.key("sealed", b.sealed.sealedId)]
+                CardSortUtils.compareByTrendDesc(ta, tb) { a.sealed.name.compareTo(b.sealed.name, ignoreCase = true) }
+            }
+            CollectionSealedSort.TREND_ASC -> filteredSealed.sortedWith { a, b ->
+                val ta = sealedSlice.priceTrends[ItemPriceTrend.key("sealed", a.sealed.sealedId)]
+                val tb = sealedSlice.priceTrends[ItemPriceTrend.key("sealed", b.sealed.sealedId)]
+                CardSortUtils.compareByTrendAsc(ta, tb) { a.sealed.name.compareTo(b.sealed.name, ignoreCase = true) }
+            }
         }
 
         CollectionUiState(
@@ -313,9 +339,13 @@ class CollectionViewModel(
             hasDatabaseData = prefs.databaseImported || prefs.installedModules.isNotEmpty(),
             isLoaded = true,
             customSets = prefs.customSets,
-            priceType = priceType
+            priceType = priceType,
+            priceTrends = sealedSlice.priceTrends,
+            alternativeCollectionView = prefs.alternativeCollectionView,
+            hideCardNumberInCollection = prefs.hideCardNumberInCollection,
+            defaultGridColumns = prefs.defaultGridColumns
         )
-    }.stateIn(
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = CollectionUiState()
@@ -341,11 +371,9 @@ class CollectionViewModel(
         sealedSortFlow.value = sort
     }
 
-    fun toggleSearch() {
-        val next = !searchVisibleFlow.value
-        searchVisibleFlow.value = next
-        if (!next) {
-            searchQueryFlow.value = ""
+    fun setDefaultGridColumns(columns: Int) {
+        viewModelScope.launch {
+            repository.setDefaultGridColumns(columns)
         }
     }
 
@@ -684,7 +712,8 @@ internal fun applyCollectionFilterAndSort(
     query: String = "",
     eurPlnRate: Double = 4.30,
     customRarityOrder: List<String> = emptyList(),
-    priceType: CardmarketPriceType = CardmarketPriceType.AVG
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG,
+    priceTrends: Map<String, ItemPriceTrend> = emptyMap()
 ): List<GroupedCollectionCard> {
     val cleanQuery = query.trim().lowercase()
     val filtered = cards.filter { grouped ->
@@ -716,6 +745,16 @@ internal fun applyCollectionFilterAndSort(
         }
         CollectionCardsSort.PRICE_ASC -> filtered.sortedWith { a, b ->
             CardSortUtils.compareByPriceAsc(a.card, b.card, eurPlnRate, priceType = priceType)
+        }
+        CollectionCardsSort.TREND_DESC -> filtered.sortedWith { a, b ->
+            val ta = priceTrends[ItemPriceTrend.key("card", a.card.cardId)]
+            val tb = priceTrends[ItemPriceTrend.key("card", b.card.cardId)]
+            CardSortUtils.compareByTrendDesc(ta, tb) { CardSortUtils.compareByNumber(a.card, b.card) }
+        }
+        CollectionCardsSort.TREND_ASC -> filtered.sortedWith { a, b ->
+            val ta = priceTrends[ItemPriceTrend.key("card", a.card.cardId)]
+            val tb = priceTrends[ItemPriceTrend.key("card", b.card.cardId)]
+            CardSortUtils.compareByTrendAsc(ta, tb) { CardSortUtils.compareByNumber(a.card, b.card) }
         }
         CollectionCardsSort.NUMBER -> filtered.sortedWith { a, b ->
             CardSortUtils.compareByNumber(a.card, b.card)

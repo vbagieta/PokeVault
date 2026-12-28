@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -69,6 +70,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,6 +128,7 @@ import com.example.ui.theme.VaultSurfaceHighest
 import com.example.ui.util.Formatters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -209,8 +212,29 @@ fun SetCardDetailSheet(
             }
         }
         CompositionLocalProvider(LocalOverscrollFactory provides null) {
-            val scrollGuard = rememberBottomSheetScrollGuard()
             val scrollState = rememberScrollState()
+            val sheetScope = rememberCoroutineScope()
+            var isQuickDismissing by remember { mutableStateOf(false) }
+            val scrollGuard = rememberBottomSheetScrollGuard(
+                scrollState = scrollState,
+                onQuickDismiss = {
+                    if (!isQuickDismissing) {
+                        isQuickDismissing = true
+                        sheetScope.launch {
+                            try {
+                                // Let M3 finish dispatching its synchronous onPostFling settle()
+                                // so it does not cancel sheetState.hide() and pop out abruptly.
+                                androidx.compose.runtime.withFrameNanos { }
+                                sheetState.hide()
+                                onDismiss()
+                            } catch (e: CancellationException) {
+                                isQuickDismissing = false
+                                throw e
+                            }
+                        }
+                    }
+                }
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -226,45 +250,47 @@ fun SetCardDetailSheet(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.Bottom
             ) {
-                CardArtwork(
-                    card = activeCard,
-                    highRes = true,
-                    modifier = Modifier.width(114.dp)
-                )
+                val cardLangBadge = activeCard.cardLanguage().shortBadge
+                Box(modifier = Modifier.width(114.dp)) {
+                    CardArtwork(
+                        card = activeCard,
+                        highRes = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!cardLangBadge.isNullOrBlank()) {
+                        ArtworkPillBadge(
+                            text = cardLangBadge,
+                            backgroundColor = ObsidianBg.copy(alpha = 0.68f),
+                            contentColor = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(6.dp)
+                        )
+                    }
+                }
 
+                val hasDisplaySetName = activeCard.setName.isNotBlank() &&
+                    !activeCard.setName.equals("Custom", ignoreCase = true)
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .height(160.dp),
+                        .heightIn(min = 160.dp),
                     verticalArrangement = Arrangement.Bottom
                 ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .padding(bottom = 10.dp)
-                    ) {
-                        Text(
-                            text = activeCard.name,
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontSize = 19.sp,
-                                lineHeight = 22.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = TextPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = activeCard.setName,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = activeCard.name,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 19.sp,
+                            lineHeight = 22.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = TextPrimary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    )
 
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -278,10 +304,9 @@ fun SetCardDetailSheet(
                             CardMetaRow(label = "Numer", value = activeCard.displayNumber)
                             HorizontalDivider(color = VaultSeparator, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 5.dp))
                             CardMetaRow(label = "Rzadkość", value = normalizedRarity)
-                            if (showLanguageRow) {
+                            if (hasDisplaySetName) {
                                 HorizontalDivider(color = VaultSeparator, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 5.dp))
-                                val langText = activeCard.cardLanguage().shortBadge
-                                CardMetaRow(label = "Język", value = langText)
+                                CardMetaRow(label = "Set", value = activeCard.setName, maxLines = Int.MAX_VALUE)
                             }
                         }
                     }
@@ -416,13 +441,6 @@ fun SetCardDetailSheet(
                                     .height(38.dp)
                                     .testTag("card_override_price_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = null,
-                                    tint = TextPrimary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = if (isManualOverride) "Zmień cenę" else "Nadpisz cenę",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
@@ -446,13 +464,6 @@ fun SetCardDetailSheet(
                                     .weight(1f)
                                     .height(38.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = null,
-                                    tint = TextPrimary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = "Edytuj",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
@@ -465,6 +476,36 @@ fun SetCardDetailSheet(
                     }
                 }
             }
+
+            val isHoloSelected = selectedVariant == CardVariant.HOLO ||
+                selectedVariant == CardVariant.REVERSE_HOLO ||
+                selectedVariant == CardVariant.FIRST_EDITION
+            val cardMarketAvgPln = activeCard.effectiveMarketPriceEur(CardVariant.NORMAL, CardmarketPriceType.AVG)
+                ?.times(eurPlnRate)
+                ?.takeIf { it > 0.0 }
+            val cardMarketLowPln = activeCard.effectiveMarketPriceEur(CardVariant.NORMAL, CardmarketPriceType.LOW)
+                ?.times(eurPlnRate)
+                ?.takeIf { it > 0.0 }
+            val cardMarketAvgHoloPln = (activeCard.avgHoloEur?.takeIf { it > 0.0 } ?: activeCard.trendHoloEur?.takeIf { it > 0.0 })
+                ?.times(eurPlnRate)
+                ?.takeIf { it > 0.0 }
+            val cardMarketLowHoloPln = activeCard.lowHoloEur
+                ?.takeIf { it > 0.0 }
+                ?.times(eurPlnRate)
+                ?.takeIf { it > 0.0 }
+            ItemPriceHistoryDropdown(
+                itemType = "card",
+                itemId = activeCard.cardId,
+                currentPricePln = effectivePln,
+                marketAvgPricePln = cardMarketAvgPln,
+                marketLowPricePln = cardMarketLowPln,
+                marketAvgHoloPricePln = cardMarketAvgHoloPln,
+                marketLowHoloPricePln = cardMarketLowHoloPln,
+                isHoloVariant = isHoloSelected,
+                manualPricePln = activeCard.manualPricePln?.takeIf { it > 0.0 },
+                priceType = priceType,
+                eurPlnRate = eurPlnRate
+            )
 
             // Inline Add / Edit Collection Form (unified inside the same sheet)
             Surface(
@@ -748,7 +789,7 @@ fun SetCardDetailSheet(
                                 )
                                 android.widget.Toast.makeText(
                                     context,
-                                    "Zapisano zmiany (×$quantity)",
+                                    "Zapisano zmiany (×${Formatters.formatInt(quantity)})",
                                     android.widget.Toast.LENGTH_SHORT
                                 ).show()
                                 editingEntry = null
@@ -764,7 +805,7 @@ fun SetCardDetailSheet(
                                 )
                                 android.widget.Toast.makeText(
                                     context,
-                                    "Dodano do kolekcji (×$quantity)",
+                                    "Dodano do kolekcji (×${Formatters.formatInt(quantity)})",
                                     android.widget.Toast.LENGTH_SHORT
                                 ).show()
                                 quantity = 1
@@ -800,7 +841,7 @@ fun SetCardDetailSheet(
                 HorizontalDivider(color = VaultBorder)
 
                 Text(
-                    text = "Twoje egzemplarze (${ownedGroup.totalQuantity})",
+                    text = "Twoje egzemplarze (${Formatters.formatInt(ownedGroup.totalQuantity)})",
                     style = MaterialTheme.typography.titleSmall,
                     color = TextPrimary
                 )
@@ -819,7 +860,7 @@ fun SetCardDetailSheet(
                             append(entryPrintLabel)
                             append(" · ")
                         }
-                        append("${variant.labelPl} · ${entry.condition} · ×${entry.quantity}")
+                        append("${variant.labelPl} · ${entry.condition} · ×${Formatters.formatInt(entry.quantity)}")
                     }
                     val isBeingEdited = editingEntry?.id == entry.id
                     val enterEditMode: () -> Unit = {
@@ -935,7 +976,7 @@ fun SetCardDetailSheet(
             },
             text = {
                 Text(
-                    text = "Usunąć ${pendingVariant.labelPl} · ${pending.condition} · ×${pending.quantity} z kolekcji?",
+                    text = "Usunąć ${pendingVariant.labelPl} · ${pending.condition} · ×${Formatters.formatInt(pending.quantity)} z kolekcji?",
                     style = MaterialTheme.typography.bodyMedium.merge(TabularNumberStyle),
                     color = TextSecondary
                 )
@@ -1009,11 +1050,74 @@ private fun InlineOptionChip(
 }
 
 @Composable
+internal fun TitleWithLanguageTag(
+    title: String,
+    languageBadge: String,
+    style: androidx.compose.ui.text.TextStyle,
+    maxLines: Int = 2,
+    modifier: Modifier = Modifier
+) {
+    val inlineId = "lang_tag"
+    val annotated = androidx.compose.ui.text.buildAnnotatedString {
+        append(title)
+        append(" ")
+        appendInlineContent(inlineId, "[$languageBadge]")
+    }
+    val inlineContent = mapOf(
+        inlineId to androidx.compose.foundation.text.InlineTextContent(
+            placeholder = androidx.compose.ui.text.Placeholder(
+                width = 30.sp,
+                height = 17.sp,
+                placeholderVerticalAlign = androidx.compose.ui.text.PlaceholderVerticalAlign.TextCenter
+            )
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(start = 2.dp)
+                        .graphicsLayer { translationY = 1.dp.toPx() }
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = languageBadge,
+                        style = TabularNumberStyle.copy(
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 11.sp
+                        ),
+                        color = TextPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+    )
+    Text(
+        text = annotated,
+        inlineContent = inlineContent,
+        style = style,
+        color = TextPrimary,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+    )
+}
+
+@Composable
 private fun CardMetaRow(label: String, value: String, maxLines: Int = 1) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = if (maxLines > 1) Alignment.Top else Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
@@ -1030,7 +1134,7 @@ private fun CardMetaRow(label: String, value: String, maxLines: Int = 1) {
             color = TextPrimary,
             textAlign = TextAlign.End,
             maxLines = maxLines,
-            overflow = TextOverflow.Ellipsis,
+            overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
     }
@@ -1091,8 +1195,29 @@ fun SetSealedDetailSheet(
             }
         }
         CompositionLocalProvider(LocalOverscrollFactory provides null) {
-            val scrollGuard = rememberBottomSheetScrollGuard()
             val scrollState = rememberScrollState()
+            val sheetScope = rememberCoroutineScope()
+            var isQuickDismissing by remember { mutableStateOf(false) }
+            val scrollGuard = rememberBottomSheetScrollGuard(
+                scrollState = scrollState,
+                onQuickDismiss = {
+                    if (!isQuickDismissing) {
+                        isQuickDismissing = true
+                        sheetScope.launch {
+                            try {
+                                // Let M3 finish dispatching its synchronous onPostFling settle()
+                                // so it does not cancel sheetState.hide() and pop out abruptly.
+                                androidx.compose.runtime.withFrameNanos { }
+                                sheetState.hide()
+                                onDismiss()
+                            } catch (e: CancellationException) {
+                                isQuickDismissing = false
+                                throw e
+                            }
+                        }
+                    }
+                }
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1108,47 +1233,48 @@ fun SetSealedDetailSheet(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.Bottom
             ) {
-                SealedArtwork(
-                    sealed = sealed,
-                    modifier = Modifier.width(114.dp)
-                )
+                val sealedLangBadge = sealed.cardLanguage().shortBadge
+                Box(modifier = Modifier.width(114.dp)) {
+                    SealedArtwork(
+                        sealed = sealed,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!sealedLangBadge.isNullOrBlank()) {
+                        ArtworkPillBadge(
+                            text = sealedLangBadge,
+                            backgroundColor = ObsidianBg.copy(alpha = 0.68f),
+                            contentColor = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(6.dp)
+                        )
+                    }
+                }
 
-                val showSealedCode = !sealed.sealedId.startsWith("custom_sealed_") && !sealed.setCode.equals("CUSTOM", ignoreCase = true)
+                val hasDisplaySetName = sealed.setName.isNotBlank() &&
+                    !sealed.setName.equals("Custom", ignoreCase = true)
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .height(114.dp),
+                        .heightIn(min = 114.dp),
                     verticalArrangement = Arrangement.Bottom
                 ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .padding(bottom = 10.dp)
-                    ) {
-                        Text(
-                            text = sealed.name,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 17.sp,
-                                lineHeight = 21.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = TextPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = sealed.setName,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = sealed.name,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            lineHeight = 21.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = TextPrimary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    )
 
-                    if (showSealedCode || showLanguageRow) {
+                    if (hasDisplaySetName) {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = VaultSurface,
@@ -1158,18 +1284,7 @@ fun SetSealedDetailSheet(
                                 modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
                                 verticalArrangement = Arrangement.spacedBy(0.dp)
                             ) {
-                                if (showSealedCode) {
-                                    CardMetaRow(label = "Kod setu", value = sealed.setCode)
-                                }
-                                if (showSealedCode && showLanguageRow) {
-                                    HorizontalDivider(color = VaultSeparator, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 5.dp))
-                                }
-                                if (showLanguageRow) {
-                                    CardMetaRow(
-                                        label = "Język",
-                                        value = sealed.cardLanguage().shortBadge
-                                    )
-                                }
+                                CardMetaRow(label = "Set", value = sealed.setName, maxLines = Int.MAX_VALUE)
                             }
                         }
                     }
@@ -1270,13 +1385,6 @@ fun SetSealedDetailSheet(
                                     .height(38.dp)
                                     .testTag("sealed_override_price_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = null,
-                                    tint = TextPrimary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = if (isManualOverride) "Zmień cenę" else "Nadpisz cenę",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
@@ -1300,13 +1408,6 @@ fun SetSealedDetailSheet(
                                     .weight(1f)
                                     .height(38.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = null,
-                                    tint = TextPrimary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = "Edytuj",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
@@ -1319,6 +1420,23 @@ fun SetSealedDetailSheet(
                     }
                 }
             }
+
+            val sealedMarketAvgPln = sealed.effectiveMarketPriceEur(CardmarketPriceType.AVG)
+                ?.times(eurPlnRate)
+                ?.takeIf { it > 0.0 }
+            val sealedMarketLowPln = sealed.effectiveMarketPriceEur(CardmarketPriceType.LOW)
+                ?.times(eurPlnRate)
+                ?.takeIf { it > 0.0 }
+            ItemPriceHistoryDropdown(
+                itemType = "sealed",
+                itemId = sealed.sealedId,
+                currentPricePln = effectivePln,
+                marketAvgPricePln = sealedMarketAvgPln,
+                marketLowPricePln = sealedMarketLowPln,
+                manualPricePln = sealed.manualPricePln?.takeIf { it > 0.0 },
+                priceType = priceType,
+                eurPlnRate = eurPlnRate
+            )
 
             // Inline Add / Edit Sealed Form
             Surface(
@@ -1356,23 +1474,6 @@ fun SetSealedDetailSheet(
                                         purchasePriceInput = ""
                                     }
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        CardCondition.entries.forEach { condition ->
-                            InlineOptionChip(
-                                label = condition.label,
-                                selected = selectedCondition == condition,
-                                onClick = { selectedCondition = condition },
-                                fillMaxWidth = true,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("sealed_condition_chip_${condition.name.lowercase()}")
                             )
                         }
                     }
@@ -1469,7 +1570,7 @@ fun SetSealedDetailSheet(
                                 onConfirmEdit(currentEdit.id, selectedCondition, quantity, parsedPrice)
                                 android.widget.Toast.makeText(
                                     context,
-                                    "Zapisano zmiany (×$quantity)",
+                                    "Zapisano zmiany (×${Formatters.formatInt(quantity)})",
                                     android.widget.Toast.LENGTH_SHORT
                                 ).show()
                                 editingEntry = null
@@ -1479,7 +1580,7 @@ fun SetSealedDetailSheet(
                                 onConfirmAdd(selectedCondition, quantity, parsedPrice)
                                 android.widget.Toast.makeText(
                                     context,
-                                    "Dodano do kolekcji (×$quantity)",
+                                    "Dodano do kolekcji (×${Formatters.formatInt(quantity)})",
                                     android.widget.Toast.LENGTH_SHORT
                                 ).show()
                                 quantity = 1
@@ -1515,7 +1616,7 @@ fun SetSealedDetailSheet(
                 HorizontalDivider(color = VaultBorder)
 
                 Text(
-                    text = "Twoje sztuki (${ownedGroup.totalQuantity})",
+                    text = "Twoje sztuki (${Formatters.formatInt(ownedGroup.totalQuantity)})",
                     style = MaterialTheme.typography.titleSmall,
                     color = TextPrimary
                 )
@@ -1593,7 +1694,7 @@ fun SetSealedDetailSheet(
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Text(
-                                        text = "Produkt · ${entry.condition} · ×${entry.quantity}",
+                                        text = "Produkt · ${entry.condition} · ×${Formatters.formatInt(entry.quantity)}",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = CyanAccent
                                     )
@@ -1633,7 +1734,7 @@ fun SetSealedDetailSheet(
             },
             text = {
                 Text(
-                    text = "Usunąć Produkt · ${pending.condition} · ×${pending.quantity} z kolekcji?",
+                    text = "Usunąć Produkt · ${pending.condition} · ×${Formatters.formatInt(pending.quantity)} z kolekcji?",
                     style = MaterialTheme.typography.bodyMedium.merge(TabularNumberStyle),
                     color = TextSecondary
                 )
@@ -1677,9 +1778,12 @@ private fun rememberSwipeDeleteHintOffset(hasEntries: Boolean): Float {
 
     LaunchedEffect(hasEntries) {
         if (!hasEntries) return@LaunchedEffect
-        val prefs = context.getSharedPreferences("pokevault_hints", android.content.Context.MODE_PRIVATE)
-        if (prefs.getBoolean("swipe_delete_hint_shown", false)) return@LaunchedEffect
-        prefs.edit().putBoolean("swipe_delete_hint_shown", true).apply()
+        val prefs = context.getSharedPreferences(
+            com.example.data.local.VaultHintKeys.PREFS_NAME,
+            android.content.Context.MODE_PRIVATE
+        )
+        if (prefs.getBoolean(com.example.data.local.VaultHintKeys.SWIPE_DELETE_HINT_SHOWN, false)) return@LaunchedEffect
+        prefs.edit().putBoolean(com.example.data.local.VaultHintKeys.SWIPE_DELETE_HINT_SHOWN, true).apply()
 
         val targetPx = -with(density) { 78.dp.toPx() }
         kotlinx.coroutines.delay(450L)
@@ -1738,34 +1842,38 @@ private fun ManualPriceOverrideDialog(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { raw ->
-                        if (raw.all { it.isDigit() || it == '.' || it == ',' }) {
-                            inputText = raw
-                        }
-                    },
-                    label = { Text("Cena za 1 szt.") },
-                    placeholder = { Text("np. 49.99") },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.merge(TabularNumberStyle),
-                    shape = RoundedCornerShape(12.dp),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color.White.copy(alpha = 0.30f),
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedContainerColor = VaultSurfaceHighest,
-                        unfocusedContainerColor = VaultSurfaceHighest,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                        focusedLabelColor = TextSecondary,
-                        unfocusedLabelColor = TextMuted,
-                        cursorColor = TextPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("manual_price_input")
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Cena za 1 szt.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { raw ->
+                            if (raw.all { it.isDigit() || it == '.' || it == ',' }) {
+                                inputText = raw
+                            }
+                        },
+                        placeholder = { Text("np. 49.99", color = TextMuted) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.merge(TabularNumberStyle),
+                        shape = RoundedCornerShape(12.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.White.copy(alpha = 0.30f),
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = VaultSurfaceHighest,
+                            unfocusedContainerColor = VaultSurfaceHighest,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            cursorColor = TextPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("manual_price_input")
+                    )
+                }
             }
         },
         confirmButton = {

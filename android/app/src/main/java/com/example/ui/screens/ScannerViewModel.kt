@@ -11,27 +11,46 @@ import com.example.domain.model.CardCondition
 import com.example.domain.model.CardVariant
 import com.example.domain.model.CardmarketPriceType
 import com.example.domain.model.GroupedCollectionCard
+import com.example.domain.model.cardNumberGroupKey
+import com.example.domain.model.sortedPrintVariants
+import com.example.scanner.DetectedCardLanguage
+import com.example.scanner.ScanMatchResult
+import com.example.scanner.ScannerCardIndex
 import com.example.scanner.ScannerPhotoProcessor
 import com.example.scanner.ScoredCardMatch
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 data class ScannerUiState(
     val isAnalyzing: Boolean = false,
-    val indexingProgress: Pair<Int, Int>? = null,
-    val topMatches: List<ScoredCardMatch> = emptyList(),
+    val matches: List<ScoredCardMatch> = emptyList(),
     val detectedNumber: String? = null,
-    val detectedName: String? = null,
+    val isPromoDetected: Boolean = false,
+    val detectedSetCode: String? = null,
+    val detectedJpRarity: String? = null,
+    val detectedLanguage: DetectedCardLanguage? = null,
     val errorMessage: String? = null,
     val inspectedCard: CardCatalogEntity? = null,
+    val inspectedVariantCards: List<CardCatalogEntity> = emptyList(),
     val inspectedOwnedGroup: GroupedCollectionCard? = null,
     val eurPlnRate: Double = 4.30,
     val priceType: CardmarketPriceType = CardmarketPriceType.AVG,
     val hasCatalogData: Boolean = true
+)
+
+private data class DetectedHintsSlice(
+    val isPromo: Boolean = false,
+    val setCode: String? = null,
+    val jpRarity: String? = null,
+    val language: DetectedCardLanguage? = null
 )
 
 class ScannerViewModel(
@@ -39,67 +58,93 @@ class ScannerViewModel(
 ) : ViewModel() {
 
     private val isAnalyzingFlow = MutableStateFlow(false)
-    private val indexingProgressFlow = MutableStateFlow<Pair<Int, Int>?>(null)
-    private val topMatchesFlow = MutableStateFlow<List<ScoredCardMatch>>(emptyList())
-    private val detectedInfoFlow = MutableStateFlow<Pair<String?, String?>>(null to null)
+    private val matchesFlow = MutableStateFlow<List<ScoredCardMatch>>(emptyList())
+    private val detectedNumberFlow = MutableStateFlow<String?>(null)
+    private val detectedHintsFlow = MutableStateFlow(DetectedHintsSlice())
     private val errorMessageFlow = MutableStateFlow<String?>(null)
     private val inspectedCardFlow = MutableStateFlow<CardCatalogEntity?>(null)
+    private val inspectedVariantsFlow = MutableStateFlow<List<CardCatalogEntity>>(emptyList())
 
+    private val cacheMutex = Mutex()
     @Volatile
-    private var cachedCards: List<CardCatalogEntity>? = null
-    @Volatile
-    private var cachedHashes: List<com.example.data.local.CardVisualHashEntity>? = null
+    private var cachedIndex: ScannerCardIndex? = null
 
     init {
         viewModelScope.launch {
-            repository.ensureVisualHashesIndexed { done, total ->
-                indexingProgressFlow.value = if (done < total) done to total else null
-            }
-            indexingProgressFlow.value = null
-            // Preload catalog & visual hashes into memory for instant scanning
-            cachedCards = repository.getCardsForScanner()
-            cachedHashes = repository.getVisualHashesForScanner()
+            ensureIndexLoaded()
         }
+    }
+
+    private suspend fun ensureIndexLoaded(): ScannerCardIndex = cacheMutex.withLock {
+        cachedIndex?.let { return@withLock it }
+        val allCards = repository.getCardsForScanner()
+        val allSets = repository.getSetsForScanner()
+        withContext(Dispatchers.Default) {
+            ScannerCardIndex(allCards, allSets)
+        }.also { cachedIndex = it }
     }
 
     val uiState: StateFlow<ScannerUiState> = combine(
         isAnalyzingFlow,
-        indexingProgressFlow,
-        topMatchesFlow,
-        detectedInfoFlow,
+        matchesFlow,
+        detectedNumberFlow,
+        detectedHintsFlow,
         errorMessageFlow,
         inspectedCardFlow,
+        inspectedVariantsFlow,
         repository.observeGroupedCollection(),
         repository.prefsFlow
     ) { values ->
         val isAnalyzing = values[0] as Boolean
         @Suppress("UNCHECKED_CAST")
-        val indexingProgress = values[1] as Pair<Int, Int>?
-        @Suppress("UNCHECKED_CAST")
-        val topMatches = values[2] as List<ScoredCardMatch>
-        @Suppress("UNCHECKED_CAST")
-        val detectedInfo = values[3] as Pair<String?, String?>
+        val matches = values[1] as List<ScoredCardMatch>
+        val detectedNumber = values[2] as String?
+        val hints = values[3] as DetectedHintsSlice
         val errorMessage = values[4] as String?
-        val inspectedCard = values[5] as CardCatalogEntity?
+        val inspected = values[5] as CardCatalogEntity?
         @Suppress("UNCHECKED_CAST")
-        val groupedCollection = values[6] as List<GroupedCollectionCard>
-        val prefs = values[7] as com.example.data.local.VaultPrefsSnapshot
+        val inspectedVariantsRaw = values[6] as List<CardCatalogEntity>
+        @Suppress("UNCHECKED_CAST")
+        val grouped = values[7] as List<GroupedCollectionCard>
+        val prefs = values[8] as com.example.data.local.VaultPrefsSnapshot
 
-        val ownedGroup = inspectedCard?.let { card ->
-            groupedCollection.firstOrNull { it.card.cardId == card.cardId }
+        val ownedMap = grouped.associateBy { it.card.cardId }
+        val resolvedVariants = if (inspected != null) {
+            val basePool = if (inspectedVariantsRaw.isNotEmpty()) inspectedVariantsRaw else listOf(inspected)
+            basePool
+                .map { ownedMap[it.cardId]?.card ?: it }
+                .distinctBy { it.cardId }
+                .sortedPrintVariants()
+        } else {
+            emptyList()
+        }
+        val resolvedCard = inspected?.let { target ->
+            resolvedVariants.firstOrNull { it.cardId == target.cardId }
+                ?: ownedMap[target.cardId]?.card
+                ?: target
+        }
+        val resolvedOwnedGroup = resolvedCard?.let { primary ->
+            aggregateOwnedGroup(
+                primaryCard = primary,
+                variantCards = resolvedVariants.ifEmpty { listOf(primary) },
+                ownedGroupByCardId = ownedMap
+            )
         }
         val priceType = runCatching { CardmarketPriceType.valueOf(prefs.priceMetricMode) }
             .getOrDefault(CardmarketPriceType.AVG)
 
         ScannerUiState(
             isAnalyzing = isAnalyzing,
-            indexingProgress = indexingProgress,
-            topMatches = topMatches,
-            detectedNumber = detectedInfo.first,
-            detectedName = detectedInfo.second,
+            matches = matches,
+            detectedNumber = detectedNumber,
+            isPromoDetected = hints.isPromo,
+            detectedSetCode = hints.setCode,
+            detectedJpRarity = hints.jpRarity,
+            detectedLanguage = hints.language,
             errorMessage = errorMessage,
-            inspectedCard = inspectedCard,
-            inspectedOwnedGroup = ownedGroup,
+            inspectedCard = resolvedCard,
+            inspectedVariantCards = resolvedVariants,
+            inspectedOwnedGroup = resolvedOwnedGroup,
             eurPlnRate = prefs.eurPlnRate,
             priceType = priceType,
             hasCatalogData = prefs.databaseCardsCount > 0 || prefs.installedModules.isNotEmpty()
@@ -110,62 +155,138 @@ class ScannerViewModel(
         initialValue = ScannerUiState()
     )
 
-    fun analyzeViewportPhoto(viewportBitmap: Bitmap, frameNormalized: RectF? = null) {
-        if (isAnalyzingFlow.value) return
+    /**
+     * Primary fast path: analyzes a native-resolution corner strip decoded directly from the JPEG via BitmapRegionDecoder.
+     * Ownership of [stripBitmap] is transferred here and recycled in finally.
+     */
+    fun analyzeNativeCornerStrip(stripBitmap: Bitmap) {
+        if (isAnalyzingFlow.value) {
+            stripBitmap.recycle()
+            return
+        }
         viewModelScope.launch {
             isAnalyzingFlow.value = true
-            errorMessageFlow.value = null
-            topMatchesFlow.value = emptyList()
-            detectedInfoFlow.value = null to null
-            var detectedCardBitmap: Bitmap? = null
+            resetResults()
             try {
-                val cards = cachedCards?.takeIf { it.isNotEmpty() } ?: repository.getCardsForScanner().also {
-                    cachedCards = it
-                }
-                if (cards.isEmpty()) {
+                val cardIndex = ensureIndexLoaded()
+                if (cardIndex.catalogCards.isEmpty()) {
                     errorMessageFlow.value = "Brak zaimportowanych kart w bazie. Zaimportuj moduły w Ustawieniach."
                     return@launch
                 }
-                val hashes = cachedHashes ?: repository.getVisualHashesForScanner().also {
-                    cachedHashes = it
-                }
-                detectedCardBitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    ScannerPhotoProcessor.detectAndCropCard(viewportBitmap, frameNormalized)
-                }
-                val result = ScannerPhotoProcessor.analyzeCardBitmap(
-                    cardBitmap = detectedCardBitmap,
-                    catalogCards = cards,
-                    visualHashes = hashes
+                val result = ScannerPhotoProcessor.analyzeNumberStrip(
+                    stripBitmap = stripBitmap,
+                    cardIndex = cardIndex
                 )
-                detectedInfoFlow.value = result.detectedNumber to result.detectedName
-                if (result.topMatches.isEmpty()) {
-                    errorMessageFlow.value = "Nie udało się rozpoznać karty. Spróbuj ponownie przy lepszym świetle."
-                } else if (result.isConfidentSingleMatch) {
-                    inspectedCardFlow.value = result.topMatches.first().card
-                } else {
-                    topMatchesFlow.value = result.topMatches
-                }
+                applyScanResult(result)
             } catch (t: Throwable) {
                 errorMessageFlow.value = "Błąd analizy zdjęcia: ${t.localizedMessage ?: "nieznany błąd"}"
             } finally {
-                detectedCardBitmap?.recycle()
+                stripBitmap.recycle()
                 isAnalyzingFlow.value = false
             }
         }
     }
 
+    /**
+     * Fallback path when CameraX ImageCapture fails and only PreviewView's snapshot bitmap is available.
+     */
+    fun analyzeViewportPhoto(viewportBitmap: Bitmap, frameNormalized: RectF? = null) {
+        if (isAnalyzingFlow.value) return
+        viewModelScope.launch {
+            isAnalyzingFlow.value = true
+            resetResults()
+            var numberStripBitmap: Bitmap? = null
+            try {
+                val cardIndex = ensureIndexLoaded()
+                if (cardIndex.catalogCards.isEmpty()) {
+                    errorMessageFlow.value = "Brak zaimportowanych kart w bazie. Zaimportuj moduły w Ustawieniach."
+                    return@launch
+                }
+                numberStripBitmap = withContext(Dispatchers.Default) {
+                    ScannerPhotoProcessor.cropNumberStrip(viewportBitmap, frameNormalized)
+                }
+                val result = ScannerPhotoProcessor.analyzeNumberStrip(
+                    stripBitmap = numberStripBitmap,
+                    cardIndex = cardIndex
+                )
+                applyScanResult(result)
+            } catch (t: Throwable) {
+                errorMessageFlow.value = "Błąd analizy zdjęcia: ${t.localizedMessage ?: "nieznany błąd"}"
+            } finally {
+                numberStripBitmap?.recycle()
+                isAnalyzingFlow.value = false
+            }
+        }
+    }
+
+    private fun resetResults() {
+        errorMessageFlow.value = null
+        matchesFlow.value = emptyList()
+        detectedNumberFlow.value = null
+        detectedHintsFlow.value = DetectedHintsSlice()
+    }
+
+    private fun findSiblingVariants(card: CardCatalogEntity, extraPool: List<CardCatalogEntity> = emptyList()): List<CardCatalogEntity> {
+        val groupKey = card.cardNumberGroupKey()
+        val fromIndex = cachedIndex?.catalogCards
+            ?.filter { it.setId == card.setId && it.cardNumberGroupKey() == groupKey }
+            .orEmpty()
+        val fromExtra = extraPool.filter { it.setId == card.setId && it.cardNumberGroupKey() == groupKey }
+        return (listOf(card) + fromExtra + fromIndex)
+            .distinctBy { it.cardId }
+            .sortedPrintVariants()
+    }
+
+    private fun applyScanResult(result: ScanMatchResult) {
+        detectedNumberFlow.value = result.detectedNumber
+        detectedHintsFlow.value = DetectedHintsSlice(
+            isPromo = result.isPromoDetected,
+            setCode = result.detectedSetCode,
+            jpRarity = result.detectedJpRarity,
+            language = result.detectedLanguage
+        )
+        if (result.matches.isEmpty()) {
+            errorMessageFlow.value = if (result.detectedNumber != null) {
+                "Nie znaleziono kart dla kodu ${result.detectedNumber}."
+            } else {
+                "Nie odczytano kodu z rogu karty. Zbliż obiektyw do numeru i spróbuj ponownie."
+            }
+            return
+        }
+
+        // Collapse print variants of the same card in the same set (e.g. Ascended Heroes Poké Ball / Master Ball / Normal)
+        val groupedByCard = result.matches.groupBy { it.card.setId to it.card.cardNumberGroupKey() }
+        if (groupedByCard.size == 1 || result.isConfidentSingleMatch) {
+            val firstGroupCards = groupedByCard.values.first().map { it.card }
+            val variants = findSiblingVariants(firstGroupCards.first(), firstGroupCards)
+            inspectedVariantsFlow.value = variants
+            inspectedCardFlow.value = variants.first()
+        } else {
+            // Keep one representative row per unique card (setId + number group) in the picker sheet
+            matchesFlow.value = groupedByCard.values.map { group ->
+                val best = group.maxByOrNull { it.score } ?: group.first()
+                val primary = group.map { it.card }.sortedPrintVariants().first()
+                best.copy(card = primary)
+            }
+        }
+    }
+
     fun selectCandidate(card: CardCatalogEntity) {
-        topMatchesFlow.value = emptyList()
-        inspectedCardFlow.value = card
+        matchesFlow.value = emptyList()
+        val variants = findSiblingVariants(card)
+        inspectedVariantsFlow.value = variants
+        inspectedCardFlow.value = variants.firstOrNull { it.cardId == card.cardId } ?: variants.first()
     }
 
     fun dismissCandidates() {
-        topMatchesFlow.value = emptyList()
-        errorMessageFlow.value = null
+        matchesFlow.value = emptyList()
+        detectedNumberFlow.value = null
+        detectedHintsFlow.value = DetectedHintsSlice()
     }
 
     fun dismissInspectedCard() {
         inspectedCardFlow.value = null
+        inspectedVariantsFlow.value = emptyList()
     }
 
     fun clearError() {
@@ -180,13 +301,7 @@ class ScannerViewModel(
         purchasePricePln: Double
     ) {
         viewModelScope.launch {
-            repository.addCardToCollection(
-                card = card,
-                variant = variant,
-                condition = condition,
-                quantity = quantity,
-                purchasePricePln = purchasePricePln
-            )
+            repository.addCardToCollection(card, variant, condition, quantity, purchasePricePln)
         }
     }
 
@@ -198,13 +313,7 @@ class ScannerViewModel(
         purchasePricePln: Double
     ) {
         viewModelScope.launch {
-            repository.updateCollectionEntry(
-                entryId = entryId,
-                variant = variant,
-                condition = condition,
-                quantity = quantity,
-                purchasePricePln = purchasePricePln
-            )
+            repository.updateCollectionEntry(entryId, variant, condition, quantity, purchasePricePln)
         }
     }
 
@@ -216,9 +325,14 @@ class ScannerViewModel(
 
     fun refreshCardPrice(card: CardCatalogEntity) {
         viewModelScope.launch {
-            val updated = repository.refreshPriceForCard(card, force = true)
-            if (inspectedCardFlow.value?.cardId == updated.cardId) {
-                inspectedCardFlow.value = updated
+            val refreshed = repository.refreshPriceForCard(card, force = true)
+            if (inspectedCardFlow.value?.cardId == refreshed.cardId) {
+                inspectedCardFlow.value = refreshed
+            }
+            if (inspectedVariantsFlow.value.any { it.cardId == refreshed.cardId }) {
+                inspectedVariantsFlow.value = inspectedVariantsFlow.value.map {
+                    if (it.cardId == refreshed.cardId) refreshed else it
+                }
             }
         }
     }
@@ -226,10 +340,6 @@ class ScannerViewModel(
     fun setManualCardPrice(cardId: String, pricePln: Double?) {
         viewModelScope.launch {
             repository.setManualCardPricePln(cardId, pricePln)
-            val current = inspectedCardFlow.value
-            if (current != null && current.cardId == cardId) {
-                inspectedCardFlow.value = current.copy(manualPricePln = pricePln)
-            }
         }
     }
 

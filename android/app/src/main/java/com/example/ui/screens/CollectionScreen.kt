@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
@@ -63,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -111,6 +113,7 @@ import com.example.ui.components.LiquidGlassTintedButton
 import com.example.ui.components.LiquidSegmentedControl
 import com.example.ui.components.SettingsIconButton
 import com.example.ui.components.detectPinchGridColumns
+import com.example.ui.components.horizontalTabSwipeGesture
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.example.ui.components.ReportLazyGridScrollCollapse
@@ -123,8 +126,6 @@ import com.example.ui.components.VaultMenuDivider
 import com.example.ui.components.VaultMenuShape
 import com.example.ui.components.VaultSpringVisibility
 import com.example.ui.components.VaultSurfaceStroke
-import com.example.ui.components.VaultTopHeader
-import com.example.ui.components.amoledTileGradient
 import com.example.ui.theme.AmberNotice
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.LossCoral
@@ -149,6 +150,7 @@ fun CollectionScreen(
     resetTrigger: Int = 0,
     openAddCustomTrigger: Int = 0,
     externalSearchQuery: String = "",
+    isScreenVisible: Boolean = true,
     onScrollCollapsedChanged: (Boolean) -> Unit = {},
     onNavigateToSearch: () -> Unit,
     onNavigateToSettings: () -> Unit,
@@ -180,7 +182,6 @@ fun CollectionScreen(
         }
     }
 
-    val collectionBackdrop = rememberLayerBackdrop()
     val density = LocalDensity.current
     var headerHeightPx by remember { mutableIntStateOf(0) }
     val headerHeightDp = with(density) { headerHeightPx.toDp() }.coerceAtLeast(100.dp)
@@ -203,8 +204,7 @@ fun CollectionScreen(
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .layerBackdrop(collectionBackdrop),
+                .fillMaxSize(),
             contentAlignment = Alignment.TopCenter
         ) {
             Box(
@@ -257,14 +257,22 @@ fun CollectionScreen(
                 }
 
                 val isSealedTab = state.selectedTab == CollectionContentTab.SEALED
-                var cardsGridColumns by rememberSaveable { mutableIntStateOf(3) }
+                var cardsGridColumns by rememberSaveable { mutableIntStateOf(state.defaultGridColumns) }
+                LaunchedEffect(state.defaultGridColumns) {
+                    cardsGridColumns = state.defaultGridColumns
+                }
+                var isFilterPanelTouched by remember { mutableStateOf(false) }
+                var isSegmentedTouched by remember { mutableStateOf(false) }
                 val columnsCount = if (isSealedTab) 2 else cardsGridColumns
-                LaunchedEffect(isSealedTab) {
-                    if (isSealedTab && filtersExpanded) {
+                LaunchedEffect(isSealedTab, state.availableLanguages.size) {
+                    if (isSealedTab && state.availableLanguages.size <= 1 && filtersExpanded) {
                         filtersExpanded = false
                     }
                 }
 
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.example.ui.components.LocalBlockParentTabSwipe provides { isSegmentedTouched = it }
+                ) {
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(columnsCount),
@@ -280,8 +288,21 @@ fun CollectionScreen(
                         .fillMaxSize()
                         .then(
                             if (!isSealedTab) {
-                                Modifier.detectPinchGridColumns(cardsGridColumns) { cardsGridColumns = it }
+                                Modifier.detectPinchGridColumns(cardsGridColumns) { cols ->
+                                    cardsGridColumns = cols
+                                    viewModel.setDefaultGridColumns(cols)
+                                }
                             } else Modifier
+                        )
+                        .horizontalTabSwipeGesture(
+                            enabled = !isFilterPanelTouched && !isSegmentedTouched,
+                            currentIndex = if (isSealedTab) 1 else 0,
+                            itemCount = 2,
+                            onSelectIndex = { idx ->
+                                viewModel.selectTab(
+                                    if (idx == 0) CollectionContentTab.CARDS else CollectionContentTab.SEALED
+                                )
+                            }
                         )
                 ) {
                     // Header sits at the top of the grid so when scrolling down it stays back
@@ -291,8 +312,7 @@ fun CollectionScreen(
                         span = { GridItemSpan(columnsCount) }
                     ) {
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             FloatingLiquidHeader(
                                 backdrop = null,
@@ -326,13 +346,26 @@ fun CollectionScreen(
                                     maxLines = 1,
                                     modifier = Modifier.weight(1f)
                                 )
-                                SettingsIconButton(
-                                    onClick = onNavigateToSettings,
-                                    modifier = Modifier.testTag("settings_button")
-                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    com.example.ui.components.HeaderActionIconButton(
+                                        icon = androidx.compose.material.icons.Icons.Filled.Add,
+                                        contentDescription = "Dodaj własną kartę",
+                                        onClick = { showAddCustomCardSheet = true },
+                                        iconSize = 20.dp,
+                                        modifier = Modifier.testTag("collection_add_custom_button")
+                                    )
+                                    SettingsIconButton(
+                                        onClick = onNavigateToSettings,
+                                        modifier = Modifier.testTag("settings_button")
+                                    )
+                                }
                             }
 
-                            val effectiveExpanded = filtersExpanded && !isSealedTab
+                            val hasSealedFilters = state.availableLanguages.size > 1
+                            val effectiveExpanded = filtersExpanded && (!isSealedTab || hasSealedFilters)
                             val visibleLangFilters = remember(state.availableLanguages) {
                                 buildList {
                                     add(CollectionLanguageFilter.ALL)
@@ -344,11 +377,15 @@ fun CollectionScreen(
                             AnimatedVisibility(
                                 visible = effectiveExpanded,
                                 enter = expandVertically(VaultSpringVisibility) + androidx.compose.animation.fadeIn(tween(160)),
-                                exit = shrinkVertically(VaultSpringVisibility) + androidx.compose.animation.fadeOut(tween(120))
+                                exit = shrinkVertically(tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + androidx.compose.animation.fadeOut(tween(140))
                             ) {
                                 FloatingLiquidPanel(
                                     backdrop = null,
-                                    onTouchActiveChanged = onFilterTouchActiveChanged
+                                    onTouchActiveChanged = { active ->
+                                        isFilterPanelTouched = active
+                                        onFilterTouchActiveChanged(active)
+                                    },
+                                    modifier = Modifier.padding(top = 4.dp)
                                 ) {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         if (state.availableLanguages.size > 1) {
@@ -379,49 +416,36 @@ fun CollectionScreen(
                                                 }
                                             }
                                         }
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(
-                                                text = "Rzadkość",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = TextSecondary
-                                            )
-                                            LazyRow(
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                items(state.availableFilters, key = { it.label }) { filter ->
-                                                    val tagSuffix = when (filter) {
-                                                        is CollectionCardsFilter.All -> "all"
-                                                        is CollectionCardsFilter.Duplicates -> "duplicates"
-                                                        is CollectionCardsFilter.Rarity -> filter.rarityName.lowercase().replace(" ", "_")
+                                        if (!isSealedTab) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(
+                                                    text = "Rzadkość",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = TextSecondary
+                                                )
+                                                LazyRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    items(state.availableFilters, key = { it.label }) { filter ->
+                                                        val tagSuffix = when (filter) {
+                                                            is CollectionCardsFilter.All -> "all"
+                                                            is CollectionCardsFilter.Duplicates -> "duplicates"
+                                                            is CollectionCardsFilter.Rarity -> filter.rarityName.lowercase().replace(" ", "_")
+                                                        }
+                                                        SoftPillChip(
+                                                            label = filter.label,
+                                                            selected = state.cardsFilter == filter,
+                                                            onClick = { viewModel.setCardsFilter(filter) },
+                                                            modifier = Modifier.testTag("collection_cards_filter_$tagSuffix")
+                                                        )
                                                     }
-                                                    SoftPillChip(
-                                                        label = filter.label,
-                                                        selected = state.cardsFilter == filter,
-                                                        onClick = { viewModel.setCardsFilter(filter) },
-                                                        modifier = Modifier.testTag("collection_cards_filter_$tagSuffix")
-                                                    )
                                                 }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    val trimmedSearch = externalSearchQuery.trim()
-                    if (trimmedSearch.isNotEmpty()) {
-                        item(
-                            key = "collection_search_label",
-                            span = { GridItemSpan(columnsCount) }
-                        ) {
-                            Text(
-                                text = "Wyniki wyszukiwania dla: „$trimmedSearch”",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary,
-                                modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
-                            )
                         }
                     }
 
@@ -448,13 +472,29 @@ fun CollectionScreen(
                             val singleActiveLang = state.availableLanguages.singleOrNull()
                             items(
                                 items = state.cards,
-                                key = { it.card.cardId }
+                                key = { it.card.cardId },
+                                contentType = { "collection_card" }
                             ) { grouped ->
+                                val primaryVar = grouped.entries.firstOrNull()?.let {
+                                    runCatching { CardVariant.valueOf(it.item.variant) }.getOrDefault(CardVariant.NORMAL)
+                                } ?: CardVariant.NORMAL
+                                val isPrimaryHolo = primaryVar == CardVariant.HOLO ||
+                                    primaryVar == CardVariant.REVERSE_HOLO ||
+                                    primaryVar == CardVariant.FIRST_EDITION
+                                val resolvedTrend = if (isPrimaryHolo) {
+                                    state.priceTrends[com.example.domain.model.ItemPriceTrend.holoCardKey(grouped.card.cardId)]
+                                        ?: state.priceTrends[com.example.domain.model.ItemPriceTrend.key("card", grouped.card.cardId)]
+                                } else {
+                                    state.priceTrends[com.example.domain.model.ItemPriceTrend.key("card", grouped.card.cardId)]
+                                }
                                 CollectionGridCardItem(
                                     grouped = grouped,
                                     eurPlnRate = state.summary.eurPlnRate,
                                     priceType = state.priceType,
+                                    priceTrend = resolvedTrend,
                                     showLanguageBadge = showMultiLangUi || grouped.card.cardLanguage() != singleActiveLang,
+                                    alternativeLayout = state.alternativeCollectionView,
+                                    hideCardNumber = state.hideCardNumberInCollection,
                                     onClick = { viewModel.selectCard(grouped.card.cardId) }
                                 )
                             }
@@ -481,18 +521,29 @@ fun CollectionScreen(
                             val singleActiveLang = state.availableLanguages.singleOrNull()
                             items(
                                 items = state.sealedItems,
-                                key = { it.sealed.sealedId }
+                                key = { it.sealed.sealedId },
+                                contentType = { "collection_sealed" }
                             ) { groupedSealed ->
                                 CollectionGridSealedItem(
                                     grouped = groupedSealed,
                                     eurPlnRate = state.summary.eurPlnRate,
                                     priceType = state.priceType,
+                                    priceTrend = state.priceTrends[com.example.domain.model.ItemPriceTrend.key("sealed", groupedSealed.sealed.sealedId)],
                                     showLanguageBadge = showMultiLangUi || groupedSealed.sealed.cardLanguage() != singleActiveLang,
+                                    alternativeLayout = state.alternativeCollectionView,
                                     onClick = { viewModel.selectSealed(groupedSealed.sealed.sealedId) }
                                 )
                             }
                         }
                     }
+                }
+                }
+                if (!isSealedTab && state.cards.isNotEmpty()) {
+                    PinchGridHintOverlay(
+                        currentColumns = cardsGridColumns,
+                        isScreenVisible = isScreenVisible,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
                 }
             }
             }
@@ -514,10 +565,22 @@ fun CollectionScreen(
                     maxLines = 1,
                     modifier = Modifier.weight(1f)
                 )
-                SettingsIconButton(
-                    onClick = onNavigateToSettings,
-                    modifier = Modifier.testTag("settings_button")
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    com.example.ui.components.HeaderActionIconButton(
+                        icon = androidx.compose.material.icons.Icons.Filled.Add,
+                        contentDescription = "Dodaj własną kartę",
+                        onClick = { showAddCustomCardSheet = true },
+                        iconSize = 20.dp,
+                        modifier = Modifier.testTag("collection_add_custom_button")
+                    )
+                    SettingsIconButton(
+                        onClick = onNavigateToSettings,
+                        modifier = Modifier.testTag("settings_button")
+                    )
+                }
             }
         }
     }
@@ -608,6 +671,11 @@ fun CollectionScreen(
                 showAddCustomCardSheet = false
                 editingCustomCard = null
                 editingCustomSealed = null
+                if (activeEditCard != null) {
+                    viewModel.selectCard(activeEditCard.cardId)
+                } else if (activeEditSealed != null) {
+                    viewModel.selectSealed(activeEditSealed.sealedId)
+                }
             },
             onNavigateToSettings = onNavigateToSettings,
             onBackProgressChanged = { editorBackProgress = it },
@@ -628,6 +696,7 @@ fun CollectionScreen(
                         language = language,
                         rarity = rarity
                     )
+                    viewModel.selectCard(activeEditCard.cardId)
                 } else {
                     viewModel.addCustomCard(
                         context = context,
@@ -659,6 +728,7 @@ fun CollectionScreen(
                         manualPricePln = manualPrice,
                         language = language
                     )
+                    viewModel.selectSealed(activeEditSealed.sealedId)
                 } else {
                     viewModel.addCustomProduct(
                         context = context,
@@ -698,7 +768,7 @@ private fun CollectionHeaderControls(
 ) {
     val controlShape = CircleShape
     val isSealedTab = selectedTab == CollectionContentTab.SEALED
-    val filtersEnabled = !isSealedTab
+    val filtersEnabled = !isSealedTab || availableLanguages.size > 1
     val effectiveExpanded = filtersExpanded && filtersEnabled
     val summaryLabel = buildString {
         append("Filtry")
@@ -859,290 +929,6 @@ private fun CollectionHeaderControls(
 }
 
 @Composable
-private fun CollectionBarChip(
-    label: String,
-    selected: Boolean,
-    shape: RoundedCornerShape,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-            .clip(shape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Surface(
-            shape = shape,
-            color = if (selected) TextPrimary else VaultSurface,
-            modifier = Modifier.height(38.dp)
-        ) {
-            Box(
-                modifier = Modifier.padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                    ),
-                    color = if (selected) ObsidianBg else TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PortfolioSummaryCard(
-    summary: PortfolioSummary
-) {
-    var isExpanded by rememberSaveable { mutableStateOf(false) }
-    val totalAllItems = summary.totalCopies + summary.sealedCopies
-    val hasCost = summary.hasCostBasis
-    val isProfit = summary.isProfit
-    val isLoss = summary.isLoss
-    val pnl = summary.profitLossPln
-    val pnlPct = summary.profitLossPercent
-    val targetGlowColor = when {
-        isProfit -> ProfitEmerald
-        isLoss -> LossCoral
-        else -> androidx.compose.ui.graphics.Color.White
-    }
-    val hasProfitLossAccent = isProfit || isLoss
-    val animatedGlow by animateColorAsState(
-        targetValue = targetGlowColor,
-        animationSpec = tween(durationMillis = 320),
-        label = "portfolio_tile_glow"
-    )
-    val borderColor = when {
-        isProfit -> ProfitEmerald.copy(alpha = 0.42f)
-        isLoss -> LossCoral.copy(alpha = 0.42f)
-        else -> androidx.compose.ui.graphics.Color.White.copy(alpha = 0.24f)
-    }
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = AmoledBlack,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                indication = null
-            ) { isExpanded = !isExpanded }
-            .testTag("portfolio_summary_card")
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .amoledTileGradient(
-                    glowColor = animatedGlow,
-                    hasAccent = hasProfitLossAccent || totalAllItems > 0
-                )
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.portfolio_collection_label),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
-                            Icon(
-                                imageVector = if (isExpanded) VaultIcons.ExpandLess else VaultIcons.ExpandMore,
-                                contentDescription = if (isExpanded) "Zwiń szczegóły kolekcji" else "Rozwiń szczegóły kolekcji",
-                                tint = TextMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Text(
-                            text = Formatters.formatPln(summary.totalValuePln),
-                            style = MaterialTheme.typography.displaySmall,
-                            color = when {
-                                isProfit -> ProfitEmerald
-                                isLoss -> LossCoral
-                                else -> TextPrimary
-                            },
-                            modifier = Modifier.testTag("portfolio_total_value")
-                        )
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = isExpanded,
-                    enter = expandVertically(),
-                    exit = shrinkVertically()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(top = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (hasCost || isProfit) {
-                            val sign = if (pnl > 0.005) "+" else ""
-                            val pctText = pnlPct?.let {
-                                val pSign = if (it > 0.0) "+" else ""
-                                " ($pSign${String.format(java.util.Locale.US, "%.1f", it)}%)"
-                            }.orEmpty()
-                            val pnlColor = when {
-                                isProfit -> ProfitEmerald
-                                isLoss -> LossCoral
-                                else -> TextPrimary
-                            }
-                            val costPart = if (hasCost) " · Koszt: ${Formatters.formatPln(summary.totalCostPln)}" else ""
-                            val pnlLabel = if (isLoss) "Strata" else "Zysk"
-                            Text(
-                                text = "$pnlLabel: $sign${Formatters.formatPln(pnl)}$pctText$costPart",
-                                style = TabularNumberStyle.copy(
-                                    fontSize = MaterialTheme.typography.labelMedium.fontSize,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = pnlColor,
-                                modifier = Modifier.testTag("portfolio_profit_loss")
-                            )
-                        }
-                        val subtitleSummary = buildString {
-                            append("$totalAllItems szt. (${summary.uniqueCards} unikalnych")
-                            if (summary.sealedCopies > 0) {
-                                append(" · ${summary.sealedCopies} prod.")
-                            }
-                            append(") · ≈ ${Formatters.formatEur(summary.totalValueEur)}")
-                        }
-                        Text(
-                            text = subtitleSummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                            modifier = Modifier.testTag("portfolio_total_cards")
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            StatPill(
-                                label = stringResource(R.string.portfolio_cards_total),
-                                value = summary.totalCopies.toString(),
-                                modifier = Modifier.weight(1f)
-                            )
-                            StatPill(
-                                label = stringResource(R.string.portfolio_unique_cards),
-                                value = summary.uniqueCards.toString(),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        if (summary.finishBreakdown.isNotEmpty()) {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                items(summary.finishBreakdown) { finish ->
-                                    val tint = when (finish.variant) {
-                                        CardVariant.REVERSE_HOLO -> ReverseHoloViolet
-                                        CardVariant.HOLO -> CyanAccent
-                                        CardVariant.FIRST_EDITION -> AmberNotice
-                                        CardVariant.NORMAL -> TextSecondary
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = VaultSurfaceElevated
-                                    ) {
-                                        Text(
-                                            text = "${finish.variant.labelPl}: ${finish.count}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = tint,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (summary.rarityBreakdown.isNotEmpty()) {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                items(summary.rarityBreakdown) { item ->
-                                    val isPromo = item.rarity.contains("promo", ignoreCase = true)
-                                    val isSpecial = isSpecialRarityBucket(item.rarity)
-                                    val labelColor = when {
-                                        isPromo -> AmberNotice
-                                        isSpecial -> CyanAccent
-                                        else -> TextSecondary
-                                    }
-                                    val borderColorChip = when {
-                                        isPromo -> AmberNotice.copy(alpha = 0.5f)
-                                        isSpecial -> CyanAccent.copy(alpha = 0.45f)
-                                        else -> VaultBorder
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = VaultSurfaceHighest
-                                    ) {
-                                        Text(
-                                            text = "${item.rarity} · ${item.count}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = labelColor,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatPill(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = VaultSurfaceElevated,
-        modifier = modifier
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary
-            )
-            Text(
-                text = value,
-                style = TabularNumberStyle.copy(
-                    fontSize = MaterialTheme.typography.labelLarge.fontSize,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = TextPrimary
-            )
-        }
-    }
-}
-
-@Composable
 private fun CollectionContentTabSwitcher(
     selectedTab: CollectionContentTab,
     cardsCount: Int,
@@ -1150,8 +936,8 @@ private fun CollectionContentTabSwitcher(
     onSelectTab: (CollectionContentTab) -> Unit
 ) {
     val tabs = listOf(
-        CollectionContentTab.CARDS to "Karty ($cardsCount)",
-        CollectionContentTab.SEALED to "Produkty ($sealedCount)"
+        CollectionContentTab.CARDS to "Karty (${Formatters.formatInt(cardsCount)})",
+        CollectionContentTab.SEALED to "Produkty (${Formatters.formatInt(sealedCount)})"
     )
     LiquidSegmentedControl(
         options = tabs.map { it.second },
@@ -1167,7 +953,10 @@ private fun CollectionGridCardItem(
     grouped: GroupedCollectionCard,
     eurPlnRate: Double,
     priceType: CardmarketPriceType,
+    priceTrend: com.example.domain.model.ItemPriceTrend?,
     showLanguageBadge: Boolean,
+    alternativeLayout: Boolean = false,
+    hideCardNumber: Boolean = true,
     onClick: () -> Unit
 ) {
     val hasReverse = grouped.entries.any { it.item.variant == CardVariant.REVERSE_HOLO.name }
@@ -1179,6 +968,107 @@ private fun CollectionGridCardItem(
         eurPlnRate = eurPlnRate,
         priceType = priceType
     )
+
+    if (!alternativeLayout) {
+        // Default Sets-style boxed card tile (no rarity line, symmetric 2-line title, price left / trend right)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFF141414),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable { onClick() }
+                .testTag("collection_card_${grouped.card.cardId}")
+        ) {
+            Column(
+                modifier = Modifier.padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    CardArtwork(
+                        card = grouped.card,
+                        highRes = false,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (hasReverse || grouped.totalQuantity > 1) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (hasReverse) {
+                                ArtworkPillBadge(
+                                    text = "REV",
+                                    backgroundColor = ObsidianBg.copy(alpha = 0.68f),
+                                    contentColor = Color.White
+                                )
+                            }
+                            if (grouped.totalQuantity > 1) {
+                                ArtworkPillBadge(
+                                    text = "×${Formatters.formatInt(grouped.totalQuantity)}",
+                                    backgroundColor = ObsidianBg.copy(alpha = 0.68f),
+                                    contentColor = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = grouped.card.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextPrimary,
+                    minLines = 2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (!hideCardNumber) {
+                    Text(
+                        text = grouped.card.displayNumber,
+                        style = TabularNumberStyle.copy(fontSize = 10.sp),
+                        color = CyanAccent,
+                        minLines = 1,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (pricePln != null && pricePln > 0.0) Formatters.formatPln(pricePln) else "—",
+                        style = TabularNumberStyle.copy(
+                            fontSize = 10.sp,
+                            fontWeight = if (pricePln != null && pricePln > 0.0) FontWeight.SemiBold else FontWeight.Normal
+                        ),
+                        color = if (pricePln != null && pricePln > 0.0) ProfitEmerald else TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    val cardTrendDisplay = priceTrend?.let { com.example.ui.components.formatTrendSuffix(it) }
+                    if (cardTrendDisplay != null) {
+                        val (trendText, trendColor) = cardTrendDisplay
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = trendText,
+                            style = TabularNumberStyle.copy(fontSize = 8.5.sp, fontWeight = FontWeight.SemiBold),
+                            color = trendColor,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -1196,38 +1086,29 @@ private fun CollectionGridCardItem(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            val langBadge = grouped.card.languageBadgeLabel()
-            if (showLanguageBadge && langBadge != null) {
-                ArtworkPillBadge(
-                    text = langBadge,
-                    backgroundColor = ObsidianBg.copy(alpha = 0.68f),
-                    contentColor = androidx.compose.ui.graphics.Color.White,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                )
-            }
-
-            if (grouped.totalQuantity > 1) {
-                ArtworkPillBadge(
-                    text = "×${grouped.totalQuantity}",
-                    backgroundColor = ProfitEmerald.copy(alpha = 0.92f),
-                    contentColor = ObsidianBg,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                )
-            }
-
-            if (hasReverse) {
-                ArtworkPillBadge(
-                    text = "REV",
-                    backgroundColor = ObsidianBg.copy(alpha = 0.68f),
-                    contentColor = ReverseHoloViolet,
+            if (hasReverse || grouped.totalQuantity > 1) {
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(6.dp)
-                )
+                        .padding(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (hasReverse) {
+                        ArtworkPillBadge(
+                            text = "REV",
+                            backgroundColor = ObsidianBg.copy(alpha = 0.68f),
+                            contentColor = androidx.compose.ui.graphics.Color.White
+                        )
+                    }
+                    if (grouped.totalQuantity > 1) {
+                        ArtworkPillBadge(
+                            text = "×${Formatters.formatInt(grouped.totalQuantity)}",
+                            backgroundColor = ObsidianBg.copy(alpha = 0.68f),
+                            contentColor = androidx.compose.ui.graphics.Color.White
+                        )
+                    }
+                }
             }
         }
 
@@ -1240,29 +1121,58 @@ private fun CollectionGridCardItem(
                 text = grouped.card.name,
                 style = MaterialTheme.typography.labelMedium,
                 color = TextPrimary,
-                minLines = 1,
-                maxLines = 1,
+                minLines = 2,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp)
             )
-            Text(
-                text = if (pricePln != null && pricePln > 0.0) Formatters.formatPln(pricePln) else "—",
-                style = TabularNumberStyle.copy(
-                    fontSize = 11.sp,
-                    fontWeight = if (pricePln != null && pricePln > 0.0) FontWeight.SemiBold else FontWeight.Normal
-                ),
-                color = if (pricePln != null && pricePln > 0.0) ProfitEmerald else TextMuted,
-                minLines = 1,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
-            )
+            val cardTrendDisplay = priceTrend?.let { com.example.ui.components.formatTrendSuffix(it) }
+            if (pricePln != null && pricePln > 0.0 && cardTrendDisplay != null) {
+                val (trendText, trendColor) = cardTrendDisplay
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = Formatters.formatPln(pricePln),
+                        style = TabularNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                        color = ProfitEmerald,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = trendText,
+                        style = TabularNumberStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = trendColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            } else {
+                Text(
+                    text = if (pricePln != null && pricePln > 0.0) Formatters.formatPln(pricePln) else "—",
+                    style = TabularNumberStyle.copy(
+                        fontSize = 11.sp,
+                        fontWeight = if (pricePln != null && pricePln > 0.0) FontWeight.SemiBold else FontWeight.Normal
+                    ),
+                    color = if (pricePln != null && pricePln > 0.0) ProfitEmerald else TextMuted,
+                    minLines = 1,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                )
+            }
         }
     }
 }
@@ -1272,11 +1182,94 @@ private fun CollectionGridSealedItem(
     grouped: GroupedCollectionSealed,
     eurPlnRate: Double,
     priceType: CardmarketPriceType,
+    priceTrend: com.example.domain.model.ItemPriceTrend?,
     showLanguageBadge: Boolean,
+    alternativeLayout: Boolean = false,
     onClick: () -> Unit
 ) {
     val sealed = grouped.sealed
     val pricePln = sealed.effectiveUnitPricePln(eurPlnRate = eurPlnRate, priceType = priceType)
+
+    if (!alternativeLayout) {
+        // Default Sets-style boxed sealed tile (symmetric 2-line title, price left / trend or setCode right)
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xFF141414),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .clickable { onClick() }
+                .testTag("collection_sealed_${sealed.sealedId}")
+        ) {
+            Column(
+                modifier = Modifier.padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    SealedArtwork(
+                        sealed = sealed,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (grouped.totalQuantity > 1) {
+                        ArtworkPillBadge(
+                            text = "×${Formatters.formatInt(grouped.totalQuantity)}",
+                            backgroundColor = ObsidianBg.copy(alpha = 0.68f),
+                            contentColor = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(6.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = sealed.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextPrimary,
+                    minLines = 2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (pricePln != null && pricePln > 0.0) Formatters.formatPln(pricePln) else sealed.setCode,
+                        style = TabularNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                        color = if (pricePln != null && pricePln > 0.0) ProfitEmerald else CyanAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    val sealedTrendDisplay = priceTrend?.let { com.example.ui.components.formatTrendSuffix(it) }
+                    if (sealedTrendDisplay != null) {
+                        val (trendText, trendColor) = sealedTrendDisplay
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = trendText,
+                            style = TabularNumberStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                            color = trendColor,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (pricePln != null && pricePln > 0.0) sealed.setCode else "PRODUKT",
+                            style = TabularNumberStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.Normal),
+                            color = TextMuted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1292,25 +1285,13 @@ private fun CollectionGridSealedItem(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            val langBadge = sealed.languageBadgeLabel()
-            if (showLanguageBadge && langBadge != null) {
+            if (grouped.totalQuantity > 1) {
                 ArtworkPillBadge(
-                    text = langBadge,
+                    text = "×${Formatters.formatInt(grouped.totalQuantity)}",
                     backgroundColor = ObsidianBg.copy(alpha = 0.68f),
                     contentColor = androidx.compose.ui.graphics.Color.White,
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                )
-            }
-
-            if (grouped.totalQuantity > 1) {
-                ArtworkPillBadge(
-                    text = "×${grouped.totalQuantity}",
-                    backgroundColor = ProfitEmerald.copy(alpha = 0.92f),
-                    contentColor = ObsidianBg,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
+                        .align(Alignment.BottomStart)
                         .padding(6.dp)
                 )
             }
@@ -1325,29 +1306,259 @@ private fun CollectionGridSealedItem(
                 text = sealed.name,
                 style = MaterialTheme.typography.labelMedium,
                 color = TextPrimary,
-                minLines = 1,
-                maxLines = 1,
+                minLines = 2,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp)
             )
-            Text(
-                text = if (pricePln != null && pricePln > 0.0) Formatters.formatPln(pricePln) else "—",
-                style = TabularNumberStyle.copy(
-                    fontSize = 11.sp,
-                    fontWeight = if (pricePln != null && pricePln > 0.0) FontWeight.SemiBold else FontWeight.Normal
-                ),
-                color = if (pricePln != null && pricePln > 0.0) ProfitEmerald else TextMuted,
-                minLines = 1,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
-            )
+            val sealedTrendDisplay = priceTrend?.let { com.example.ui.components.formatTrendSuffix(it) }
+            if (pricePln != null && pricePln > 0.0 && sealedTrendDisplay != null) {
+                val (trendText, trendColor) = sealedTrendDisplay
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = Formatters.formatPln(pricePln),
+                        style = TabularNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                        color = ProfitEmerald,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = trendText,
+                        style = TabularNumberStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = trendColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            } else {
+                Text(
+                    text = if (pricePln != null && pricePln > 0.0) Formatters.formatPln(pricePln) else "—",
+                    style = TabularNumberStyle.copy(
+                        fontSize = 11.sp,
+                        fontWeight = if (pricePln != null && pricePln > 0.0) FontWeight.SemiBold else FontWeight.Normal
+                    ),
+                    color = if (pricePln != null && pricePln > 0.0) ProfitEmerald else TextMuted,
+                    minLines = 1,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PinchGridHintOverlay(
+    currentColumns: Int,
+    isScreenVisible: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val sp = remember(context) {
+        context.getSharedPreferences(com.example.data.local.VaultHintKeys.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+    }
+    var hintShownPref by remember {
+        mutableStateOf(sp.getBoolean(com.example.data.local.VaultHintKeys.PINCH_GRID_HINT_SHOWN, false))
+    }
+    androidx.compose.runtime.DisposableEffect(sp) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+            if (key == com.example.data.local.VaultHintKeys.PINCH_GRID_HINT_SHOWN || key == null) {
+                hintShownPref = prefs.getBoolean(com.example.data.local.VaultHintKeys.PINCH_GRID_HINT_SHOWN, false)
+            }
+        }
+        sp.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { sp.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    var isRunning by remember { mutableStateOf(false) }
+    var visible by remember { mutableStateOf(false) }
+    var activeRunCols by remember { mutableIntStateOf(currentColumns) }
+
+    // Dismiss immediately if the user actually pinches to change grid columns
+    LaunchedEffect(currentColumns, visible) {
+        if (visible && currentColumns != activeRunCols) {
+            visible = false
+            isRunning = false
+        }
+    }
+
+    // Only trigger when CollectionScreen is actually visible on screen (never while hidden behind Dev Settings)
+    LaunchedEffect(hintShownPref, isScreenVisible) {
+        if (!isScreenVisible) {
+            visible = false
+            isRunning = false
+        } else if (!hintShownPref && !isRunning) {
+            activeRunCols = currentColumns
+            isRunning = true
+        }
+    }
+
+    LaunchedEffect(isRunning, isScreenVisible) {
+        if (isRunning && isScreenVisible) {
+            kotlinx.coroutines.delay(550L)
+            visible = true
+            sp.edit().putBoolean(com.example.data.local.VaultHintKeys.PINCH_GRID_HINT_SHOWN, true).apply()
+            kotlinx.coroutines.delay(3800L)
+            visible = false
+            isRunning = false
+        }
+    }
+
+    val morphAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(visible) {
+        if (visible) {
+            morphAnim.snapTo(0f)
+            while (true) {
+                // Pinch inward: 2x -> 3x
+                morphAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = androidx.compose.animation.core.tween(
+                        durationMillis = 900,
+                        easing = androidx.compose.animation.core.FastOutSlowInEasing
+                    )
+                )
+                kotlinx.coroutines.delay(450L)
+                // Spread outward: 3x -> 2x
+                morphAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = androidx.compose.animation.core.tween(
+                        durationMillis = 900,
+                        easing = androidx.compose.animation.core.FastOutSlowInEasing
+                    )
+                )
+                kotlinx.coroutines.delay(450L)
+            }
+        }
+    }
+
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(260)) +
+            androidx.compose.animation.scaleIn(
+                initialScale = 0.88f,
+                animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 360f)
+            ),
+        exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(280)) +
+            androidx.compose.animation.scaleOut(
+                targetScale = 0.92f,
+                animationSpec = androidx.compose.animation.core.tween(280)
+            ),
+        modifier = modifier
+    ) {
+        val progress = morphAnim.value
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color(0xFF141416).copy(alpha = 0.90f),
+            shadowElevation = 16.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                androidx.compose.foundation.Canvas(
+                    modifier = Modifier.size(width = 132.dp, height = 84.dp)
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    val gap = 6.dp.toPx()
+                    val cardR = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx(), 5.dp.toPx())
+
+                    // Mini grid smoothly crossfading between 2x2 and 3x2 card layout
+                    val twoColsW = (w - gap) / 2f
+                    val threeColsW = (w - gap * 2f) / 3f
+                    val rowH = (h - gap) / 2f
+
+                    val alpha2 = (1f - progress).coerceIn(0f, 1f)
+                    if (alpha2 > 0.02f) {
+                        val color2 = Color.White.copy(alpha = 0.14f * alpha2)
+                        for (r in 0..1) {
+                            for (c in 0..1) {
+                                drawRoundRect(
+                                    color = color2,
+                                    topLeft = androidx.compose.ui.geometry.Offset(c * (twoColsW + gap), r * (rowH + gap)),
+                                    size = androidx.compose.ui.geometry.Size(twoColsW, rowH),
+                                    cornerRadius = cardR
+                                )
+                            }
+                        }
+                    }
+
+                    val alpha3 = progress.coerceIn(0f, 1f)
+                    if (alpha3 > 0.02f) {
+                        val color3 = CyanAccent.copy(alpha = 0.24f * alpha3)
+                        for (r in 0..1) {
+                            for (c in 0..2) {
+                                drawRoundRect(
+                                    color = color3,
+                                    topLeft = androidx.compose.ui.geometry.Offset(c * (threeColsW + gap), r * (rowH + gap)),
+                                    size = androidx.compose.ui.geometry.Size(threeColsW, rowH),
+                                    cornerRadius = cardR
+                                )
+                            }
+                        }
+                    }
+
+                    // Two translucent touch points pinching diagonally inward (0 -> 1) and outward (1 -> 0)
+                    val cx = w / 2f
+                    val cy = h / 2f
+                    val maxDx = w * 0.34f
+                    val minDx = w * 0.12f
+                    val maxDy = h * 0.32f
+                    val minDy = h * 0.11f
+                    val curDx = maxDx + (minDx - maxDx) * progress
+                    val curDy = maxDy + (minDy - maxDy) * progress
+
+                    val finger1 = androidx.compose.ui.geometry.Offset(cx - curDx, cy - curDy)
+                    val finger2 = androidx.compose.ui.geometry.Offset(cx + curDx, cy + curDy)
+
+                    // Subtle connecting line between fingers
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.28f),
+                        start = finger1,
+                        end = finger2,
+                        strokeWidth = 1.5.dp.toPx(),
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    )
+
+                    listOf(finger1, finger2).forEach { pt ->
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.22f),
+                            radius = 12.dp.toPx(),
+                            center = pt
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.92f),
+                            radius = 5.5.dp.toPx(),
+                            center = pt
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Zmień rozmiar siatki",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = TextPrimary,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }

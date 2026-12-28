@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -151,6 +150,13 @@ fun AddCustomCardSheet(
     var name by remember(editingCard, editingSealed) {
         mutableStateOf(editingCard?.name ?: editingSealed?.name ?: "")
     }
+    var setNameInput by remember(editingCard, editingSealed) {
+        mutableStateOf(
+            (editingCard?.setName ?: editingSealed?.setName)
+                ?.takeUnless { it.equals("Custom", ignoreCase = true) }
+                ?: ""
+        )
+    }
     var selectedLanguage by remember(editingCard, editingSealed) {
         val raw = (editingCard?.language ?: editingSealed?.language ?: "en").lowercase()
         mutableStateOf(
@@ -238,6 +244,7 @@ fun AddCustomCardSheet(
     )
 
     val customBackdrop = rememberLayerBackdrop()
+    var blockModeSwipe by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     var headerHeightPx by remember { mutableIntStateOf(0) }
     val headerHeightDp = with(density) { headerHeightPx.toDp() }.coerceAtLeast(if (isEditing) 84.dp else 132.dp)
@@ -254,7 +261,27 @@ fun AddCustomCardSheet(
                 clip = p > 0f
             }
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalBlockParentTabSwipe provides { blocked -> blockModeSwipe = blocked }
+        ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (!isEditing) {
+                        Modifier.horizontalTabSwipeGesture(
+                            enabled = !blockModeSwipe,
+                            currentIndex = if (isProduct) 1 else 0,
+                            itemCount = 2,
+                            onSelectIndex = { idx ->
+                                mode = if (idx == 1) CustomItemMode.PRODUCT else CustomItemMode.CARD
+                            }
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -271,7 +298,7 @@ fun AddCustomCardSheet(
                 bottomContent = if (!isEditing) {
                     {
                         val modes = listOf(CustomItemMode.CARD to "Karta", CustomItemMode.PRODUCT to "Produkt")
-                        CustomPlainSegmentedControl(
+                        LiquidSegmentedControl(
                             options = modes.map { it.second },
                             selectedIndex = if (isProduct) 1 else 0,
                             onSelect = { idx -> mode = modes[idx].first },
@@ -388,61 +415,105 @@ fun AddCustomCardSheet(
                         color = TextPrimary
                     )
 
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text(if (isProduct) "Nazwa produktu" else "Nazwa karty") },
-                        placeholder = {
-                            Text(
-                                if (isProduct) "np. Elite Trainer Box" else "np. Pikachu ex",
-                                color = TextMuted
-                            )
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = fieldColors,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .testTag("custom_card_name_input")
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (isProduct) "Nazwa produktu" else "Nazwa karty",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary
+                        )
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            placeholder = {
+                                Text(
+                                    if (isProduct) "np. Elite Trainer Box" else "np. Pikachu ex",
+                                    color = TextMuted
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = fieldColors,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("custom_card_name_input")
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Set",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary
+                        )
+                        OutlinedTextField(
+                            value = setNameInput,
+                            onValueChange = { setNameInput = it },
+                            placeholder = { Text("np. Prismatic Evolutions", color = TextMuted) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = fieldColors,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("custom_card_set_input")
+                        )
+                    }
 
                     if (!isProduct) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            OutlinedTextField(
-                                value = number,
-                                onValueChange = { number = it },
-                                label = { Text("Numer") },
-                                placeholder = { Text("001/132", color = TextMuted) },
-                                textStyle = com.example.ui.theme.TabularNumberStyle.copy(
-                                    fontSize = MaterialTheme.typography.bodyLarge.fontSize,
-                                    color = TextPrimary
-                                ),
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = fieldColors,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 52.dp)
-                                    .testTag("custom_card_number_input")
-                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Numer",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSecondary
+                                )
+                                OutlinedTextField(
+                                    value = number,
+                                    onValueChange = { number = it },
+                                    placeholder = { Text("001/132", color = TextMuted) },
+                                    textStyle = com.example.ui.theme.TabularNumberStyle.copy(
+                                        fontSize = MaterialTheme.typography.bodyLarge.fontSize,
+                                        color = TextPrimary
+                                    ),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = fieldColors,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .testTag("custom_card_number_input")
+                                )
+                            }
 
-                            OutlinedTextField(
-                                value = rarityInput,
-                                onValueChange = { rarityInput = it },
-                                label = { Text("Rzadkość") },
-                                placeholder = { Text("np. Art Rare", color = TextMuted) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = fieldColors,
-                                modifier = Modifier
-                                    .weight(1.25f)
-                                    .heightIn(min = 52.dp)
-                                    .testTag("custom_card_rarity_input")
-                            )
+                            Column(
+                                modifier = Modifier.weight(1.25f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Rzadkość",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSecondary
+                                )
+                                OutlinedTextField(
+                                    value = rarityInput,
+                                    onValueChange = { rarityInput = it },
+                                    placeholder = { Text("np. Art Rare", color = TextMuted) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = fieldColors,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .testTag("custom_card_rarity_input")
+                                )
+                            }
                         }
                     }
 
@@ -458,7 +529,7 @@ fun AddCustomCardSheet(
                             color = TextSecondary
                         )
                         val langOptions = listOf("EN" to "en", "JP" to "ja", "ZH" to "zh")
-                        CustomPlainSegmentedControl(
+                        LiquidSegmentedControl(
                             options = langOptions.map { it.first },
                             selectedIndex = langOptions.indexOfFirst { it.second == selectedLanguage }.coerceAtLeast(0),
                             onSelect = { idx -> selectedLanguage = langOptions[idx].second },
@@ -475,7 +546,7 @@ fun AddCustomCardSheet(
                                 color = TextSecondary
                             )
                             val variants = listOf(CardVariant.NORMAL, CardVariant.HOLO, CardVariant.REVERSE_HOLO)
-                            CustomPlainSegmentedControl(
+                            LiquidSegmentedControl(
                                 options = variants.map { it.labelPl },
                                 selectedIndex = variants.indexOf(selectedVariant).coerceAtLeast(0),
                                 onSelect = { idx -> selectedVariant = variants[idx] },
@@ -508,33 +579,20 @@ fun AddCustomCardSheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        OutlinedTextField(
-                            value = priceInput,
-                            onValueChange = { raw ->
-                                priceInput = raw.filter { it.isDigit() || it == '.' || it == ',' }
-                            },
-                            label = { Text("Cena") },
-                            placeholder = { Text("0.00", color = TextMuted) },
-                            textStyle = com.example.ui.theme.TabularNumberStyle.copy(
-                                fontSize = MaterialTheme.typography.bodyLarge.fontSize,
-                                color = TextPrimary
-                            ),
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = fieldColors,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 52.dp)
-                                .testTag("custom_card_price_input")
-                        )
-                        if (!isEditing) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Cena",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary
+                            )
                             OutlinedTextField(
-                                value = purchasePriceInput,
+                                value = priceInput,
                                 onValueChange = { raw ->
-                                    purchasePriceInput = raw.filter { it.isDigit() || it == '.' || it == ',' }
+                                    priceInput = raw.filter { it.isDigit() || it == '.' || it == ',' }
                                 },
-                                label = { Text("Cena zakupu") },
                                 placeholder = { Text("0.00", color = TextMuted) },
                                 textStyle = com.example.ui.theme.TabularNumberStyle.copy(
                                     fontSize = MaterialTheme.typography.bodyLarge.fontSize,
@@ -545,31 +603,68 @@ fun AddCustomCardSheet(
                                 shape = RoundedCornerShape(12.dp),
                                 colors = fieldColors,
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .fillMaxWidth()
                                     .heightIn(min = 52.dp)
-                                    .testTag("custom_card_purchase_price_input")
+                                    .testTag("custom_card_price_input")
                             )
+                        }
+                        if (!isEditing) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Cena zakupu",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSecondary
+                                )
+                                OutlinedTextField(
+                                    value = purchasePriceInput,
+                                    onValueChange = { raw ->
+                                        purchasePriceInput = raw.filter { it.isDigit() || it == '.' || it == ',' }
+                                    },
+                                    placeholder = { Text("0.00", color = TextMuted) },
+                                    textStyle = com.example.ui.theme.TabularNumberStyle.copy(
+                                        fontSize = MaterialTheme.typography.bodyLarge.fontSize,
+                                        color = TextPrimary
+                                    ),
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = fieldColors,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .testTag("custom_card_purchase_price_input")
+                                )
+                            }
                         }
                     }
 
-                    OutlinedTextField(
-                        value = cardmarketIdInput,
-                        onValueChange = { raw -> cardmarketIdInput = raw.filter { it.isDigit() } },
-                        label = { Text("Cardmarket ID") },
-                        placeholder = { Text("np. 851072", color = TextMuted) },
-                        textStyle = com.example.ui.theme.TabularNumberStyle.copy(
-                            fontSize = MaterialTheme.typography.bodyLarge.fontSize,
-                            color = TextPrimary
-                        ),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = fieldColors,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .testTag("custom_card_cm_id_input")
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Cardmarket ID",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary
+                        )
+                        OutlinedTextField(
+                            value = cardmarketIdInput,
+                            onValueChange = { raw -> cardmarketIdInput = raw.filter { it.isDigit() } },
+                            placeholder = { Text("np. 851072", color = TextMuted) },
+                            textStyle = com.example.ui.theme.TabularNumberStyle.copy(
+                                fontSize = MaterialTheme.typography.bodyLarge.fontSize,
+                                color = TextPrimary
+                            ),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = fieldColors,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("custom_card_cm_id_input")
+                        )
+                    }
                 }
             }
             }
@@ -593,7 +688,7 @@ fun AddCustomCardSheet(
             ) {
                 LiquidGlassWhiteButton(
                     onClick = {
-                        val targetSetName = editingCard?.setName ?: editingSealed?.setName ?: "Custom"
+                        val targetSetName = setNameInput.trim().ifEmpty { "Custom" }
                         val cmId = cardmarketIdInput.trim().toLongOrNull()
                         val price = priceInput.trim().replace(',', '.').toDoubleOrNull()
                         val purchase = purchasePriceInput.trim().replace(',', '.').toDoubleOrNull()
@@ -640,83 +735,6 @@ fun AddCustomCardSheet(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun CustomPlainSegmentedControl(
-    options: List<String>,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-    height: androidx.compose.ui.unit.Dp = 38.dp,
-    optionTestTags: List<String>? = null
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height)
-            .clip(CircleShape)
-            .background(VaultSurfaceHighest)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        options.forEachIndexed { idx, label ->
-            val selected = idx == selectedIndex
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxSize()
-                    .clip(CircleShape)
-                    .background(if (selected) Color.White else Color.Transparent)
-                    .clickable { onSelect(idx) }
-                    .let { base ->
-                        val tag = optionTestTags?.getOrNull(idx)
-                        if (tag != null) base.testTag(tag) else base
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                    ),
-                    color = if (selected) ObsidianBg else TextSecondary,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CustomOptionChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) TextPrimary else ObsidianBg.copy(alpha = 0.35f),
-        modifier = modifier
-            .height(36.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 12.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                ),
-                color = if (selected) ObsidianBg else TextPrimary,
-                maxLines = 1
-            )
         }
     }
 }

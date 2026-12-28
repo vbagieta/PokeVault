@@ -3,6 +3,7 @@ package com.example.ui.util
 import com.example.data.local.CardCatalogEntity
 import com.example.domain.model.CardVariant
 import com.example.domain.model.CardmarketPriceType
+import com.example.domain.model.ItemPriceTrend
 import com.example.domain.model.effectiveUnitPricePlnWithFallback
 import com.example.domain.model.normalizedRarityBucket
 import com.example.domain.model.rarityDisplayPriority
@@ -121,5 +122,33 @@ object CardSortUtils {
         if (pb == null) return -1
         val cmp = pa.compareTo(pb)
         return if (cmp != 0) cmp else compareByNumber(a, b)
+    }
+
+    fun compareByTrendDesc(
+        aTrend: ItemPriceTrend?,
+        bTrend: ItemPriceTrend?,
+        fallback: () -> Int = { 0 }
+    ): Int {
+        if (aTrend == null && bTrend == null) return fallback()
+        if (aTrend == null) return 1
+        if (bTrend == null) return -1
+        val cmpPct = bTrend.deltaPercent.compareTo(aTrend.deltaPercent)
+        if (cmpPct != 0) return cmpPct
+        val cmpPln = bTrend.deltaPln.compareTo(aTrend.deltaPln)
+        return if (cmpPln != 0) cmpPln else fallback()
+    }
+
+    fun compareByTrendAsc(
+        aTrend: ItemPriceTrend?,
+        bTrend: ItemPriceTrend?,
+        fallback: () -> Int = { 0 }
+    ): Int {
+        if (aTrend == null && bTrend == null) return fallback()
+        if (aTrend == null) return 1
+        if (bTrend == null) return -1
+        val cmpPct = aTrend.deltaPercent.compareTo(bTrend.deltaPercent)
+        if (cmpPct != 0) return cmpPct
+        val cmpPln = aTrend.deltaPln.compareTo(bTrend.deltaPln)
+        return if (cmpPln != 0) cmpPln else fallback()
     }
 }

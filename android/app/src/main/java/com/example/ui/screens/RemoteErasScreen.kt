@@ -42,6 +42,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.remote.RemoteEraDto
+import com.example.ui.components.horizontalTabSwipeGesture
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.LossCoral
 import com.example.ui.theme.ObsidianBg
@@ -71,6 +73,7 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VaultBorder
+import com.example.ui.theme.VaultIcons
 import com.example.ui.theme.VaultSurface
 import com.example.ui.theme.VaultSurfaceElevated
 import kotlinx.coroutines.NonCancellable
@@ -90,6 +93,7 @@ fun RemoteErasScreen(
     val context = LocalContext.current
     var selectedLang by remember { mutableStateOf("all") }
     var refreshTriggered by remember { mutableStateOf(false) }
+    var eraToDelete by remember { mutableStateOf<RemoteEraDto?>(null) }
 
     LaunchedEffect(state.isLoadingRemoteCatalog, refreshTriggered) {
         if (refreshTriggered && !state.isLoadingRemoteCatalog) {
@@ -97,7 +101,7 @@ fun RemoteErasScreen(
             if (state.remoteCatalogError == null) {
                 android.widget.Toast.makeText(
                     context,
-                    "Odświeżono katalog (${state.remoteEras.size} er).",
+                    "Odświeżono katalog (${com.example.ui.util.Formatters.formatInt(state.remoteEras.size)} er).",
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
             }
@@ -161,6 +165,8 @@ fun RemoteErasScreen(
         }
     }
 
+    val langKeys = remember { listOf("all", "en", "jp") }
+    val currentLangIdx = langKeys.indexOf(selectedLang).coerceAtLeast(0)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -171,6 +177,11 @@ fun RemoteErasScreen(
                 clip = p > 0f
             }
             .background(ObsidianBg)
+            .horizontalTabSwipeGesture(
+                currentIndex = currentLangIdx,
+                itemCount = langKeys.size,
+                onSelectIndex = { idx -> selectedLang = langKeys[idx] }
+            )
             .clickable(
                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                 indication = null,
@@ -320,7 +331,7 @@ fun RemoteErasScreen(
                             statusText = if (isDownloading) state.downloadStatusText else null,
                             actionsEnabled = !anyBusy,
                             onDownload = { onDownloadEra(era) },
-                            onDelete = { onDeleteEra(era) }
+                            onDelete = { eraToDelete = era }
                         )
                     }
                 }
@@ -330,6 +341,44 @@ fun RemoteErasScreen(
                 Spacer(modifier = Modifier.navigationBarsPadding())
             }
         }
+    }
+
+    val pendingDeleteEra = eraToDelete
+    if (pendingDeleteEra != null) {
+        AlertDialog(
+            onDismissRequest = { eraToDelete = null },
+            shape = com.example.ui.components.VaultDialogShape,
+            containerColor = VaultSurfaceElevated,
+            tonalElevation = 0.dp,
+            titleContentColor = TextPrimary,
+            textContentColor = TextSecondary,
+            title = {
+                Text(
+                    text = "Usunąć ${pendingDeleteEra.name}?",
+                    style = MaterialTheme.typography.titleLarge
+                )
+            },
+            text = {
+                Text(
+                    text = "Usunie pobrane sety, karty, produkty oraz zdjęcia z ery ${pendingDeleteEra.name}. Karty zapisane w Twojej kolekcji zostaną zachowane.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                com.example.ui.components.VaultDialogDestructiveButton(
+                    text = "Usuń",
+                    onClick = {
+                        eraToDelete = null
+                        onDeleteEra(pendingDeleteEra)
+                    }
+                )
+            },
+            dismissButton = {
+                com.example.ui.components.VaultDialogCancelButton(
+                    onClick = { eraToDelete = null }
+                )
+            }
+        )
     }
 }
 
@@ -348,7 +397,7 @@ private fun RemoteEraCard(
 ) {
     val sizeText = formatBytesMb(era.totalSizeBytes).replace('.', ',')
     val partsHint = if (era.parts.size > 1) " · ${era.parts.size} części" else ""
-    val sealedHint = if (era.sealedTotal > 0) " · ${era.sealedTotal} produktów" else ""
+    val sealedHint = if (era.sealedTotal > 0) " · ${com.example.ui.util.Formatters.formatInt(era.sealedTotal)} produktów" else ""
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -371,7 +420,7 @@ private fun RemoteEraCard(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = "${era.setsCount} setów · ${era.cardsTotal} kart$sealedHint",
+                    text = "${com.example.ui.util.Formatters.formatInt(era.setsCount)} setów · ${com.example.ui.util.Formatters.formatInt(era.cardsTotal)} kart$sealedHint",
                     style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle),
                     color = TextSecondary
                 )
@@ -423,7 +472,7 @@ private fun RemoteEraCard(
                             )
                         }
                         LiquidGlassDestructiveIconButton(
-                            icon = Icons.Filled.Close,
+                            icon = VaultIcons.DeleteOutlined,
                             contentDescription = "Usuń erę",
                             onClick = onDelete,
                             enabled = actionsEnabled,
@@ -446,7 +495,7 @@ private fun RemoteEraCard(
                             )
                         }
                         LiquidGlassDestructiveIconButton(
-                            icon = Icons.Filled.Close,
+                            icon = VaultIcons.DeleteOutlined,
                             contentDescription = "Usuń erę",
                             onClick = onDelete,
                             enabled = actionsEnabled,
@@ -469,7 +518,7 @@ private fun RemoteEraCard(
                             )
                         }
                         LiquidGlassDestructiveIconButton(
-                            icon = Icons.Filled.Close,
+                            icon = VaultIcons.DeleteOutlined,
                             contentDescription = "Usuń erę",
                             onClick = onDelete,
                             enabled = actionsEnabled,

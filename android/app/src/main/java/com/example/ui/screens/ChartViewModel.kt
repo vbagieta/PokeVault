@@ -60,10 +60,6 @@ class ChartViewModel(
         selectedIndexFlow.value = null
     }
 
-    fun selectMetric(metric: ChartMetric) {
-        metricFlow.value = metric
-    }
-
     fun selectPoint(index: Int?) {
         selectedIndexFlow.value = index
     }

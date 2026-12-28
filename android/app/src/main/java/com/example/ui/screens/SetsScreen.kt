@@ -119,7 +119,6 @@ import com.example.ui.components.AmoledBlack
 import com.example.ui.components.AmoledNeutralFallback
 import com.example.ui.components.ArtworkPillBadge
 import com.example.ui.components.CardArtwork
-import com.example.ui.components.CardLanguageTabRow
 import com.example.ui.components.FloatingLiquidHeader
 import com.example.ui.components.FloatingLiquidPanel
 import com.example.ui.components.HeaderGlassActionButton
@@ -130,6 +129,7 @@ import com.example.ui.components.LiquidGlassTile
 import com.example.ui.components.LiquidSegmentedControl
 import com.example.ui.components.SettingsIconButton
 import com.example.ui.components.detectPinchGridColumns
+import com.example.ui.components.horizontalTabSwipeGesture
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.example.ui.components.PolishPlurals
@@ -144,7 +144,6 @@ import com.example.ui.components.VaultMenuDivider
 import com.example.ui.components.VaultMenuShape
 import com.example.ui.components.VaultSpringVisibility
 import com.example.ui.components.VaultSurfaceStroke
-import com.example.ui.components.amoledTileGradient
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ProfitEmerald
@@ -260,6 +259,7 @@ fun SetsScreen(
                 onOpenSearchedCard = viewModel::openCardDetail,
                 onOpenSearchedSealed = viewModel::openSealedDetail,
                 onFilterTouchActiveChanged = onFilterTouchActiveChanged,
+                onNavigateToScanner = onNavigateToScanner,
                 onNavigateToSettings = onNavigateToSettings,
                 modifier = Modifier.fillMaxSize()
             )
@@ -330,6 +330,7 @@ fun SetsScreen(
                     onScrollCollapsedChanged = onScrollCollapsedChanged,
                     onFilterTouchActiveChanged = onFilterTouchActiveChanged,
                     onDominantColor = { extracted -> detailDominantColor = extracted },
+                    onGridColumnsChanged = viewModel::setDefaultGridColumns,
                     onNavigateToSettings = onNavigateToSettings,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -428,6 +429,7 @@ private fun SetsOverviewBody(
     onOpenSearchedCard: (CardCatalogEntity) -> Unit,
     onOpenSearchedSealed: (SealedProductEntity) -> Unit,
     onFilterTouchActiveChanged: (Boolean) -> Unit = {},
+    onNavigateToScanner: () -> Unit,
     onNavigateToSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -447,7 +449,6 @@ private fun SetsOverviewBody(
         }
     }
 
-    val setsBackdrop = rememberLayerBackdrop()
     val density = LocalDensity.current
     var headerHeightPx by remember { mutableIntStateOf(0) }
     val headerHeightDp = with(density) { headerHeightPx.toDp() }.coerceAtLeast(100.dp)
@@ -483,8 +484,7 @@ private fun SetsOverviewBody(
     }
     val renderSetsHeaderTile: @Composable () -> Unit = {
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier.fillMaxWidth()
         ) {
             FloatingLiquidHeader(
                 backdrop = null,
@@ -597,20 +597,33 @@ private fun SetsOverviewBody(
                     maxLines = 1,
                     modifier = Modifier.weight(1f)
                 )
-                SettingsIconButton(
-                    onClick = onNavigateToSettings,
-                    modifier = Modifier.testTag("settings_button")
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    com.example.ui.components.HeaderActionIconButton(
+                        icon = VaultIcons.Scanner,
+                        contentDescription = "Skaner kart",
+                        onClick = onNavigateToScanner,
+                        iconSize = 18.dp,
+                        modifier = Modifier.testTag("sets_scanner_button")
+                    )
+                    SettingsIconButton(
+                        onClick = onNavigateToSettings,
+                        modifier = Modifier.testTag("settings_button")
+                    )
+                }
             }
 
             AnimatedVisibility(
                 visible = filtersExpanded,
                 enter = expandVertically(animationSpec = VaultSpringVisibility) + fadeIn(tween(160)),
-                exit = shrinkVertically(animationSpec = VaultSpringVisibility) + fadeOut(tween(120))
+                exit = shrinkVertically(animationSpec = tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeOut(tween(140))
             ) {
                 FloatingLiquidPanel(
                     backdrop = null,
-                    onTouchActiveChanged = onFilterTouchActiveChanged
+                    onTouchActiveChanged = onFilterTouchActiveChanged,
+                    modifier = Modifier.padding(top = 4.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (state.availableLanguages.size > 1) {
@@ -661,7 +674,7 @@ private fun SetsOverviewBody(
                                     }
                                     val selected = state.setListFilter == filter
                                     SoftPillChip(
-                                        label = "${filter.label} ($count)",
+                                        label = "${filter.label} (${Formatters.formatInt(count)})",
                                         selected = selected,
                                         onClick = { onSelectFilter(filter) },
                                         modifier = Modifier.testTag("sets_filter_${filter.name.lowercase()}")
@@ -678,8 +691,7 @@ private fun SetsOverviewBody(
     Box(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .layerBackdrop(setsBackdrop),
+                .fillMaxSize(),
             contentAlignment = Alignment.TopCenter
         ) {
             Box(
@@ -748,17 +760,6 @@ private fun SetsOverviewBody(
                             ) {
                                 renderSetsHeaderTile()
                             }
-                            item(
-                                key = "sets_search_query_label",
-                                span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }
-                            ) {
-                                Text(
-                                    text = "Wyniki wyszukiwania dla: „$trimmedQuery”",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = TextSecondary,
-                                    modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
-                                )
-                            }
                             if (state.sets.isNotEmpty()) {
                                 item(
                                     key = "sets_section_header",
@@ -771,7 +772,7 @@ private fun SetsOverviewBody(
                                         modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
                                     )
                                 }
-                                items(state.sets, key = { "set_${it.set.setId}" }) { item ->
+                                items(state.sets, key = { "set_${it.set.setId}" }, contentType = { "set_overview" }) { item ->
                                     SetOverviewRow(
                                         item = item,
                                         onClick = { onOpenSet(item.set.setId) }
@@ -857,12 +858,14 @@ private fun SetsOverviewBody(
                                 }
                                 items(
                             items = state.cardSearchResults,
-                            key = { "card_${it.cardId}" }
+                            key = { "card_${it.cardId}" },
+                            contentType = { "search_card" }
                         ) { card ->
                             SearchCardResultRow(
                                 card = card,
                                 eurPlnRate = state.eurPlnRate,
                                 priceType = state.priceType,
+                                priceTrend = state.priceTrends[com.example.domain.model.ItemPriceTrend.key("card", card.cardId)],
                                 showLanguageBadge = state.availableLanguages.size > 1,
                                 onRowClick = { onOpenSearchedCard(card) }
                             )
@@ -893,7 +896,8 @@ private fun SetsOverviewBody(
                         }
                         items(
                             items = state.sealedSearchResults,
-                            key = { "sealed_${it.sealedId}" }
+                            key = { "sealed_${it.sealedId}" },
+                            contentType = { "search_sealed" }
                         ) { sealed ->
                             val ownedQty = state.ownedSealedById[sealed.sealedId]?.totalQuantity ?: 0
                             SearchSealedResultRow(
@@ -901,6 +905,7 @@ private fun SetsOverviewBody(
                                 ownedQuantity = ownedQty,
                                 eurPlnRate = state.eurPlnRate,
                                 priceType = state.priceType,
+                                priceTrend = state.priceTrends[com.example.domain.model.ItemPriceTrend.key("sealed", sealed.sealedId)],
                                 showLanguageBadge = state.availableLanguages.size > 1,
                                 onRowClick = { onOpenSearchedSealed(sealed) }
                             )
@@ -963,7 +968,7 @@ private fun SetsOverviewBody(
                 ) {
                     renderSetsHeaderTile()
                 }
-                items(state.sets, key = { it.set.setId }) { item ->
+                items(state.sets, key = { it.set.setId }, contentType = { "set_overview" }) { item ->
                     SetOverviewRow(
                         item = item,
                         onClick = { onOpenSet(item.set.setId) }
@@ -981,6 +986,7 @@ private fun SearchCardResultRow(
     card: CardCatalogEntity,
     eurPlnRate: Double,
     priceType: CardmarketPriceType,
+    priceTrend: com.example.domain.model.ItemPriceTrend? = null,
     showLanguageBadge: Boolean,
     onRowClick: () -> Unit
 ) {
@@ -1018,7 +1024,7 @@ private fun SearchCardResultRow(
                         backgroundColor = ObsidianBg.copy(alpha = 0.68f),
                         contentColor = Color.White,
                         modifier = Modifier
-                            .align(Alignment.TopStart)
+                            .align(Alignment.BottomStart)
                             .padding(6.dp)
                     )
                 }
@@ -1045,17 +1051,35 @@ private fun SearchCardResultRow(
                 )
             }
 
-            Text(
-                text = if (pricePln != null && pricePln > 0.0) Formatters.formatPln(pricePln) else "—",
-                style = TabularNumberStyle.copy(
-                    fontSize = 12.sp,
-                    fontWeight = if (pricePln != null && pricePln > 0.0) FontWeight.SemiBold else FontWeight.Normal
-                ),
-                color = if (pricePln != null && pricePln > 0.0) ProfitEmerald else TextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (pricePln != null && pricePln > 0.0) Formatters.formatPln(pricePln) else "—",
+                    style = TabularNumberStyle.copy(
+                        fontSize = 12.sp,
+                        fontWeight = if (pricePln != null && pricePln > 0.0) FontWeight.SemiBold else FontWeight.Normal
+                    ),
+                    color = if (pricePln != null && pricePln > 0.0) ProfitEmerald else TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                val searchCardTrend = priceTrend?.let { com.example.ui.components.formatTrendSuffix(it) }
+                if (searchCardTrend != null) {
+                    val (trendText, trendColor) = searchCardTrend
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = trendText,
+                        style = TabularNumberStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = trendColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
         }
     }
 }
@@ -1154,6 +1178,7 @@ private fun SetDetailBody(
     onScrollCollapsedChanged: (Boolean) -> Unit = {},
     onFilterTouchActiveChanged: (Boolean) -> Unit = {},
     onDominantColor: (Color?) -> Unit = {},
+    onGridColumnsChanged: (Int) -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -1183,16 +1208,16 @@ private fun SetDetailBody(
     }
     val isSealedOnlySet = state.totalSetCardsLoaded == 0 && state.totalSetSealedLoaded > 0
     val effectiveCategory = if (isSealedOnlySet) SetDetailCategory.SEALED else state.selectedCategory
-    val detailBackdrop = rememberLayerBackdrop()
     var cardsFiltersExpanded by remember { mutableStateOf(false) }
     var sealedFiltersExpanded by remember { mutableStateOf(false) }
+    var isDetailFilterTouched by remember { mutableStateOf(false) }
+    var isDetailSegmentedTouched by remember { mutableStateOf(false) }
     val hasActiveCardsFilter = state.cardsFilter != SetCardsFilter.ALL
     val hasActiveSealedFilter = state.sealedFilter != SetCardsFilter.ALL
 
     val renderHeaderTile: @Composable () -> Unit = {
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier.fillMaxWidth()
         ) {
             FloatingLiquidHeader(
                 backdrop = null,
@@ -1413,15 +1438,6 @@ private fun SetDetailBody(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    LiquidGlassIconButton(
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Wróć do setów",
-                        onClick = onBack,
-                        size = 40.dp,
-                        iconSize = 19.dp,
-                        modifier = Modifier.testTag("set_detail_back_button")
-                    )
-
                     SetIconBadge(
                         set = selectedSet.set,
                         width = 44.dp,
@@ -1452,11 +1468,15 @@ private fun SetDetailBody(
                 AnimatedVisibility(
                     visible = cardsFiltersExpanded,
                     enter = expandVertically(animationSpec = VaultSpringVisibility) + fadeIn(tween(160)),
-                    exit = shrinkVertically(animationSpec = VaultSpringVisibility) + fadeOut(tween(120))
+                    exit = shrinkVertically(animationSpec = tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeOut(tween(140))
                 ) {
                     FloatingLiquidPanel(
                         backdrop = null,
-                        onTouchActiveChanged = onFilterTouchActiveChanged
+                        onTouchActiveChanged = { active ->
+                            isDetailFilterTouched = active
+                            onFilterTouchActiveChanged(active)
+                        },
+                        modifier = Modifier.padding(top = 4.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1480,11 +1500,15 @@ private fun SetDetailBody(
                 AnimatedVisibility(
                     visible = sealedFiltersExpanded,
                     enter = expandVertically(animationSpec = VaultSpringVisibility) + fadeIn(tween(160)),
-                    exit = shrinkVertically(animationSpec = VaultSpringVisibility) + fadeOut(tween(120))
+                    exit = shrinkVertically(animationSpec = tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeOut(tween(140))
                 ) {
                     FloatingLiquidPanel(
                         backdrop = null,
-                        onTouchActiveChanged = onFilterTouchActiveChanged
+                        onTouchActiveChanged = { active ->
+                            isDetailFilterTouched = active
+                            onFilterTouchActiveChanged(active)
+                        },
+                        modifier = Modifier.padding(top = 4.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1508,11 +1532,24 @@ private fun SetDetailBody(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    val detailCategories = remember { SetDetailCategory.entries }
+    val currentCatIdx = detailCategories.indexOf(effectiveCategory).coerceAtLeast(0)
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.example.ui.components.LocalBlockParentTabSwipe provides { isDetailSegmentedTouched = it }
+    ) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .horizontalTabSwipeGesture(
+                enabled = !isSealedOnlySet && !isDetailFilterTouched && !isDetailSegmentedTouched,
+                currentIndex = currentCatIdx,
+                itemCount = detailCategories.size,
+                onSelectIndex = { idx -> onSelectCategory(detailCategories[idx]) }
+            )
+    ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .layerBackdrop(detailBackdrop),
+                .fillMaxSize(),
             contentAlignment = Alignment.TopCenter
         ) {
             Box(
@@ -1552,7 +1589,10 @@ private fun SetDetailBody(
                         }
                     } else {
                         val cardsGridState = rememberLazyGridState()
-                        var cardsGridColumns by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(3) }
+                        var cardsGridColumns by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(state.defaultGridColumns) }
+                        LaunchedEffect(state.defaultGridColumns) {
+                            cardsGridColumns = state.defaultGridColumns
+                        }
                         ReportLazyGridScrollCollapse(
                             gridState = cardsGridState,
                             onCollapsedChanged = onScrollCollapsedChanged
@@ -1573,7 +1613,10 @@ private fun SetDetailBody(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
                                 .fillMaxSize()
-                                .detectPinchGridColumns(cardsGridColumns) { cardsGridColumns = it }
+                                .detectPinchGridColumns(cardsGridColumns) { cols ->
+                                    cardsGridColumns = cols
+                                    onGridColumnsChanged(cols)
+                                }
                         ) {
                             item(
                                 key = "set_detail_header_cards",
@@ -1581,24 +1624,12 @@ private fun SetDetailBody(
                             ) {
                                 renderHeaderTile()
                             }
-                            if (trimmedQuery.isNotEmpty()) {
-                                item(
-                                    key = "set_detail_search_label_cards",
-                                    span = { androidx.compose.foundation.lazy.grid.GridItemSpan(cardsGridColumns) }
-                                ) {
-                                    Text(
-                                        text = "Wyniki wyszukiwania dla: „$trimmedQuery”",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = TextSecondary,
-                                        modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
-                                    )
-                                }
-                            }
-                            items(filteredSetCards, key = { it.card.cardId }) { item ->
+                            items(filteredSetCards, key = { it.card.cardId }, contentType = { "set_card" }) { item ->
                                 SetChecklistCardItem(
                                     item = item,
                                     eurPlnRate = state.eurPlnRate,
                                     priceType = state.priceType,
+                                    priceTrend = state.priceTrends[com.example.domain.model.ItemPriceTrend.key("card", item.card.cardId)],
                                     onClick = { onCardClick(item.card) }
                                 )
                             }
@@ -1659,13 +1690,14 @@ private fun SetDetailBody(
                             ) {
                                 renderHeaderTile()
                             }
-                            items(filteredSetSealed, key = { it.sealedId }) { sealed ->
+                            items(filteredSetSealed, key = { it.sealedId }, contentType = { "set_sealed" }) { sealed ->
                                 val ownedQty = state.ownedSealedById[sealed.sealedId]?.totalQuantity ?: 0
                                 SetSealedGridItem(
                                     sealed = sealed,
                                     ownedQuantity = ownedQty,
                                     eurPlnRate = state.eurPlnRate,
                                     priceType = state.priceType,
+                                    priceTrend = state.priceTrends[com.example.domain.model.ItemPriceTrend.key("sealed", sealed.sealedId)],
                                     onClick = { onSealedClick(sealed) }
                                 )
                             }
@@ -1674,6 +1706,7 @@ private fun SetDetailBody(
                 }
             }
         }
+    }
     }
 }
 
@@ -1685,8 +1718,8 @@ private fun SetDetailCategorySwitcher(
     onSelectCategory: (SetDetailCategory) -> Unit
 ) {
     val tabs = listOf(
-        SetDetailCategory.CARDS to "Karty ($cardsCount)",
-        SetDetailCategory.SEALED to "Produkty ($sealedCount)"
+        SetDetailCategory.CARDS to "Karty (${Formatters.formatInt(cardsCount)})",
+        SetDetailCategory.SEALED to "Produkty (${Formatters.formatInt(sealedCount)})"
     )
     LiquidSegmentedControl(
         options = tabs.map { it.second },
@@ -1703,6 +1736,7 @@ private fun SearchSealedResultRow(
     ownedQuantity: Int,
     eurPlnRate: Double,
     priceType: CardmarketPriceType,
+    priceTrend: com.example.domain.model.ItemPriceTrend? = null,
     showLanguageBadge: Boolean,
     onRowClick: () -> Unit
 ) {
@@ -1731,25 +1765,29 @@ private fun SearchSealedResultRow(
                     modifier = Modifier.fillMaxWidth()
                 )
                 val langBadge = sealed.languageBadgeLabel()
-                if (showLanguageBadge && langBadge != null) {
-                    ArtworkPillBadge(
-                        text = langBadge,
-                        backgroundColor = ObsidianBg.copy(alpha = 0.68f),
-                        contentColor = Color.White,
+                if ((showLanguageBadge && langBadge != null) || isOwned) {
+                    Row(
                         modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(6.dp)
-                    )
-                }
-                if (isOwned) {
-                    ArtworkPillBadge(
-                        text = "×$ownedQuantity",
-                        backgroundColor = ProfitEmerald.copy(alpha = 0.92f),
-                        contentColor = ObsidianBg,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                    )
+                            .align(Alignment.BottomStart)
+                            .padding(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (showLanguageBadge && langBadge != null) {
+                            ArtworkPillBadge(
+                                text = langBadge,
+                                backgroundColor = ObsidianBg.copy(alpha = 0.68f),
+                                contentColor = Color.White
+                            )
+                        }
+                        if (isOwned) {
+                            ArtworkPillBadge(
+                                text = "×${Formatters.formatInt(ownedQuantity)}",
+                                backgroundColor = ObsidianBg.copy(alpha = 0.68f),
+                                contentColor = Color.White
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1774,17 +1812,35 @@ private fun SearchSealedResultRow(
                 )
             }
 
-            Text(
-                text = if (pricePln != null && pricePln > 0.0) Formatters.formatPln(pricePln) else "—",
-                style = TabularNumberStyle.copy(
-                    fontSize = 12.sp,
-                    fontWeight = if (pricePln != null && pricePln > 0.0) FontWeight.SemiBold else FontWeight.Normal
-                ),
-                color = if (pricePln != null && pricePln > 0.0) ProfitEmerald else TextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (pricePln != null && pricePln > 0.0) Formatters.formatPln(pricePln) else "—",
+                    style = TabularNumberStyle.copy(
+                        fontSize = 12.sp,
+                        fontWeight = if (pricePln != null && pricePln > 0.0) FontWeight.SemiBold else FontWeight.Normal
+                    ),
+                    color = if (pricePln != null && pricePln > 0.0) ProfitEmerald else TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                val searchCardTrend = priceTrend?.let { com.example.ui.components.formatTrendSuffix(it) }
+                if (searchCardTrend != null) {
+                    val (trendText, trendColor) = searchCardTrend
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = trendText,
+                        style = TabularNumberStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = trendColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
         }
     }
 }
@@ -1795,6 +1851,7 @@ private fun SetSealedGridItem(
     ownedQuantity: Int = 0,
     eurPlnRate: Double = 4.30,
     priceType: CardmarketPriceType = CardmarketPriceType.AVG,
+    priceTrend: com.example.domain.model.ItemPriceTrend? = null,
     onClick: () -> Unit
 ) {
     val isOwned = ownedQuantity > 0
@@ -1803,7 +1860,7 @@ private fun SetSealedGridItem(
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = if (isOwned) ProfitEmerald.copy(alpha = 0.08f) else Color(0xFF141414),
+        color = Color(0xFF141414),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
@@ -1820,12 +1877,12 @@ private fun SetSealedGridItem(
                     modifier = Modifier.fillMaxWidth()
                 )
                 ArtworkPillBadge(
-                    text = if (isOwned) "×$ownedQuantity" else "Brak",
-                    backgroundColor = if (isOwned) ProfitEmerald.copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.62f),
-                    contentColor = if (isOwned) ObsidianBg else Color.White.copy(alpha = 0.85f),
+                    text = if (isOwned) "×${Formatters.formatInt(ownedQuantity)}" else "Brak",
+                    backgroundColor = ObsidianBg.copy(alpha = 0.68f),
+                    contentColor = Color.White,
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(5.dp)
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
                 )
             }
 
@@ -1845,20 +1902,37 @@ private fun SetSealedGridItem(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = sealed.setCode,
+                    text = if (pricePln != null) Formatters.formatPln(pricePln) else sealed.setCode,
                     style = TabularNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                    color = CyanAccent,
-                    maxLines = 1
+                    color = if (pricePln != null) ProfitEmerald else CyanAccent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
-                Text(
-                    text = if (pricePln != null) Formatters.formatPln(pricePln) else "PRODUKT",
-                    style = TabularNumberStyle.copy(
-                        fontSize = if (pricePln != null) 11.sp else 9.sp,
-                        fontWeight = if (pricePln != null) FontWeight.SemiBold else FontWeight.Normal
-                    ),
-                    color = if (pricePln != null) ProfitEmerald else TextMuted,
-                    maxLines = 1
-                )
+                val setSealedTrend = priceTrend?.let { com.example.ui.components.formatTrendSuffix(it) }
+                if (setSealedTrend != null) {
+                    val (trendText, trendColor) = setSealedTrend
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = trendText,
+                        style = TabularNumberStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                        color = trendColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (pricePln != null) sealed.setCode else "PRODUKT",
+                        style = TabularNumberStyle.copy(
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Normal
+                        ),
+                        color = TextMuted,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }
@@ -1869,6 +1943,7 @@ private fun SetChecklistCardItem(
     item: SetCardChecklistItem,
     eurPlnRate: Double = 4.30,
     priceType: CardmarketPriceType = CardmarketPriceType.AVG,
+    priceTrend: com.example.domain.model.ItemPriceTrend? = null,
     onClick: () -> Unit
 ) {
     val card = item.card
@@ -1884,7 +1959,7 @@ private fun SetChecklistCardItem(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (item.isOwned) ProfitEmerald.copy(alpha = 0.08f) else Color(0xFF141414),
+        color = Color(0xFF141414),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
@@ -1899,30 +1974,38 @@ private fun SetChecklistCardItem(
                 CardArtwork(
                     card = card,
                     highRes = false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .alpha(if (item.isOwned) 1f else 0.58f)
+                    modifier = Modifier.fillMaxWidth()
                 )
-
-                if (item.hasMultiplePrints) {
-                    ArtworkPillBadge(
-                        text = "${item.variantCards.size} war.",
-                        backgroundColor = Color.Black.copy(alpha = 0.65f),
-                        contentColor = Color.White,
+                if (!item.isOwned) {
+                    Box(
                         modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(5.dp)
+                            .matchParentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.Black.copy(alpha = 0.42f))
                     )
                 }
 
-                ArtworkPillBadge(
-                    text = if (item.isOwned) "×${item.ownedQuantity}" else "Brak",
-                    backgroundColor = if (item.isOwned) ProfitEmerald.copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.62f),
-                    contentColor = if (item.isOwned) ObsidianBg else Color.White.copy(alpha = 0.85f),
+                Row(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(5.dp)
-                )
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (item.hasMultiplePrints) {
+                        ArtworkPillBadge(
+                            text = "${Formatters.formatInt(item.variantCards.size)} war.",
+                            backgroundColor = ObsidianBg.copy(alpha = 0.68f),
+                            contentColor = Color.White
+                        )
+                    }
+
+                    ArtworkPillBadge(
+                        text = if (item.isOwned) "×${Formatters.formatInt(item.ownedQuantity)}" else "Brak",
+                        backgroundColor = ObsidianBg.copy(alpha = 0.68f),
+                        contentColor = Color.White
+                    )
+                }
             }
 
             // Fixed 1+1+1 line metadata guarantees 100% uniform tile height across the entire grid
@@ -1953,39 +2036,35 @@ private fun SetChecklistCardItem(
                 overflow = TextOverflow.Ellipsis
             )
 
-            Text(
-                text = if (pricePln != null) Formatters.formatPln(pricePln) else "—",
-                style = TabularNumberStyle.copy(
-                    fontSize = 10.sp,
-                    fontWeight = if (pricePln != null) FontWeight.SemiBold else FontWeight.Normal
-                ),
-                color = if (pricePln != null) ProfitEmerald else TextMuted,
-                minLines = 1,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (pricePln != null) Formatters.formatPln(pricePln) else "—",
+                    style = TabularNumberStyle.copy(
+                        fontSize = 10.sp,
+                        fontWeight = if (pricePln != null) FontWeight.SemiBold else FontWeight.Normal
+                    ),
+                    color = if (pricePln != null) ProfitEmerald else TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                val setCardTrend = priceTrend?.let { com.example.ui.components.formatTrendSuffix(it) }
+                if (setCardTrend != null) {
+                    val (trendText, trendColor) = setCardTrend
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = trendText,
+                        style = TabularNumberStyle.copy(fontSize = 8.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = trendColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
         }
-    }
-}
-
-@Composable
-private fun SetProgressBar(
-    fraction: Float,
-    isCompleted: Boolean,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .height(4.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.12f))
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                .clip(CircleShape)
-                .background(if (isCompleted) ProfitEmerald else Color.White)
-        )
     }
 }
