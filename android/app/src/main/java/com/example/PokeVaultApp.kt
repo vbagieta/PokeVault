@@ -11,6 +11,12 @@ import com.example.data.remote.CardmarketPriceGuideClient
 import com.example.data.remote.CardmarketPriceSyncJobService
 import com.example.data.remote.HiResImageManager
 import com.example.data.remote.RemoteCatalogManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import com.example.data.repository.BackupManager
 import com.example.data.repository.PokeVaultRepository
 import com.example.data.source.DatabaseZipImporter
@@ -56,10 +62,20 @@ class PokeVaultApp : Application(), ImageLoaderFactory {
     lateinit var container: AppContainer
         private set
 
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         HiResImageManager.initialize(this)
         container = AppContainer(this)
+        appScope.launch {
+            container.repository.prefsFlow
+                .map { it.gyroCardTiltEnabled }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    HiResImageManager.setGyroCardTiltEnabled(enabled)
+                }
+        }
         CardmarketPriceSyncJobService.schedule(this)
     }
 

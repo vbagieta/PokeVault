@@ -169,7 +169,41 @@ fun DeveloperStatesScreen(
     var showDeleteSnapshotsDialog by remember { mutableStateOf(false) }
     var showClearPriceHistoryDialog by remember { mutableStateOf(false) }
     var showDeleteHiResDialog by remember { mutableStateOf(false) }
+    var showHiddenLabsTools by remember { mutableStateOf(false) }
     val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
+
+    // Shake-to-reveal hidden Labs sections ("Układ i trendy" + "Tryb demo")
+    DisposableEffect(context) {
+        val sensorManager = context.getSystemService(android.content.Context.SENSOR_SERVICE) as? android.hardware.SensorManager
+        val accel = sensorManager?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
+        var lastShakeAtMs = 0L
+        val listener = object : android.hardware.SensorEventListener {
+            override fun onSensorChanged(event: android.hardware.SensorEvent) {
+                val x = event.values[0] / android.hardware.SensorManager.GRAVITY_EARTH
+                val y = event.values[1] / android.hardware.SensorManager.GRAVITY_EARTH
+                val z = event.values[2] / android.hardware.SensorManager.GRAVITY_EARTH
+                val gForce = kotlin.math.sqrt((x * x + y * y + z * z).toDouble()).toFloat()
+                val now = android.os.SystemClock.uptimeMillis()
+                if (gForce > 2.35f && now - lastShakeAtMs > 900L) {
+                    lastShakeAtMs = now
+                    showHiddenLabsTools = !showHiddenLabsTools
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    android.widget.Toast.makeText(
+                        context,
+                        if (showHiddenLabsTools) "Odkryto ukryte opcje Labs" else "Ukryto zaawansowane opcje Labs",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) = Unit
+        }
+        if (accel != null) {
+            sensorManager.registerListener(listener, accel, android.hardware.SensorManager.SENSOR_DELAY_UI)
+        }
+        onDispose {
+            sensorManager?.unregisterListener(listener)
+        }
+    }
 
     val predictiveBackProgress = remember { Animatable(0f) }
     LaunchedEffect(predictiveBackProgress.value) {
@@ -224,10 +258,11 @@ fun DeveloperStatesScreen(
     val isAltCollectionView = remember(statesByKey) {
         statesByKey["alternative_collection_view"]?.currentValue.equals("true", ignoreCase = true)
     }
-    val visibleStates = remember(states, isAltCollectionView) {
+    val visibleStates = remember(states, isAltCollectionView, showHiddenLabsTools) {
         states.filterNot { entry ->
             entry.key in hiddenDeveloperKeys ||
-                (entry.key == "hide_card_number_in_collection" && isAltCollectionView)
+                (entry.key == "hide_card_number_in_collection" && isAltCollectionView) ||
+                (entry.key == "demo_mode_enabled" && !showHiddenLabsTools)
         }
     }
     val hintEntries = remember(visibleStates) { visibleStates.filter { it.store == PersistedStateStore.HINTS } }
@@ -262,13 +297,13 @@ fun DeveloperStatesScreen(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "Ustawienia dewelopera",
+                        text = "Labs",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = TextPrimary
                     )
                     Text(
-                        text = "${com.example.ui.util.Formatters.formatInt(visibleStates.size)} widocznych stanów • ${com.example.ui.util.Formatters.formatInt(modifiedCount)} zmienionych",
-                        style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                        text = "Funkcje eksperymentalne i narzędzia",
+                        style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
                 }
@@ -285,7 +320,8 @@ fun DeveloperStatesScreen(
                 )
             }
 
-            item(key = "section_layout_and_trends") {
+            if (showHiddenLabsTools) {
+                item(key = "section_layout_and_trends") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Układ i trendy",
@@ -394,11 +430,12 @@ fun DeveloperStatesScreen(
                     }
                 }
             }
+            }
 
-                if (hintEntries.isNotEmpty()) {
+                if (showHiddenLabsTools && hintEntries.isNotEmpty()) {
                     item(key = "section_hints") {
                         DevStatesSection(
-                            title = "Podpowiedzi i tutoriale (${hintEntries.size})",
+                            title = "Podpowiedzi",
                             entries = hintEntries,
                             toggleBackdrop = toggleBackdrop,
                             onToggleBoolean = { entry, checked ->
@@ -419,7 +456,7 @@ fun DeveloperStatesScreen(
                 if (datastoreEntries.isNotEmpty()) {
                     item(key = "section_datastore") {
                         DevStatesSection(
-                            title = "Preferencje i stany wewnętrzne (${datastoreEntries.size})",
+                            title = "Eksperymenty i opcje",
                             entries = datastoreEntries,
                             toggleBackdrop = toggleBackdrop,
                             onToggleBoolean = { entry, checked ->
@@ -721,7 +758,7 @@ fun DeveloperStatesScreen(
                                     color = LossCoral.copy(alpha = 0.95f)
                                 )
                                 Text(
-                                    text = "Przywraca wszystkie podpowiedzi oraz preferencje (z zachowaniem trybu dewelopera).",
+                                    text = "Przywraca domyślne ustawienia Labs i podpowiedzi.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary
                                 )
@@ -954,7 +991,7 @@ fun DeveloperStatesScreen(
             title = { Text("Resetować wszystkie stany?", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Text(
-                    "Przywróci domyślne wartości wszystkich podpowiedzi i zapisanych stanów DataStore (tryb dewelopera pozostanie włączony). Kolekcja kart nie zostanie usunięta.",
+                    "Przywróci domyślne wartości wszystkich opcji Labs i podpowiedzi. Twoja kolekcja kart pozostanie nienaruszona.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -1042,29 +1079,22 @@ private fun DevStatsTile(
                         modifier = Modifier.weight(1f)
                     )
                 }
-            }
-        }
-        Surface(
-            shape = DevStatesCardShape,
-            color = VaultSurfaceElevated,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = "Aktualizacja pliku Cardmarket S3",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted
-                )
-                Text(
-                    text = s3UpdatedText,
-                    style = MaterialTheme.typography.titleMedium.merge(TabularNumberStyle).copy(fontWeight = FontWeight.SemiBold),
-                    color = TextPrimary
-                )
+                HorizontalDivider(thickness = 0.5.dp, color = DevStatesSeparator)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Aktualizacja pliku Cardmarket S3",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
+                    )
+                    Text(
+                        text = s3UpdatedText,
+                        style = MaterialTheme.typography.bodyMedium.merge(TabularNumberStyle).copy(fontWeight = FontWeight.SemiBold),
+                        color = TextPrimary
+                    )
+                }
             }
         }
     }
@@ -1162,17 +1192,29 @@ private fun DevStateRow(
     }
     val displayVal = entry.currentValue.ifEmpty { "(puste)" }
     val displayTitle = when (entry.key) {
-        "hide_unmapped_sealed_and_cards" -> "Ukrywaj karty i produkty bez ceny"
-        "record_all_catalog_prices_history" -> "Zapisuj historię cen całego katalogu"
-        "alternative_collection_view" -> "Alternatywny wygląd kolekcji"
+        "gyro_card_tilt_enabled" -> "Efekt 3D kart (żyroskop)"
+        "hide_unmapped_sealed_and_cards" -> "Ukrywaj pozycje bez ceny"
+        "record_all_catalog_prices_history" -> "Historia cen całego katalogu"
+        "alternative_collection_view" -> "Alternatywny widok kolekcji"
         "hide_card_number_in_collection" -> "Ukrywaj numer karty w kolekcji"
-        "demo_mode_enabled" -> "Tryb demo wykresów i trendów"
-        "daily_price_snapshots_enabled" -> "Dzienne snapshoty wartości kolekcji"
-        "swipe_delete_hint_shown" -> "Podpowiedź usuwania przesunięciem"
-        "pinch_grid_hint_shown" -> "Podpowiedź zmiany siatki 2×N / 3×N"
-        "database_imported" -> "Status importu bazy katalogu"
-        "developer_mode_enabled" -> "Tryb dewelopera"
+        "demo_mode_enabled" -> "Tryb demo"
+        "daily_price_snapshots_enabled" -> "Dzienne snapshoty kolekcji"
+        "swipe_delete_hint_shown" -> "Podpowiedź usuwania gestem"
+        "pinch_grid_hint_shown" -> "Podpowiedź zmiany siatki"
+        "database_imported" -> "Status importu bazy"
+        "developer_mode_enabled" -> "Labs"
         else -> entry.key
+    }
+    val simpleDescription = when (entry.key) {
+        "gyro_card_tilt_enabled" -> "Delikatnie przechyla powiększoną kartę w 3D wraz z ruchem telefonu i dodaje subtelny połysk światła oraz efekt holo."
+        "hide_unmapped_sealed_and_cards" -> "Ukrywa w widokach karty i produkty, które nie mają przypisanej ceny."
+        "record_all_catalog_prices_history" -> "Zapisuje codzienne ceny dla wszystkich zainstalowanych modułów."
+        "alternative_collection_view" -> "Przełącza układ kolekcji na poprzedni styl wyświetlania."
+        "hide_card_number_in_collection" -> "Ukrywa numer karty na kafelkach w głównej kolekcji."
+        "demo_mode_enabled" -> "Pokazuje przykładowe wykresy i trendy do testowania wyglądu."
+        "swipe_delete_hint_shown" -> "Czy podpowiedź usuwania egzemplarza przesunięciem była już pokazana."
+        "pinch_grid_hint_shown" -> "Czy animacja zmiany rozmiaru siatki była już pokazana."
+        else -> entry.description
     }
 
     Row(
@@ -1185,67 +1227,25 @@ private fun DevStateRow(
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
                 text = displayTitle,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                 color = TextPrimary
             )
-            if (displayTitle != entry.key) {
+            if (simpleDescription.isNotBlank()) {
                 Text(
-                    text = entry.key,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted
-                )
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = VaultSurfaceHighest
-                ) {
-                    Text(
-                        text = typeLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
-                        color = TextSecondary,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-                if (entry.isModified) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = CyanAccent.copy(alpha = 0.16f)
-                    ) {
-                        Text(
-                            text = "Zmieniony",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
-                            color = CyanAccent,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-            if (entry.description.isNotBlank()) {
-                Text(
-                    text = entry.description,
+                    text = simpleDescription,
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary
                 )
             }
             if (entry.type != PersistedStateType.BOOLEAN) {
                 Text(
-                    text = "Wartość: $displayVal",
+                    text = displayVal,
                     style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
                     color = if (entry.currentValue.isEmpty()) TextMuted else TextPrimary.copy(alpha = 0.85f)
-                )
-            } else {
-                Text(
-                    text = "Domyślnie: ${entry.defaultValue}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted
                 )
             }
         }

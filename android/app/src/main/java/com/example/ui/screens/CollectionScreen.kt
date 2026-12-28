@@ -1650,22 +1650,22 @@ private fun EmptyCollectionState(
                             color = TextSecondary,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        com.example.ui.components.LiquidGlassWhiteButton(
-                            onClick = onOpenRemoteEras,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp)
-                                .testTag("empty_open_remote_modules_button")
-                        ) {
-                            Text(
-                                text = "Pobierz moduły kart",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = ObsidianBg
-                            )
-                        }
                     }
+                }
+                Spacer(modifier = Modifier.height(22.dp))
+                com.example.ui.components.LiquidGlassWhiteButton(
+                    onClick = onOpenRemoteEras,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .testTag("empty_open_remote_modules_button")
+                ) {
+                    Text(
+                        text = "Pobierz moduły kart",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = ObsidianBg
+                    )
                 }
                 return@Column
             }

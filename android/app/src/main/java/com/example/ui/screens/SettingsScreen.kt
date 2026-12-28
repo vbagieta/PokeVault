@@ -914,7 +914,28 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. Zarządzanie danymi (na samym dole)
+            // 6. Labs (zawsze widoczne przed usuwaniem kolekcji)
+            SectionHeader(title = "Labs")
+            SettingsCard {
+                SettingsRow(
+                    icon = androidx.compose.material.icons.Icons.Filled.Refresh,
+                    iconTint = TextSecondary,
+                    title = "Labs",
+                    subtitle = "Funkcje eksperymentalne, grafiki hi-res, statystyki i historia cen.",
+                    onClick = { if (!state.isBusy) onOpenDeveloperStates() },
+                    trailing = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = TextMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("settings_dev_reset_hidden_states")
+                )
+            }
+
+            // 7. Zarządzanie danymi (na samym dole)
             SectionHeader(title = "Zarządzanie danymi")
             SettingsCard(
                 containerColor = LossCoral.copy(alpha = 0.08f),
@@ -931,59 +952,16 @@ fun SettingsScreen(
                 )
             }
 
-            if (state.developerModeEnabled) {
-                SectionHeader(title = "Tryb dewelopera")
-                SettingsCard {
-                    SettingsRow(
-                        icon = androidx.compose.material.icons.Icons.Filled.Refresh,
-                        iconTint = TextSecondary,
-                        title = "Ustawienia dewelopera",
-                        subtitle = "Statystyki, podpowiedzi, snapshoty wykresu i historia cen.",
-                        onClick = { if (!state.isBusy) onOpenDeveloperStates() },
-                        trailing = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = TextMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        modifier = Modifier.testTag("settings_dev_reset_hidden_states")
-                    )
-                }
-            }
-
             Spacer(modifier = Modifier.height(24.dp))
 
             Text(
                 text = "PokéVault ${BuildConfig.VERSION_NAME}",
                 style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                color = if (state.developerModeEnabled) TextSecondary else TextMuted,
+                color = TextMuted,
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
                     .navigationBarsPadding()
-                    .padding(bottom = 16.dp)
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                        indication = null
-                    ) {
-                        val now = android.os.SystemClock.uptimeMillis()
-                        if (now - lastVersionTapMs > 2500L) {
-                            versionTapCount = 1
-                        } else {
-                            versionTapCount += 1
-                        }
-                        lastVersionTapMs = now
-                        if (versionTapCount >= 5) {
-                            versionTapCount = 0
-                            devHaptic.performHapticFeedback(
-                                androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove
-                            )
-                            viewModel.toggleDeveloperMode()
-                        }
-                    }
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(bottom = 16.dp, top = 6.dp)
                     .testTag("settings_app_version")
             )
         }

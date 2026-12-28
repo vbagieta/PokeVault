@@ -100,6 +100,13 @@ object HiResImageManager {
     private val _state = MutableStateFlow(HiResImagesState())
     val state: StateFlow<HiResImagesState> = _state.asStateFlow()
 
+    private val _gyroCardTiltEnabled = MutableStateFlow(false)
+    val gyroCardTiltEnabled: StateFlow<Boolean> = _gyroCardTiltEnabled.asStateFlow()
+
+    fun setGyroCardTiltEnabled(enabled: Boolean) {
+        _gyroCardTiltEnabled.value = enabled
+    }
+
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)

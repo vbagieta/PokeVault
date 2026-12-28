@@ -106,6 +106,7 @@ data class VaultPrefsSnapshot(
     val defaultGridColumns: Int = 2,
     val cardTrendRange: String = "D7",
     val forceEmptyCollectionPreview: String = "none",
+    val gyroCardTiltEnabled: Boolean = false,
     val customSets: List<CustomSetEntry> = emptyList(),
     val priceMetricMode: String = "AVG",
     val installedModules: List<InstalledModuleMeta> = emptyList(),
@@ -278,6 +279,11 @@ class VaultPreferences(private val context: Context) {
             "force_empty_collection_preview",
             "none",
             "Wymusza podgląd ekranu pustego skarbca lub braku zainstalowanych modułów (none, empty_vault, no_modules)."
+        )
+        val GYRO_CARD_TILT_ENABLED = regBoolean(
+            "gyro_card_tilt_enabled",
+            false,
+            "Delikatnie przechyla powiększoną kartę w przestrzeni 3D wraz z ruchem telefonu oraz dodaje subtelny połysk światła i efekt holo."
         )
         val CUSTOM_SETS = regString(
             "custom_sets",
@@ -587,6 +593,7 @@ class VaultPreferences(private val context: Context) {
             defaultGridColumns = if ((prefs[Keys.DEFAULT_GRID_COLUMNS] ?: 2) == 3) 3 else 2,
             cardTrendRange = (prefs[Keys.CARD_TREND_RANGE] ?: "D7").ifBlank { "D7" },
             forceEmptyCollectionPreview = (prefs[Keys.FORCE_EMPTY_COLLECTION_PREVIEW] ?: "none").ifBlank { "none" },
+            gyroCardTiltEnabled = prefs[Keys.GYRO_CARD_TILT_ENABLED] ?: false,
             customSets = parseCustomSets(prefs[Keys.CUSTOM_SETS]),
             priceMetricMode = (prefs[Keys.PRICE_METRIC_MODE] ?: "AVG").let {
                 if (it.equals("TREND", ignoreCase = true) || it.isBlank()) "AVG" else it
@@ -707,6 +714,12 @@ class VaultPreferences(private val context: Context) {
         }
         context.vaultDataStore.edit { prefs ->
             prefs[Keys.FORCE_EMPTY_COLLECTION_PREVIEW] = normalized
+        }
+    }
+
+    suspend fun setGyroCardTiltEnabled(enabled: Boolean) {
+        context.vaultDataStore.edit { prefs ->
+            prefs[Keys.GYRO_CARD_TILT_ENABLED] = enabled
         }
     }
 

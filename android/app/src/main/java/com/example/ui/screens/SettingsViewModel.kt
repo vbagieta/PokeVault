@@ -421,9 +421,9 @@ class SettingsViewModel(
             val next = !repository.prefsFlow.first().developerModeEnabled
             repository.setDeveloperModeEnabled(next)
             statusMessageFlow.value = if (next) {
-                "Tryb dewelopera włączony."
+                "Labs włączone."
             } else {
-                "Tryb dewelopera wyłączony."
+                "Labs wyłączone."
             }
         }
     }
