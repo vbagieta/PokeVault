@@ -63,19 +63,19 @@ enum class CollectionContentTab {
 
 enum class CollectionCardsSort(val label: String, val shortLabel: String) {
     DEFAULT("Ostatnio dodane", "Ostatnie"),
-    PRICE_DESC("Cena malejąco", "Cena ↓"),
-    PRICE_ASC("Cena rosnąco", "Cena ↑"),
+    PRICE_DESC("Cena ↓", "Cena ↓"),
+    PRICE_ASC("Cena ↑", "Cena ↑"),
     TREND_DESC("Trend wzrost", "Trend ↑"),
     TREND_ASC("Trend spadek", "Trend ↓"),
-    RARITY_DESC("Rzadkość malejąco", "Rzadkość ↓"),
-    RARITY_ASC("Rzadkość rosnąco", "Rzadkość ↑"),
+    RARITY_DESC("Rzadkość ↓", "Rzadkość ↓"),
+    RARITY_ASC("Rzadkość ↑", "Rzadkość ↑"),
     NUMBER("Numer karty", "Numer")
 }
 
 enum class CollectionSealedSort(val label: String, val shortLabel: String) {
     DEFAULT("Ostatnio dodane", "Ostatnie"),
-    PRICE_DESC("Cena malejąco", "Cena ↓"),
-    PRICE_ASC("Cena rosnąco", "Cena ↑"),
+    PRICE_DESC("Cena ↓", "Cena ↓"),
+    PRICE_ASC("Cena ↑", "Cena ↑"),
     TREND_DESC("Trend wzrost", "Trend ↑"),
     TREND_ASC("Trend spadek", "Trend ↓")
 }

@@ -61,6 +61,7 @@ data class SettingsUiState(
     val defaultGridColumns: Int = 2,
     val cardTrendRange: com.example.domain.model.ChartRange = com.example.domain.model.ChartRange.D7,
     val forceEmptyCollectionPreview: String = "none",
+    val gyroCardTiltEnabled: Boolean = false,
     val portfolioSnapshots: List<PortfolioSnapshotEntity> = emptyList(),
     val persistedStates: List<com.example.data.local.PersistedStateEntry> = emptyList()
 )
@@ -77,6 +78,7 @@ private data class RemoteCatalogSlice(
     val defaultGridColumns: Int = 2,
     val cardTrendRange: com.example.domain.model.ChartRange = com.example.domain.model.ChartRange.D7,
     val forceEmptyCollectionPreview: String = "none",
+    val gyroCardTiltEnabled: Boolean = false,
     val portfolioSnapshots: List<PortfolioSnapshotEntity> = emptyList(),
     val persistedStates: List<com.example.data.local.PersistedStateEntry> = emptyList()
 )
@@ -196,6 +198,7 @@ class SettingsViewModel(
                 com.example.domain.model.ChartRange.valueOf(prefs.cardTrendRange)
             }.getOrDefault(com.example.domain.model.ChartRange.D7),
             forceEmptyCollectionPreview = prefs.forceEmptyCollectionPreview,
+            gyroCardTiltEnabled = prefs.gyroCardTiltEnabled,
             portfolioSnapshots = snapshots.sortedByDescending { it.dateKey },
             persistedStates = persistedStates
         )
@@ -226,6 +229,21 @@ class SettingsViewModel(
     fun setForceEmptyCollectionPreview(mode: String) {
         viewModelScope.launch {
             repository.setForceEmptyCollectionPreview(mode)
+        }
+    }
+
+    fun setGyroCardTiltEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setGyroCardTiltEnabled(enabled)
+        }
+    }
+
+    fun downloadAppUpdate(context: Context) {
+        viewModelScope.launch {
+            val result = com.example.data.remote.AppUpdateManager.downloadAndLaunchInstaller(context)
+            result.onFailure { err ->
+                statusMessageFlow.value = "Błąd pobierania aktualizacji: ${err.localizedMessage ?: "nieznany błąd"}"
+            }
         }
     }
 
@@ -277,10 +295,13 @@ class SettingsViewModel(
         }
     }
 
-    fun syncPricesNow() {
+    fun syncPricesNow(context: Context? = null) {
         viewModelScope.launch {
             busyFlow.value = true
-            val result = repository.syncCollectionPricesAndRecordSnapshot()
+            val result = repository.syncCollectionPricesAndRecordSnapshot(
+                forceAll = true,
+                context = context
+            )
             statusMessageFlow.value = result.fold(
                 onSuccess = {
                     "Zaktualizowano ceny kolekcji."

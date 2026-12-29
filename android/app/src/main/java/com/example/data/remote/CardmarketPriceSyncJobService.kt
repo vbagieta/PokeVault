@@ -28,6 +28,7 @@ class CardmarketPriceSyncJobService : JobService() {
         runningJob = serviceScope.launch {
             try {
                 app.container.repository.checkAndSyncCardmarketPricesIfDue(applicationContext)
+                AppUpdateManager.checkForUpdateIfDue(applicationContext, force = true, notify = true)
             } finally {
                 jobFinished(params, false)
             }

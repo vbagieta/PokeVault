@@ -141,8 +141,12 @@ fun ChartScreen(
         if (isValueMode) it.totalValuePln else it.totalCardsCount.toDouble()
     } ?: 0.0
     val hasMultiplePoints = state.points.size >= 2
-    val periodDelta = if (hasMultiplePoints) activeValue - baselineValue else 0.0
-    val periodDeltaPct = if (hasMultiplePoints && baselineValue > 0.001) {
+    val rawPeriodDelta = if (hasMultiplePoints) activeValue - baselineValue else 0.0
+    val displayedValueUnchanged = !hasMultiplePoints ||
+        (isValueMode && (Formatters.formatPln(activeValue) == Formatters.formatPln(baselineValue) || kotlin.math.abs(rawPeriodDelta) < 0.005)) ||
+        (!isValueMode && kotlin.math.abs(rawPeriodDelta) < 0.5)
+    val periodDelta = if (displayedValueUnchanged) 0.0 else rawPeriodDelta
+    val periodDeltaPct = if (!displayedValueUnchanged && baselineValue > 0.001) {
         (periodDelta / baselineValue) * 100.0
     } else {
         null

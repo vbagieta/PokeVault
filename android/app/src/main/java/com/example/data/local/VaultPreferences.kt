@@ -65,6 +65,18 @@ object VaultHintKeys {
         default = false,
         description = "Czy wyświetlono już animację podpowiedzi zmiany układu kart 2×N / 3×N gestem uszczypnięcia w Kolekcji."
     )
+
+    val HIRES_TAP_HINT_SHOWN = regBoolean(
+        key = "hires_tap_hint_shown",
+        default = false,
+        description = "Czy wyświetlono już animację podpowiedzi kliknięcia grafiki hi-res, aby otworzyć podgląd pełnoekranowy."
+    )
+
+    val NOTIFICATION_SETUP_BANNER_DISMISSED = regBoolean(
+        key = "notification_setup_banner_dismissed",
+        default = false,
+        description = "Czy ukryto baner konfiguracji kategorii powiadomień na górze Ustawień."
+    )
 }
 
 data class CustomSetEntry(

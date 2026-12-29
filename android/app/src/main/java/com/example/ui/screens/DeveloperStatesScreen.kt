@@ -84,6 +84,7 @@ import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultSurfaceHighest
 import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -114,6 +115,9 @@ private val hiddenDeveloperKeys = setOf(
     "default_grid_columns",
     "card_trend_range",
     "force_empty_collection_preview",
+    // Moved to main Settings or always-on when notification permission is granted
+    "gyro_card_tilt_enabled",
+    "price_update_notification_enabled",
     // Aggregated into the single read-only "Statystyki" tile below
     "database_sets_count",
     "database_cards_count",
@@ -145,6 +149,8 @@ fun DeveloperStatesScreen(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val labsScope = androidx.compose.runtime.rememberCoroutineScope()
+    var isCheckingAppUpdate by remember { mutableStateOf(false) }
     val toggleBackdrop = rememberCanvasBackdrop { drawRect(Color(0xFF141416)) }
     var showImportPriceHistoryChoiceDialog by remember { mutableStateOf(false) }
     var pendingImportOverwrite by remember { mutableStateOf(false) }
@@ -162,46 +168,33 @@ fun DeveloperStatesScreen(
             onImportAllPriceHistory(context, uri, pendingImportOverwrite)
         }
     }
+    val exportModuleGuideLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(CUSTOM_MODULE_PACK_GUIDE_MD.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                android.widget.Toast.makeText(
+                    context,
+                    "Zapisano wytyczne tworzenia paczek kart (.md).",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }.onFailure { err ->
+                android.widget.Toast.makeText(
+                    context,
+                    "Błąd zapisu pliku: ${err.localizedMessage ?: "nieznany błąd"}",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
 
     var editingEntry by remember { mutableStateOf<PersistedStateEntry?>(null) }
     var showResetAllDialog by remember { mutableStateOf(false) }
     var showClearPriceHistoryDialog by remember { mutableStateOf(false) }
-    var showDeleteHiResDialog by remember { mutableStateOf(false) }
-    var showHiddenLabsTools by remember { mutableStateOf(false) }
-    val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
-
-    // Shake-to-reveal hidden Labs sections ("Układ i trendy" + "Tryb demo")
-    DisposableEffect(context) {
-        val sensorManager = context.getSystemService(android.content.Context.SENSOR_SERVICE) as? android.hardware.SensorManager
-        val accel = sensorManager?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
-        var lastShakeAtMs = 0L
-        val listener = object : android.hardware.SensorEventListener {
-            override fun onSensorChanged(event: android.hardware.SensorEvent) {
-                val x = event.values[0] / android.hardware.SensorManager.GRAVITY_EARTH
-                val y = event.values[1] / android.hardware.SensorManager.GRAVITY_EARTH
-                val z = event.values[2] / android.hardware.SensorManager.GRAVITY_EARTH
-                val gForce = kotlin.math.sqrt((x * x + y * y + z * z).toDouble()).toFloat()
-                val now = android.os.SystemClock.uptimeMillis()
-                if (gForce > 2.35f && now - lastShakeAtMs > 900L) {
-                    lastShakeAtMs = now
-                    showHiddenLabsTools = !showHiddenLabsTools
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    android.widget.Toast.makeText(
-                        context,
-                        if (showHiddenLabsTools) "Odkryto ukryte opcje Labs" else "Ukryto zaawansowane opcje Labs",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
-            override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) = Unit
-        }
-        if (accel != null) {
-            sensorManager.registerListener(listener, accel, android.hardware.SensorManager.SENSOR_DELAY_UI)
-        }
-        onDispose {
-            sensorManager?.unregisterListener(listener)
-        }
-    }
 
     val predictiveBackProgress = remember { Animatable(0f) }
     LaunchedEffect(predictiveBackProgress.value) {
@@ -256,12 +249,10 @@ fun DeveloperStatesScreen(
     val isAltCollectionView = remember(statesByKey) {
         statesByKey["alternative_collection_view"]?.currentValue.equals("true", ignoreCase = true)
     }
-    val visibleStates = remember(states, isAltCollectionView, showHiddenLabsTools) {
+    val visibleStates = remember(states, isAltCollectionView) {
         states.filterNot { entry ->
             entry.key in hiddenDeveloperKeys ||
-                (entry.key == "hide_card_number_in_collection" && isAltCollectionView) ||
-                (entry.key == "demo_mode_enabled" && !showHiddenLabsTools) ||
-                (entry.key == "alternative_collection_view" && !showHiddenLabsTools)
+                (entry.key == "hide_card_number_in_collection" && isAltCollectionView)
         }
     }
     val hintEntries = remember(visibleStates) { visibleStates.filter { it.store == PersistedStateStore.HINTS } }
@@ -319,8 +310,7 @@ fun DeveloperStatesScreen(
                 )
             }
 
-            if (showHiddenLabsTools) {
-                item(key = "section_layout_and_trends") {
+            item(key = "section_layout_and_trends") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Układ i trendy",
@@ -429,9 +419,7 @@ fun DeveloperStatesScreen(
                     }
                 }
             }
-            }
-
-                if (showHiddenLabsTools && hintEntries.isNotEmpty()) {
+                if (hintEntries.isNotEmpty()) {
                     item(key = "section_hints") {
                         DevStatesSection(
                             title = "Podpowiedzi",
@@ -618,13 +606,208 @@ fun DeveloperStatesScreen(
                     }
                 }
 
-                item(key = "hires_images_section") {
+                item(key = "section_notification_tests") {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Grafiki w wysokiej rozdzielczości",
+                            text = "Test powiadomień",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = TextSecondary,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        Surface(
+                            shape = DevStatesCardShape,
+                            color = VaultSurfaceElevated,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Wyślij testowe powiadomienie z każdej kategorii, aby sprawdzić uprawnienia i dźwięki w systemie.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = VaultSurfaceHighest,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                com.example.data.remote.VaultNotifications.postPriceUpdateSilent(
+                                                    context = context,
+                                                    totalValuePln = 4825.50,
+                                                    deltaPln = 142.30,
+                                                    deltaPct = 3.04,
+                                                    allowInForeground = true
+                                                )
+                                            }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                            Text(
+                                                text = "Ceny (ciche)",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = TextPrimary
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = VaultSurfaceHighest,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                com.example.data.remote.VaultNotifications.postModuleProgressSilent(
+                                                    context = context,
+                                                    eraName = "Scarlet & Violet (EN)",
+                                                    queuedRemaining = 1,
+                                                    progress = 0.64f,
+                                                    statusText = "Pobieranie (1/2)… 64%",
+                                                    ongoing = false
+                                                )
+                                            }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                            Text(
+                                                text = "Moduł %",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = TextPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = VaultSurfaceHighest,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                com.example.data.remote.VaultNotifications.postAppUpdateAvailable(
+                                                    context = context,
+                                                    versionName = "3.2.0"
+                                                )
+                                            }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                            Text(
+                                                text = "Aktualizacja",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = TextPrimary
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = LossCoral.copy(alpha = 0.14f),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                com.example.data.remote.VaultNotifications.postError(
+                                                    context = context,
+                                                    title = "Testowy błąd",
+                                                    message = "Przykładowe powiadomienie ze wspólnej kategorii Błędy.",
+                                                    notificationId = com.example.data.remote.VaultNotifications.NOTIF_ID_TEST_ERROR
+                                                )
+                                            }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                            Text(
+                                                text = "Błąd",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = LossCoral
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "section_custom_pack_guide") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Własne paczki kart",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = TextSecondary,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        Surface(
+                            shape = DevStatesCardShape,
+                            color = VaultSurfaceElevated,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(DevStatesCardShape)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    exportModuleGuideLauncher.launch("PokeVault_Wytyczne_Paczek_Kart.md")
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = com.example.ui.theme.VaultIcons.Download,
+                                    contentDescription = null,
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Pobierz wytyczne tworzenia paczek (.md)",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "Zapisuje instrukcję formatu ZIP (manifest.json, set_info.json, card_info.json, sealed_info.json, images/).",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "section_labs_actions") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Aktualizacje i grafiki hi-res",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = TextSecondary,
                             modifier = Modifier.padding(horizontal = 4.dp)
@@ -635,20 +818,39 @@ fun DeveloperStatesScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                val sizeMb = hiResState.totalBytes / (1024.0 * 1024.0)
-                                val sizeLabel = String.format(java.util.Locale.US, "%.1f MB", sizeMb)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable(enabled = !hiResState.isDownloading) {
+                                        .clickable(enabled = !isCheckingAppUpdate) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onDownloadHiResCollection(context)
+                                            isCheckingAppUpdate = true
+                                            labsScope.launch {
+                                                val res = com.example.data.remote.AppUpdateManager.checkForUpdateIfDue(
+                                                    context = context,
+                                                    force = true,
+                                                    notify = true
+                                                )
+                                                isCheckingAppUpdate = false
+                                                val msg = res.fold(
+                                                    onSuccess = { info ->
+                                                        if (info != null) {
+                                                            "Wykryto nową wersję v${info.versionName} — sprawdź górę Ustawień."
+                                                        } else {
+                                                            "Masz już najnowszą wersję (${com.example.BuildConfig.VERSION_NAME})."
+                                                        }
+                                                    },
+                                                    onFailure = { err ->
+                                                        "Błąd sprawdzania aktualizacji: ${err.localizedMessage ?: "brak połączenia"}"
+                                                    }
+                                                )
+                                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                                            }
                                         }
                                         .padding(horizontal = 16.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    if (hiResState.isDownloading) {
+                                    if (isCheckingAppUpdate) {
                                         androidx.compose.material3.CircularProgressIndicator(
                                             color = CyanAccent,
                                             strokeWidth = 2.dp,
@@ -656,7 +858,7 @@ fun DeveloperStatesScreen(
                                         )
                                     } else {
                                         Icon(
-                                            imageVector = com.example.ui.theme.VaultIcons.Download,
+                                            imageVector = Icons.Filled.Refresh,
                                             contentDescription = null,
                                             tint = TextSecondary,
                                             modifier = Modifier.size(20.dp)
@@ -664,17 +866,12 @@ fun DeveloperStatesScreen(
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Pobierz grafiki w wysokiej rozdzielczości",
+                                            text = "Wymuś sprawdzenie nowej wersji aplikacji",
                                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                             color = TextPrimary
                                         )
                                         Text(
-                                            text = hiResState.progressMessage
-                                                ?: if (hiResState.totalCount > 0) {
-                                                    "Pobiera 1000×1000 tylko dla kart i produktów z kolekcji (zapisano: ${hiResState.totalCount} • $sizeLabel)."
-                                                } else {
-                                                    "Pobiera lokalne grafiki 1000×1000 tylko dla kart i produktów z kolekcji."
-                                                },
+                                            text = "Natychmiast odpytuje GitHub Releases i ignoruje 6-godzinny limit.",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = TextSecondary
                                         )
@@ -688,36 +885,39 @@ fun DeveloperStatesScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable(enabled = !hiResState.isDownloading && hiResState.totalCount > 0) {
-                                            showDeleteHiResDialog = true
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            labsScope.launch {
+                                                val cleared = com.example.data.remote.HiResImageManager.clearAllSha256(context)
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    if (cleared > 0) {
+                                                        "Usunięto zapisane SHA dla grafik hi-res ($cleared)."
+                                                    } else {
+                                                        "Brak zapisanych SHA grafik hi-res do usunięcia."
+                                                    },
+                                                    android.widget.Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
                                         }
                                         .padding(horizontal = 16.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    val deleteTint = if (hiResState.totalCount > 0 && !hiResState.isDownloading) {
-                                        LossCoral.copy(alpha = 0.95f)
-                                    } else {
-                                        TextMuted
-                                    }
                                     Icon(
                                         imageVector = com.example.ui.theme.VaultIcons.DeleteOutlined,
                                         contentDescription = null,
-                                        tint = deleteTint,
+                                        tint = TextSecondary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Usuń grafiki w wysokiej rozdzielczości",
+                                            text = "Usuń zapisane SHA grafik hi-res",
                                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                            color = deleteTint
+                                            color = TextPrimary
                                         )
                                         Text(
-                                            text = if (hiResState.totalCount > 0) {
-                                                "Usuwa ${hiResState.totalCount} lokalnych plików ($sizeLabel) i wraca do domyślnych grafik z modułów."
-                                            } else {
-                                                "Brak lokalnych grafik hi-res — aplikacja używa domyślnych grafik z modułów."
-                                            },
+                                            text = "Czyści sumy kontrolne SHA-256 (w tym ręcznie usuniętych grafik), aby można było pobrać je ponownie.",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = TextSecondary
                                         )
@@ -811,36 +1011,6 @@ fun DeveloperStatesScreen(
             },
             dismissButton = {
                 VaultDialogCancelButton(onClick = { showClearPriceHistoryDialog = false })
-            }
-        )
-    }
-
-    if (showDeleteHiResDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteHiResDialog = false },
-            shape = VaultDialogShape,
-            containerColor = VaultSurfaceElevated,
-            tonalElevation = 0.dp,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
-            title = { Text("Usunąć grafiki hi-res?", style = MaterialTheme.typography.titleLarge) },
-            text = {
-                Text(
-                    "Usunie wszystkie pobrane grafiki w wysokiej rozdzielczości (${hiResState.totalCount}) i przywróci domyślne obrazki z zainstalowanych modułów.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                VaultDialogDestructiveButton(
-                    text = "Usuń",
-                    onClick = {
-                        showDeleteHiResDialog = false
-                        onDeleteHiResCollection(context)
-                    }
-                )
-            },
-            dismissButton = {
-                VaultDialogCancelButton(onClick = { showDeleteHiResDialog = false })
             }
         )
     }
@@ -1319,3 +1489,143 @@ private fun EditPersistedStateDialog(
         }
     )
 }
+
+private val CUSTOM_MODULE_PACK_GUIDE_MD = """
+# PokéVault — Wytyczne tworzenia własnych paczek kart (.zip)
+
+Ten dokument opisuje dokładny format pliku `.zip` obsługiwanego przez importer modułów w aplikacji **PokéVault** (Ustawienia → Dane → przycisk `+` obok „Instaluj katalogi kart”).
+
+---
+
+## 1. Struktura archiwum ZIP
+
+```text
+moj_modul.zip
+├── manifest.json          # Metadane modułu (wymagane)
+├── set_info.json          # Lista setów w module (wymagane)
+├── card_info.json         # Lista kart w module (opcjonalne, jeśli paczka ma tylko sealed)
+├── sealed_info.json       # Lista produktów sealed (opcjonalne)
+└── images/                # Lokalne grafiki (logo setów, kart i produktów)
+    ├── sets/
+    │   └── MYSET.webp
+    ├── cards/
+    │   └── MYSET-001.webp
+    └── sealed/
+        └── MYSET-BB.webp
+```
+
+> **Wskazówka:** Wszystkie ścieżki w polach `imagePath` są względne względem korzenia archiwum ZIP (np. `images/cards/MYSET-001.webp`). Obsługiwane formaty obrazów: `.webp` (zalecane), `.jpg`, `.jpeg`, `.png`.
+
+---
+
+## 2. `manifest.json`
+
+```json
+{
+  "moduleId": "CUSTOM_MY_ERA",
+  "builtAt": "2026-01-15T12:00:00Z",
+  "schemaVersion": "1.0.0",
+  "counts": {
+    "sets": 1,
+    "cardsTotal": 2,
+    "cardsMapped": 1,
+    "sealedTotal": 1,
+    "sealedMapped": 1
+  }
+}
+```
+
+- `moduleId` *(string, wymagane)* — unikalny identyfikator modułu (np. `CUSTOM_PROMOS_EN`). Ponowny import pliku z tym samym `moduleId` nadpisuje ten moduł.
+- `builtAt` *(string, ISO-8601)* — data utworzenia paczki.
+- `schemaVersion` *(string)* — zawsze `"1.0.0"`.
+
+---
+
+## 3. `set_info.json`
+
+Tablica JSON obiektów setów:
+
+```json
+[
+  {
+    "id": "MYSET",
+    "name": "My Custom Set",
+    "era": "Custom Era",
+    "language": "en",
+    "code": "MYS",
+    "releaseDate": "2026-01-15",
+    "imagePath": "images/sets/MYSET.webp"
+  }
+]
+```
+
+- `id` *(string, wymagane)* — unikalne ID setu.
+- `name` *(string, wymagane)* — pełna nazwa setu wyświetlana w aplikacji.
+- `era` *(string, opcjonalne)* — nazwa ery (używana do grupowania w Ustawieniach).
+- `language` *(string)* — kod języka: `"en"` (angielski), `"ja"` (japoński) lub `"zh"` (chiński).
+- `code` *(string, opcjonalne)* — krótki kod setu widoczny na kartach (używany m.in. przez skaner OCR).
+- `releaseDate` *(string, opcjonalne)* — data premiery w formacie `YYYY-MM-DD`.
+- `imagePath` *(string, opcjonalne)* — względna ścieżka do logo setu w archiwum ZIP.
+
+---
+
+## 4. `card_info.json`
+
+Tablica JSON kart należących do setów z `set_info.json`:
+
+```json
+[
+  {
+    "id": "MYSET-001",
+    "setId": "MYSET",
+    "name": "Pikachu ex",
+    "number": "001/150",
+    "rarity": "Double Rare",
+    "printings": ["Holo", "Reverse Holo"],
+    "cardmarketId": 756123,
+    "imagePath": "images/cards/MYSET-001.webp"
+  }
+]
+```
+
+- `id` *(string, wymagane)* — unikalne ID karty (zalecany format: `<setId>-<numer>`).
+- `setId` *(string, wymagane)* — musi odpowiadać `id` jednego z setów w `set_info.json`.
+- `name` *(string, wymagane)* — nazwa karty.
+- `number` *(string, opcjonalne)* — numer karty (np. `"001/150"`, `"SWSH284"`).
+- `rarity` *(string, opcjonalne)* — rzadkość (np. `"Common"`, `"Uncommon"`, `"Rare"`, `"Holo Rare"`, `"Double Rare"`, `"Illustration Rare"`, `"Special Illustration Rare"`).
+- `printings` *(string[], opcjonalne)* — dostępne warianty karty (np. `["Normal", "Reverse Holo"]`, `["Holo"]`, `["Poke Ball", "Master Ball"]`).
+- `cardmarketId` *(number | null, opcjonalne)* — ID produktu z Cardmarket (`idProduct`). Pozwala aplikacji automatycznie pobierać dzienne ceny (AVG / LOW / Holo) z Cardmarket S3!
+- `imagePath` *(string)* — ścieżka do grafiki karty w ZIP.
+
+---
+
+## 5. `sealed_info.json`
+
+Tablica JSON produktów sealed (Booster Box, ETB, Tin itp.):
+
+```json
+[
+  {
+    "id": "MYSET-BB",
+    "setId": "MYSET",
+    "name": "My Custom Set Booster Box",
+    "cardmarketId": 759999,
+    "imagePath": "images/sealed/MYSET-BB.webp"
+  }
+]
+```
+
+- `id`, `setId`, `name` — wymagane.
+- `cardmarketId` *(number | null, opcjonalne)* — ID produktu z Cardmarket do automatycznej wyceny.
+- `imagePath` *(string)* — ścieżka do zdjęcia produktu w ZIP.
+
+---
+
+## 6. Dobre praktyki
+
+1. **Kompresja grafik:** Używaj formatu **WebP** (szerokość ~350–450 px dla kart, jakość 80–85%), aby moduł był lekki i szybki w imporcie.
+2. **Brak polskich znaków w nazwach plików:** Używaj wyłącznie znaków ASCII (`A-Z`, `0-9`, `-`, `_`) w ścieżkach `images/...`.
+3. **Kodowanie:** Wszystkie pliki `.json` muszą być zapisane w **UTF-8** (bez BOM).
+4. **Testowanie:** Zaimportuj gotowy plik `.zip` w *Ustawienia → Dane → przycisk `+`*. W razie błędów składni JSON aplikacja wyświetli szczegółowy komunikat.
+""".trimIndent()
+

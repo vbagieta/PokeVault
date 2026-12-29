@@ -286,6 +286,19 @@ fun SetCardDetailSheet(
                 val previewImageUri = activeHiResUri
                     ?: if (isCustomCard) activeCard.imageUrl?.takeIf { it.isNotBlank() } else null
                 var showFullscreenHiRes by remember(activeCard.cardId) { mutableStateOf(false) }
+                var showHiResTapTutorial by remember(card.cardId) { mutableStateOf(false) }
+                LaunchedEffect(activeHiResUri) {
+                    if (activeHiResUri != null) {
+                        val hintPrefs = context.getSharedPreferences("pokevault_hints", android.content.Context.MODE_PRIVATE)
+                        if (!hintPrefs.getBoolean("hires_tap_hint_shown", false)) {
+                            hintPrefs.edit().putBoolean("hires_tap_hint_shown", true).apply()
+                            showHiResTapTutorial = true
+                        }
+                    }
+                }
+                if (showHiResTapTutorial) {
+                    HiResTapHintDialog(onDismiss = { showHiResTapTutorial = false })
+                }
                 val cardTapInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val cardLangBadge = activeCard.cardLanguage().shortBadge
                 Box(
@@ -309,7 +322,8 @@ fun SetCardDetailSheet(
                     )
                     if (showFullscreenHiRes && previewImageUri != null) {
                         val scope = rememberCoroutineScope()
-                        val showHoloShimmer = true
+                        val rawRarity = activeCard.rarity.trim().lowercase()
+                        val showHoloShimmer = rawRarity !in setOf("common", "c", "uncommon", "u")
                         FullscreenHiResImageDialog(
                             imageUri = previewImageUri,
                             contentDescription = activeCard.name,
@@ -578,7 +592,8 @@ fun SetCardDetailSheet(
                 isHoloVariant = isHoloSelected,
                 manualPricePln = activeCard.manualPricePln?.takeIf { it > 0.0 },
                 priceType = priceType,
-                eurPlnRate = eurPlnRate
+                eurPlnRate = eurPlnRate,
+                rememberExpandedKey = card.cardId
             )
 
             // Inline Add / Edit Collection Form (unified inside the same sheet)
@@ -950,13 +965,16 @@ fun SetCardDetailSheet(
                             ""
                         }
                     }
-                    val dismissState = rememberSwipeToDismissBoxState()
-                    LaunchedEffect(dismissState.currentValue) {
-                        if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
-                            entryToDelete = entry
-                            dismissState.reset()
+                    val dismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { target ->
+                            if (target == SwipeToDismissBoxValue.EndToStart) {
+                                entryToDelete = entry
+                                false
+                            } else {
+                                true
+                            }
                         }
-                    }
+                    )
                     SwipeToDismissBox(
                         state = dismissState,
                         enableDismissFromStartToEnd = false,
@@ -1767,13 +1785,16 @@ fun SetSealedDetailSheet(
                             ""
                         }
                     }
-                    val dismissState = rememberSwipeToDismissBoxState()
-                    LaunchedEffect(dismissState.currentValue) {
-                        if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
-                            entryToDelete = entry
-                            dismissState.reset()
+                    val dismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { target ->
+                            if (target == SwipeToDismissBoxValue.EndToStart) {
+                                entryToDelete = entry
+                                false
+                            } else {
+                                true
+                            }
                         }
-                    }
+                    )
                     SwipeToDismissBox(
                         state = dismissState,
                         enableDismissFromStartToEnd = false,
@@ -2174,7 +2195,7 @@ private fun FullscreenHiResImageDialog(
                 .build()
         }
         val trashBackdrop = rememberCanvasBackdrop {
-            drawRect(Color(0xFF1A1A1E))
+            drawRect(Color.Transparent)
         }
 
         Box(
@@ -2209,7 +2230,7 @@ private fun FullscreenHiResImageDialog(
                                     val cur = nextEvent.changes.firstOrNull { it.id == down.id }
                                     if (cur == null || !cur.pressed) {
                                         if (!didFlip && kotlin.math.abs(totalDx) >= flipThresholdPx) {
-                                            val direction = if (totalDx >= 0f) 180f else -180f
+                                            val direction = if (totalDx >= 0f) -180f else 180f
                                             val nextTarget = (kotlin.math.round(flipAnim.value / 180f) * 180f) + direction
                                             flipScope.launch {
                                                 flipAnim.animateTo(
@@ -2439,7 +2460,7 @@ private fun FullscreenHiResImageDialog(
                                 )
                             },
                             onDrawSurface = {
-                                drawRect(Color(0xFFFF453A).copy(alpha = 0.58f))
+                                drawRect(Color.Black.copy(alpha = 0.45f))
                             }
                         )
                         .clip(CircleShape)
@@ -2457,6 +2478,93 @@ private fun FullscreenHiResImageDialog(
                         modifier = Modifier.size(19.dp)
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HiResTapHintDialog(
+    onDismiss: () -> Unit
+) {
+    val pulseAnim = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        try {
+            repeat(2) {
+                pulseAnim.animateTo(1f, tween(420, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                delay(160L)
+                pulseAnim.animateTo(0f, tween(360, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                delay(220L)
+            }
+            delay(320L)
+        } finally {
+            onDismiss()
+        }
+    }
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+    ) {
+        val p = pulseAnim.value
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color(0xFF141416).copy(alpha = 0.94f),
+            shadowElevation = 16.dp,
+            modifier = Modifier.clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 26.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                androidx.compose.foundation.Canvas(
+                    modifier = Modifier.size(width = 96.dp, height = 88.dp)
+                ) {
+                    val pressScale = 1f - 0.06f * p
+                    val cardW = 48.dp.toPx() * pressScale
+                    val cardH = 66.dp.toPx() * pressScale
+                    val left = (size.width - cardW) / 2f
+                    val top = (size.height - cardH) / 2f
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.14f + 0.12f * p),
+                        topLeft = androidx.compose.ui.geometry.Offset(left, top),
+                        size = androidx.compose.ui.geometry.Size(cardW, cardH),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(7.dp.toPx(), 7.dp.toPx())
+                    )
+                    drawRoundRect(
+                        color = CyanAccent.copy(alpha = 0.35f + 0.50f * p),
+                        topLeft = androidx.compose.ui.geometry.Offset(left, top),
+                        size = androidx.compose.ui.geometry.Size(cardW, cardH),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(7.dp.toPx(), 7.dp.toPx()),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx())
+                    )
+                    val tapCenter = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
+                    drawCircle(
+                        color = Color.White.copy(alpha = (1f - p) * 0.42f),
+                        radius = (7f + 18f * p).dp.toPx(),
+                        center = tapCenter,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.94f),
+                        radius = (7f - 2f * p).dp.toPx(),
+                        center = tapCenter
+                    )
+                }
+                Text(
+                    text = "Kliknij na ikonkę karty, by powiększyć",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = TextPrimary,
+                    textAlign = TextAlign.Center
+                )
             }
         }
     }

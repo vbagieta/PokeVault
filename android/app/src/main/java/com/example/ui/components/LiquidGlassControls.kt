@@ -1301,10 +1301,10 @@ fun ArtworkPillBadge(
  */
 @Composable
 fun formatTrendSuffix(trend: com.example.domain.model.ItemPriceTrend): Pair<String, Color>? {
+    if (kotlin.math.abs(trend.deltaPln) < 0.005) return null
     val pctAbs = kotlin.math.abs(trend.deltaPercent)
-    val isGain = trend.deltaPercent > 0.05 || trend.deltaPln > 0.005
-    val isLoss = trend.deltaPercent < -0.05 || trend.deltaPln < -0.005
-    if (!isGain && !isLoss) return null
+    if (pctAbs < 0.05) return null
+    val isGain = trend.deltaPln > 0.0
     val formattedPct = remember(trend.deltaPercent) {
         com.example.ui.util.Formatters.formatPercentCompact(pctAbs)
     }

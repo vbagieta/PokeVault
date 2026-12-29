@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import com.example.data.repository.PokeVaultRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +31,8 @@ data class ModuleInstallQueueState(
 
 /**
  * App-scoped background download & install queue for card modules.
- * Continues executing even after the user leaves Settings or closes the activity UI.
+ * Uses [ModuleInstallForegroundService] so downloads and Room imports continue reliably
+ * after leaving Settings or minimizing the app, with throttled live % notification updates.
  */
 object ModuleInstallQueueManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -64,6 +66,13 @@ object ModuleInstallQueueManager {
             if (startWorker) workerRunning = true
         }
         if (startWorker) {
+            ModuleInstallForegroundService.start(
+                context = appCtx,
+                eraName = era.name,
+                queuedRemaining = (pendingQueue.size - 1).coerceAtLeast(0),
+                progress = 0f,
+                statusText = "Przygotowanie…"
+            )
             scope.launch {
                 runWorker(appCtx, repository, catalogManager)
             }
@@ -89,7 +98,7 @@ object ModuleInstallQueueManager {
                             progress = 0f,
                             statusText = null
                         )
-                        VaultNotifications.cancelModuleProgress(appCtx)
+                        ModuleInstallForegroundService.stop(appCtx)
                         return
                     }
                     task = next
@@ -108,17 +117,22 @@ object ModuleInstallQueueManager {
                 var completedBytes = 0L
                 var installedCount = 0
                 var failedError: String? = null
+                var lastNotifiedPct = -1
+                var lastNotifiedAtMs = 0L
 
                 for ((idx, part) in pendingParts.withIndex()) {
                     val partNum = idx + 1
                     val partCount = pendingParts.size
                     val partLabel = if (partCount > 1) " ($partNum/$partCount)" else ""
                     val baseProgress = (completedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                    val startMsg = "Pobieranie$partLabel…"
+                    val startPct = (baseProgress * 100f).toInt()
+                    val startMsg = "Pobieranie$partLabel… $startPct%"
                     _state.value = _state.value.copy(
                         progress = baseProgress,
                         statusText = startMsg
                     )
+                    lastNotifiedPct = startPct
+                    lastNotifiedAtMs = SystemClock.elapsedRealtime()
                     VaultNotifications.postModuleProgressSilent(
                         context = appCtx,
                         eraName = era.name,
@@ -130,22 +144,30 @@ object ModuleInstallQueueManager {
                     val dlResult = catalogManager.downloadPartToCache(
                         context = appCtx,
                         part = part,
-                        onProgress = { downloaded, _ ->
-                            val overall = ((completedBytes + downloaded).toFloat() / totalBytes.toFloat())
-                                .coerceIn(0f, 0.98f)
-                            val pct = (overall * 100).toInt()
+                        onProgress = { downloaded, partTotal ->
+                            val effectivePartTotal = if (partTotal > 0L) partTotal else part.sizeBytes.coerceAtLeast(1L)
+                            val clampedDownloaded = downloaded.coerceIn(0L, effectivePartTotal)
+                            val overall = ((completedBytes + clampedDownloaded).toFloat() / totalBytes.toFloat())
+                                .coerceIn(0f, 0.95f)
+                            val pct = (overall * 100f).toInt()
                             val msg = "Pobieranie$partLabel… $pct%"
                             _state.value = _state.value.copy(
                                 progress = overall,
                                 statusText = msg
                             )
-                            VaultNotifications.postModuleProgressSilent(
-                                context = appCtx,
-                                eraName = era.name,
-                                queuedRemaining = remainingCount,
-                                progress = overall,
-                                statusText = msg
-                            )
+                            val now = SystemClock.elapsedRealtime()
+                            if (pct != lastNotifiedPct && (now - lastNotifiedAtMs >= 350L || pct >= 95)) {
+                                lastNotifiedPct = pct
+                                lastNotifiedAtMs = now
+                                val curQueued = synchronized(queueLock) { pendingQueue.size }
+                                VaultNotifications.postModuleProgressSilent(
+                                    context = appCtx,
+                                    eraName = era.name,
+                                    queuedRemaining = curQueued,
+                                    progress = overall,
+                                    statusText = msg
+                                )
+                            }
                         }
                     )
 
@@ -158,15 +180,19 @@ object ModuleInstallQueueManager {
                     try {
                         val importProgress = ((completedBytes + part.sizeBytes).toFloat() / totalBytes.toFloat())
                             .coerceIn(0f, 0.99f)
-                        val importMsg = "Importowanie$partLabel…"
+                        val importPct = (importProgress * 100f).toInt()
+                        val importMsg = "Importowanie$partLabel… $importPct%"
                         _state.value = _state.value.copy(
                             progress = importProgress,
                             statusText = importMsg
                         )
+                        val curQueued = synchronized(queueLock) { pendingQueue.size }
+                        lastNotifiedPct = importPct
+                        lastNotifiedAtMs = SystemClock.elapsedRealtime()
                         VaultNotifications.postModuleProgressSilent(
                             context = appCtx,
                             eraName = era.name,
-                            queuedRemaining = remainingCount,
+                            queuedRemaining = curQueued,
                             progress = importProgress,
                             statusText = importMsg
                         )
@@ -205,7 +231,7 @@ object ModuleInstallQueueManager {
                 workerRunning = false
                 pendingQueue.clear()
             }
-            VaultNotifications.cancelModuleProgress(appCtx)
+            ModuleInstallForegroundService.stop(appCtx)
             VaultNotifications.postError(
                 context = appCtx,
                 title = "Błąd kolejki instalacji modułów",

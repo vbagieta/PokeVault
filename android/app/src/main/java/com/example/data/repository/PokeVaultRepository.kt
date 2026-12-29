@@ -802,6 +802,7 @@ class PokeVaultRepository(
         runCatching {
             val client = priceClient
                 ?: throw IllegalStateException("Klient Cardmarket nie jest dostępny.")
+            healOwnedCardsMetadataFromCatalog()
             val prefs = preferences.getSnapshot()
             val liveRate = client.fetchEurPlnRate() ?: prefs.eurPlnRate.takeIf { it in 2.5..8.0 } ?: 4.30
 
@@ -881,7 +882,7 @@ class PokeVaultRepository(
             )
             recordTodaySnapshot(overrideRate = liveRate)
 
-            if (!guideResult.notModified && prefs.priceUpdateNotificationEnabled && context != null) {
+            if (!guideResult.notModified && context != null) {
                 val sortedSnaps = snapshotDao.getAllSnapshotsOnce().sortedByDescending { it.dateKey }
                 val latestSnap = sortedSnaps.firstOrNull()
                 if (latestSnap != null) {
@@ -1531,6 +1532,10 @@ class PokeVaultRepository(
 
     suspend fun setDeveloperModeEnabled(enabled: Boolean) {
         preferences.setDeveloperModeEnabled(enabled)
+    }
+
+    suspend fun setGyroCardTiltEnabled(enabled: Boolean) {
+        preferences.setGyroCardTiltEnabled(enabled)
     }
 
     suspend fun setDefaultGridColumns(columns: Int) {

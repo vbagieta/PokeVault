@@ -64,30 +64,30 @@ enum class SetCardsFilter(val label: String) {
 
 enum class SetCardsSort(val label: String, val shortLabel: String) {
     NUMBER("Numer karty", "Numer"),
-    PRICE_DESC("Cena malejąco", "Cena ↓"),
-    PRICE_ASC("Cena rosnąco", "Cena ↑"),
+    PRICE_DESC("Cena ↓", "Cena ↓"),
+    PRICE_ASC("Cena ↑", "Cena ↑"),
     TREND_DESC("Trend wzrost", "Trend ↑"),
     TREND_ASC("Trend spadek", "Trend ↓"),
-    RARITY_DESC("Rzadkość malejąco", "Rzadkość ↓"),
-    RARITY_ASC("Rzadkość rosnąco", "Rzadkość ↑")
+    RARITY_DESC("Rzadkość ↓", "Rzadkość ↓"),
+    RARITY_ASC("Rzadkość ↑", "Rzadkość ↑")
 }
 
 enum class SetSealedSort(val label: String, val shortLabel: String) {
     DEFAULT("Domyślnie", "Sortuj"),
-    PRICE_DESC("Cena malejąco", "Cena ↓"),
-    PRICE_ASC("Cena rosnąco", "Cena ↑"),
+    PRICE_DESC("Cena ↓", "Cena ↓"),
+    PRICE_ASC("Cena ↑", "Cena ↑"),
     TREND_DESC("Trend wzrost", "Trend ↑"),
     TREND_ASC("Trend spadek", "Trend ↓")
 }
 
 enum class CardSearchSort(val label: String, val shortLabel: String) {
     DEFAULT("Domyślnie", "Sortuj"),
-    PRICE_DESC("Cena malejąco", "Cena ↓"),
-    PRICE_ASC("Cena rosnąco", "Cena ↑"),
+    PRICE_DESC("Cena ↓", "Cena ↓"),
+    PRICE_ASC("Cena ↑", "Cena ↑"),
     TREND_DESC("Trend wzrost", "Trend ↑"),
     TREND_ASC("Trend spadek", "Trend ↓"),
-    RARITY_DESC("Rzadkość malejąco", "Rzadkość ↓"),
-    RARITY_ASC("Rzadkość rosnąco", "Rzadkość ↑")
+    RARITY_DESC("Rzadkość ↓", "Rzadkość ↓"),
+    RARITY_ASC("Rzadkość ↑", "Rzadkość ↑")
 }
 
 data class SetProgressItem(

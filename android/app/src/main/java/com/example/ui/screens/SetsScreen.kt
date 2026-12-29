@@ -576,7 +576,7 @@ private fun SetsOverviewBody(
                                                 style = MaterialTheme.typography.bodyMedium.copy(
                                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                                                 ),
-                                                color = if (isSelected) Color.White else TextSecondary
+                                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.86f)
                                             )
                                         },
                                         onClick = {
@@ -847,7 +847,7 @@ private fun SetsOverviewBody(
                                                                 style = MaterialTheme.typography.bodyMedium.copy(
                                                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                                                                 ),
-                                                                color = if (isSelected) Color.White else TextSecondary
+                                                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.86f)
                                                             )
                                                         },
                                                         onClick = {
@@ -1103,34 +1103,30 @@ private fun SetOverviewRow(
             .clickable(onClick = onClick)
             .testTag("set_row_${item.set.setId}")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                SetIconBadge(
-                    set = item.set,
-                    width = 100.dp,
-                    height = 50.dp
-                )
-            }
-
-            Row(
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 40.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 14.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterStart
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    SetIconBadge(
+                        set = item.set,
+                        width = 100.dp,
+                        height = 50.dp
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 38.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = item.set.name,
@@ -1138,29 +1134,33 @@ private fun SetOverviewRow(
                         color = TextPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Start
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
-                if (item.targetCount > 0) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (item.isCompleted) ProfitEmerald.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.10f)
-                            )
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "${item.progressPercent}%",
-                            style = TabularNumberStyle.copy(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = if (item.isCompleted) ProfitEmerald else TextPrimary,
-                            maxLines = 1
+            }
+
+            if (item.targetCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 10.dp, end = 10.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (item.isCompleted) ProfitEmerald.copy(alpha = 0.24f) else ObsidianBg.copy(alpha = 0.72f)
                         )
-                    }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${item.progressPercent}%",
+                        style = TabularNumberStyle.copy(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = if (item.isCompleted) ProfitEmerald else Color.White,
+                        maxLines = 1
+                    )
                 }
             }
         }
@@ -1323,7 +1323,7 @@ private fun SetDetailBody(
                                                         style = MaterialTheme.typography.bodyMedium.copy(
                                                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                                                         ),
-                                                        color = if (isSelected) Color.White else TextSecondary
+                                                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.86f)
                                                     )
                                                 },
                                                 onClick = {
@@ -1420,7 +1420,7 @@ private fun SetDetailBody(
                                                         style = MaterialTheme.typography.bodyMedium.copy(
                                                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                                                         ),
-                                                        color = if (isSelected) Color.White else TextSecondary
+                                                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.86f)
                                                     )
                                                 },
                                                 onClick = {

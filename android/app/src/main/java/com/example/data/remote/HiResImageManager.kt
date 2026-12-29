@@ -39,7 +39,6 @@ private const val TCGPLAYER_HIRES_URL_TEMPLATE = "https://tcgplayer-cdn.tcgplaye
 private const val MIN_VALID_IMAGE_BYTES = 2048L
 private const val MAX_DOWNLOAD_ATTEMPTS = 3
 private const val MAX_CONCURRENT_DOWNLOADS = 2
-private const val HIRES_ERROR_CHANNEL_ID = "hires_download_errors"
 private const val HIRES_ERROR_NOTIFICATION_ID = 4812
 
 data class HiResFailure(
@@ -71,7 +70,8 @@ data class HiResDownloadSummary(
 )
 
 private sealed class SingleDownloadResult {
-    data object Success : SingleDownloadResult()
+    data class Success(val sha256: String) : SingleDownloadResult()
+    data object SkippedUnchangedDismissed : SingleDownloadResult()
     data class Failure(val reason: String, val retryable: Boolean) : SingleDownloadResult()
 }
 
@@ -215,11 +215,20 @@ object HiResImageManager {
         )
     }
 
-    private fun writeIndex(context: Context, cardRelPaths: Map<String, String>, sealedRelPaths: Map<String, String>) {
+    private data class HiResIndexData(
+        val cards: MutableMap<String, String> = LinkedHashMap(),
+        val sealed: MutableMap<String, String> = LinkedHashMap(),
+        val sha256ById: MutableMap<String, String> = LinkedHashMap(),
+        val dismissedSha256ById: MutableMap<String, String> = LinkedHashMap()
+    )
+
+    private fun writeIndex(context: Context, index: HiResIndexData) {
         val root = rootDir(context).apply { mkdirs() }
         val obj = JSONObject().apply {
-            put("cards", JSONObject(cardRelPaths))
-            put("sealed", JSONObject(sealedRelPaths))
+            put("cards", JSONObject(index.cards))
+            put("sealed", JSONObject(index.sealed))
+            put("sha256", JSONObject(index.sha256ById))
+            put("dismissed_sha256", JSONObject(index.dismissedSha256ById))
         }
         val tmp = File(root, "index.json.tmp")
         val target = indexFile(context)
@@ -230,11 +239,10 @@ object HiResImageManager {
         }
     }
 
-    private fun readIndexRelPaths(context: Context): Pair<MutableMap<String, String>, MutableMap<String, String>> {
-        val cards = LinkedHashMap<String, String>()
-        val sealed = LinkedHashMap<String, String>()
+    private fun readIndexData(context: Context): HiResIndexData {
+        val data = HiResIndexData()
         val idxFile = indexFile(context)
-        if (!idxFile.exists()) return cards to sealed
+        if (!idxFile.exists()) return data
         runCatching {
             val json = JSONObject(idxFile.readText())
             json.optJSONObject("cards")?.let { o ->
@@ -243,7 +251,7 @@ object HiResImageManager {
                     val k = it.next()
                     val v = o.optString(k)
                     if (v.isNotBlank() && File(rootDir(context), v).exists()) {
-                        cards[k] = v
+                        data.cards[k] = v
                     }
                 }
             }
@@ -253,12 +261,28 @@ object HiResImageManager {
                     val k = it.next()
                     val v = o.optString(k)
                     if (v.isNotBlank() && File(rootDir(context), v).exists()) {
-                        sealed[k] = v
+                        data.sealed[k] = v
                     }
                 }
             }
+            json.optJSONObject("sha256")?.let { o ->
+                val it = o.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    val v = o.optString(k)
+                    if (v.isNotBlank()) data.sha256ById[k] = v
+                }
+            }
+            json.optJSONObject("dismissed_sha256")?.let { o ->
+                val it = o.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    val v = o.optString(k)
+                    if (v.isNotBlank()) data.dismissedSha256ById[k] = v
+                }
+            }
         }
-        return cards to sealed
+        return data
     }
 
     suspend fun downloadForCollection(
@@ -298,7 +322,9 @@ object HiResImageManager {
             lastFailures = emptyList()
         )
 
-        val (cardRelPaths, sealedRelPaths) = readIndexRelPaths(appCtx)
+        val indexData = readIndexData(appCtx)
+        val cardRelPaths = indexData.cards
+        val sealedRelPaths = indexData.sealed
         val indexLock = Any()
         var dirtySinceFlush = 0
 
@@ -381,9 +407,10 @@ object HiResImageManager {
                             val fileName = "${safeFileKey(task.itemId)}.jpg"
                             val relPath = "$subDir/$fileName"
                             val targetFile = File(rootDir(appCtx), relPath)
-                            val outcome = downloadSingleImageWithRetry(task.tcgplayerId, targetFile)
+                            val dismissedHash = synchronized(indexLock) { indexData.dismissedSha256ById[task.itemId] }
+                            val outcome = downloadSingleImageWithRetry(task.tcgplayerId, targetFile, dismissedHash)
                             when (outcome) {
-                                SingleDownloadResult.Success -> {
+                                is SingleDownloadResult.Success -> {
                                     downloadedCounter.incrementAndGet()
                                     synchronized(indexLock) {
                                         if (task.isSealed) {
@@ -391,12 +418,17 @@ object HiResImageManager {
                                         } else {
                                             cardRelPaths[task.itemId] = relPath
                                         }
+                                        indexData.sha256ById[task.itemId] = outcome.sha256
+                                        indexData.dismissedSha256ById.remove(task.itemId)
                                         dirtySinceFlush++
                                         if (dirtySinceFlush >= 3) {
-                                            runCatching { writeIndex(appCtx, cardRelPaths, sealedRelPaths) }
+                                            runCatching { writeIndex(appCtx, indexData) }
                                             dirtySinceFlush = 0
                                         }
                                     }
+                                }
+                                SingleDownloadResult.SkippedUnchangedDismissed -> {
+                                    // User explicitly deleted this hi-res image and the remote SHA-256 hasn't changed
                                 }
                                 is SingleDownloadResult.Failure -> {
                                     failedCounter.incrementAndGet()
@@ -421,7 +453,7 @@ object HiResImageManager {
             }
 
             synchronized(indexLock) {
-                runCatching { writeIndex(appCtx, cardRelPaths, sealedRelPaths) }
+                runCatching { writeIndex(appCtx, indexData) }
                 dirtySinceFlush = 0
             }
             reloadFromDisk(appCtx)
@@ -466,7 +498,7 @@ object HiResImageManager {
         } finally {
             synchronized(indexLock) {
                 if (dirtySinceFlush > 0) {
-                    runCatching { writeIndex(appCtx, cardRelPaths, sealedRelPaths) }
+                    runCatching { writeIndex(appCtx, indexData) }
                 }
             }
             _state.value = _state.value.copy(
@@ -480,14 +512,19 @@ object HiResImageManager {
 
     suspend fun deleteItem(context: Context, itemId: String, isSealed: Boolean): Boolean = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
-        val (cardRelPaths, sealedRelPaths) = readIndexRelPaths(appCtx)
-        val map = if (isSealed) sealedRelPaths else cardRelPaths
+        val indexData = readIndexData(appCtx)
+        val map = if (isSealed) indexData.sealed else indexData.cards
         val relPath = map.remove(itemId) ?: return@withContext false
         val targetFile = File(rootDir(appCtx), relPath)
+        val existingSha = indexData.sha256ById[itemId] ?: if (targetFile.exists()) computeFileSha256(targetFile) else null
+        if (!existingSha.isNullOrBlank()) {
+            indexData.dismissedSha256ById[itemId] = existingSha
+        }
+        indexData.sha256ById.remove(itemId)
         if (targetFile.exists()) {
             targetFile.delete()
         }
-        writeIndex(appCtx, cardRelPaths, sealedRelPaths)
+        writeIndex(appCtx, indexData)
         reloadFromDisk(appCtx)
         runCatching { appCtx.imageLoader.memoryCache?.clear() }
         true
@@ -503,6 +540,16 @@ object HiResImageManager {
         _state.value = HiResImagesState()
         runCatching { appCtx.imageLoader.memoryCache?.clear() }
         previousCount
+    }
+
+    suspend fun clearAllSha256(context: Context): Int = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val indexData = readIndexData(appCtx)
+        val cleared = indexData.sha256ById.size + indexData.dismissedSha256ById.size
+        indexData.sha256ById.clear()
+        indexData.dismissedSha256ById.clear()
+        writeIndex(appCtx, indexData)
+        cleared
     }
 
     private fun fetchMapping(url: String): TcgplayerIdMapping {
@@ -567,11 +614,16 @@ object HiResImageManager {
         }
     }
 
-    private suspend fun downloadSingleImageWithRetry(tcgplayerId: Long, targetFile: File): SingleDownloadResult {
+    private suspend fun downloadSingleImageWithRetry(
+        tcgplayerId: Long,
+        targetFile: File,
+        dismissedSha256: String? = null
+    ): SingleDownloadResult {
         var lastFailure = SingleDownloadResult.Failure("Nieznany błąd pobierania", retryable = false)
         for (attempt in 1..MAX_DOWNLOAD_ATTEMPTS) {
-            when (val result = downloadSingleImageOnce(tcgplayerId, targetFile)) {
-                SingleDownloadResult.Success -> return result
+            when (val result = downloadSingleImageOnce(tcgplayerId, targetFile, dismissedSha256)) {
+                is SingleDownloadResult.Success,
+                SingleDownloadResult.SkippedUnchangedDismissed -> return result
                 is SingleDownloadResult.Failure -> {
                     lastFailure = result
                     if (!result.retryable || attempt == MAX_DOWNLOAD_ATTEMPTS) {
@@ -584,13 +636,17 @@ object HiResImageManager {
         return lastFailure
     }
 
-    private fun downloadSingleImageOnce(tcgplayerId: Long, targetFile: File): SingleDownloadResult {
+    private fun downloadSingleImageOnce(
+        tcgplayerId: Long,
+        targetFile: File,
+        dismissedSha256: String? = null
+    ): SingleDownloadResult {
         val url = String.format(java.util.Locale.US, TCGPLAYER_HIRES_URL_TEMPLATE, tcgplayerId)
         val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
         return try {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Android) PokeVault/2.8")
+                .header("User-Agent", "Mozilla/5.0 (Android) PokeVault/3.1")
                 .header("Accept", "image/webp,image/jpeg,image/*,*/*;q=0.8")
                 .build()
             client.newCall(req).execute().use { resp ->
@@ -610,12 +666,14 @@ object HiResImageManager {
                     retryable = true
                 )
                 var totalRead = 0L
+                val sha256Digest = MessageDigest.getInstance("SHA-256")
                 body.byteStream().use { input ->
                     FileOutputStream(tmpFile).use { output ->
                         val buffer = ByteArray(16 * 1024)
                         while (true) {
                             val read = input.read(buffer)
                             if (read <= 0) break
+                            sha256Digest.update(buffer, 0, read)
                             output.write(buffer, 0, read)
                             totalRead += read
                         }
@@ -628,12 +686,17 @@ object HiResImageManager {
                         retryable = true
                     )
                 }
+                val downloadedSha = sha256Digest.digest().joinToString("") { "%02x".format(it) }
+                if (!dismissedSha256.isNullOrBlank() && dismissedSha256.equals(downloadedSha, ignoreCase = true)) {
+                    tmpFile.delete()
+                    return SingleDownloadResult.SkippedUnchangedDismissed
+                }
                 if (targetFile.exists()) targetFile.delete()
                 if (!tmpFile.renameTo(targetFile)) {
                     tmpFile.copyTo(targetFile, overwrite = true)
                     tmpFile.delete()
                 }
-                SingleDownloadResult.Success
+                SingleDownloadResult.Success(sha256 = downloadedSha)
             }
         } catch (t: Throwable) {
             tmpFile.delete()
@@ -643,26 +706,21 @@ object HiResImageManager {
         }
     }
 
+    private fun computeFileSha256(file: File): String? = runCatching {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                digest.update(buf, 0, read)
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
+
     private fun postFailureNotificationIfPermitted(context: Context, failures: List<HiResFailure>) {
         if (failures.isEmpty()) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
-        }
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                HIRES_ERROR_CHANNEL_ID,
-                "Błędy pobierania grafik hi-res",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "Informuje, dlaczego nie udało się pobrać grafik w wysokiej rozdzielczości."
-            }
-            nm.createNotificationChannel(channel)
-        }
         val previewLines = failures.take(6).joinToString("\n") { f ->
             val idLabel = if (f.tcgplayerId != null) "${f.itemId} (${f.tcgplayerId})" else f.itemId
             "• $idLabel: ${f.reason}"
@@ -674,17 +732,12 @@ object HiResImageManager {
         } else {
             "Nie udało się pobrać ${failures.size} grafik hi-res"
         }
-        val notification = NotificationCompat.Builder(context, HIRES_ERROR_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_error)
-            .setContentTitle(title)
-            .setContentText(failures.first().let { "${it.itemId}: ${it.reason}" })
-            .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setAutoCancel(true)
-            .build()
-        runCatching {
-            NotificationManagerCompat.from(context).notify(HIRES_ERROR_NOTIFICATION_ID, notification)
-        }
+        VaultNotifications.postError(
+            context = context,
+            title = title,
+            message = bodyText,
+            notificationId = HIRES_ERROR_NOTIFICATION_ID
+        )
     }
 
     private fun safeFileKey(rawId: String): String {

@@ -176,6 +176,17 @@ fun SettingsScreen(
     var pendingImportReplaceMode by remember { mutableStateOf<Boolean?>(null) }
     var showImportChoiceDialog by remember { mutableStateOf(false) }
     var showClearCollectionDialog by remember { mutableStateOf(false) }
+    var showDeleteHiResDialog by remember { mutableStateOf(false) }
+    val appUpdateState by com.example.data.remote.AppUpdateManager.state.collectAsStateWithLifecycle()
+    val hiResState by com.example.data.remote.HiResImageManager.state.collectAsStateWithLifecycle()
+    val hintPrefs = remember(context) {
+        context.getSharedPreferences(com.example.data.local.VaultHintKeys.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+    }
+    var notificationBannerDismissed by remember {
+        mutableStateOf(
+            hintPrefs.getBoolean(com.example.data.local.VaultHintKeys.NOTIFICATION_SETUP_BANNER_DISMISSED, false)
+        )
+    }
     var versionTapCount by remember { mutableIntStateOf(0) }
     var lastVersionTapMs by remember { mutableStateOf(0L) }
     val devHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -317,6 +328,164 @@ fun SettingsScreen(
         }
     }
 
+            // 0a. Powiadomienie o dostępnej aktualizacji aplikacji (GitHub Releases)
+            val availableUpdate = appUpdateState.availableUpdate
+            if (availableUpdate != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                SettingsCard(
+                    containerColor = CyanAccent.copy(alpha = 0.12f),
+                    borderColor = CyanAccent.copy(alpha = 0.30f)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Wykryto nową wersję aplikacji v${availableUpdate.versionName}",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = com.example.ui.theme.InterFamily
+                                ),
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = appUpdateState.statusText
+                                    ?: "Pobierz najnowszą wersję z GitHub Releases, aby zaktualizować aplikację.",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = com.example.ui.theme.InterFamily),
+                                color = TextSecondary
+                            )
+                        }
+                        if (appUpdateState.isDownloading) {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { appUpdateState.downloadProgress.coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp)),
+                                color = CyanAccent,
+                                trackColor = Color.White.copy(alpha = 0.12f)
+                            )
+                        }
+                        LiquidGlassWhiteButton(
+                            onClick = { viewModel.downloadAppUpdate(context) },
+                            enabled = !appUpdateState.isDownloading,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(SettingsButtonHeight)
+                                .testTag("settings_download_app_update_button")
+                        ) {
+                            if (appUpdateState.isDownloading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.Black.copy(alpha = 0.75f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = if (appUpdateState.isDownloading) "Pobieranie…" else "Pobierz",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.Black.copy(alpha = if (!appUpdateState.isDownloading) 0.92f else 0.55f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+
+            // 0b. Baner konfiguracji powiadomień przy pierwszym uruchomieniu
+            if (!notificationBannerDismissed) {
+                Spacer(modifier = Modifier.height(6.dp))
+                SettingsCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Skonfiguruj wysyłane powiadomienia w ustawieniach powiadomień",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = com.example.ui.theme.InterFamily
+                                    ),
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "Dostosuj kategorie powiadomień (aktualizacje kolekcji, moduły, błędy) w ustawieniach systemu.",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = com.example.ui.theme.InterFamily),
+                                    color = TextMuted
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    hintPrefs.edit()
+                                        .putBoolean(com.example.data.local.VaultHintKeys.NOTIFICATION_SETUP_BANNER_DISMISSED, true)
+                                        .apply()
+                                    notificationBannerDismissed = true
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Clear,
+                                    contentDescription = "Ukryj podpowiedź",
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        LiquidGlassWhiteButton(
+                            onClick = {
+                                hintPrefs.edit()
+                                    .putBoolean(com.example.data.local.VaultHintKeys.NOTIFICATION_SETUP_BANNER_DISMISSED, true)
+                                    .apply()
+                                notificationBannerDismissed = true
+                                val notifIntent = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                runCatching { context.startActivity(notifIntent) }.onFailure {
+                                    val fallback = android.content.Intent(
+                                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        android.net.Uri.fromParts("package", context.packageName, null)
+                                    ).apply {
+                                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    runCatching { context.startActivity(fallback) }
+                                }
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(SettingsButtonHeight)
+                                .testTag("settings_open_notification_settings_button")
+                        ) {
+                            Text(
+                                text = "Ustawienia powiadomień",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.Black.copy(alpha = 0.92f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+
             // 1. Domyślne sortowanie
             var showCollectionSortMenu by remember { mutableStateOf(false) }
             var showCollectionSealedSortMenu by remember { mutableStateOf(false) }
@@ -362,7 +531,7 @@ fun SettingsScreen(
                                                 style = MaterialTheme.typography.bodyMedium.copy(
                                                     fontWeight = if (state.defaultCollectionSort == option) FontWeight.SemiBold else FontWeight.Normal
                                                 ),
-                                                color = if (state.defaultCollectionSort == option) TextPrimary else TextSecondary
+                                                color = if (state.defaultCollectionSort == option) TextPrimary else Color.White.copy(alpha = 0.86f)
                                             )
                                         },
                                         onClick = {
@@ -425,7 +594,7 @@ fun SettingsScreen(
                                                 style = MaterialTheme.typography.bodyMedium.copy(
                                                     fontWeight = if (state.defaultSetCardsSort == option) FontWeight.SemiBold else FontWeight.Normal
                                                 ),
-                                                color = if (state.defaultSetCardsSort == option) TextPrimary else TextSecondary
+                                                color = if (state.defaultSetCardsSort == option) TextPrimary else Color.White.copy(alpha = 0.86f)
                                             )
                                         },
                                         onClick = {
@@ -488,7 +657,7 @@ fun SettingsScreen(
                                                 style = MaterialTheme.typography.bodyMedium.copy(
                                                     fontWeight = if (state.defaultCollectionSealedSort == option) FontWeight.SemiBold else FontWeight.Normal
                                                 ),
-                                                color = if (state.defaultCollectionSealedSort == option) TextPrimary else TextSecondary
+                                                color = if (state.defaultCollectionSealedSort == option) TextPrimary else Color.White.copy(alpha = 0.86f)
                                             )
                                         },
                                         onClick = {
@@ -555,7 +724,7 @@ fun SettingsScreen(
                                                 style = MaterialTheme.typography.bodyMedium.copy(
                                                     fontWeight = if (state.defaultSetSealedSort == option) FontWeight.SemiBold else FontWeight.Normal
                                                 ),
-                                                color = if (state.defaultSetSealedSort == option) TextPrimary else TextSecondary
+                                                color = if (state.defaultSetSealedSort == option) TextPrimary else Color.White.copy(alpha = 0.86f)
                                             )
                                         },
                                         onClick = {
@@ -611,7 +780,7 @@ fun SettingsScreen(
                     LiquidGlassIconButton(
                         icon = Icons.Filled.Refresh,
                         contentDescription = "Aktualizuj ceny całej kolekcji",
-                        onClick = viewModel::syncPricesNow,
+                        onClick = { viewModel.syncPricesNow(context) },
                         enabled = !state.isBusy,
                         isLoading = state.isBusy,
                         size = SettingsButtonHeight,
@@ -645,6 +814,117 @@ fun SettingsScreen(
                             ),
                             color = TextSecondary
                         )
+                    }
+                }
+            }
+
+            // 3b. Wygląd i grafiki (Efekt 3D kart + Hi-res)
+            SectionHeader(title = "Wygląd i grafiki")
+            SettingsCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Efekt 3D kart (żyroskop)",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = com.example.ui.theme.InterFamily
+                            ),
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Przechyla powiększoną kartę wraz z ruchem telefonu i dodaje połysk oraz efekt holo.",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = com.example.ui.theme.InterFamily),
+                            color = TextMuted
+                        )
+                    }
+                    val gyroToggleBackdrop = rememberCanvasBackdrop { drawRect(VaultSurface) }
+                    LiquidToggle(
+                        checked = state.gyroCardTiltEnabled,
+                        onCheckedChange = { viewModel.setGyroCardTiltEnabled(it) },
+                        backdrop = gyroToggleBackdrop,
+                        modifier = Modifier.testTag("settings_gyro_card_tilt_toggle")
+                    )
+                }
+
+                SettingsDivider()
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val sizeMb = hiResState.totalBytes / (1024.0 * 1024.0)
+                    val sizeLabel = String.format(java.util.Locale.US, "%.1f MB", sizeMb)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Grafiki w wysokiej rozdzielczości",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = com.example.ui.theme.InterFamily
+                            ),
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = hiResState.progressMessage
+                                ?: if (hiResState.totalCount > 0) {
+                                    "Pobrano lokalnie: ${hiResState.totalCount} grafik ($sizeLabel) dla pozycji w kolekcji."
+                                } else {
+                                    "Pobiera grafiki hi-res (1000×1000) dla kart i produktów zapisanych w Twojej kolekcji."
+                                },
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = com.example.ui.theme.InterFamily),
+                            color = TextMuted
+                        )
+                    }
+                    if (hiResState.isDownloading) {
+                        androidx.compose.material3.LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp)),
+                            color = CyanAccent,
+                            trackColor = Color.White.copy(alpha = 0.12f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LiquidGlassWhiteButton(
+                            onClick = { viewModel.downloadHiResForCollection(context) },
+                            enabled = !hiResState.isDownloading && !state.isBusy,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(SettingsButtonHeight)
+                                .testTag("settings_hires_download_button")
+                        ) {
+                            Text(
+                                text = if (hiResState.isDownloading) "Pobieranie…" else "Pobierz",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.Black.copy(alpha = if (!hiResState.isDownloading && !state.isBusy) 0.92f else 0.45f),
+                                maxLines = 1
+                            )
+                        }
+                        if (hiResState.totalCount > 0) {
+                            SecondaryActionButton(
+                                text = "Usuń",
+                                enabled = !hiResState.isDownloading && !state.isBusy,
+                                onClick = { showDeleteHiResDialog = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_hires_delete_button")
+                            )
+                        }
                     }
                 }
             }
@@ -914,25 +1194,27 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. Labs (zawsze widoczne przed usuwaniem kolekcji)
-            SectionHeader(title = "Labs")
-            SettingsCard {
-                SettingsRow(
-                    icon = com.example.ui.theme.VaultIcons.Science,
-                    iconTint = TextSecondary,
-                    title = "Labs",
-                    subtitle = "Funkcje eksperymentalne, grafiki hi-res, statystyki i historia cen.",
-                    onClick = { if (!state.isBusy) onOpenDeveloperStates() },
-                    trailing = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = TextMuted,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    },
-                    modifier = Modifier.testTag("settings_dev_reset_hidden_states")
-                )
+            // 6. Labs (ukryte za 5× tapnięciem na numer wersji)
+            if (state.developerModeEnabled) {
+                SectionHeader(title = "Labs")
+                SettingsCard {
+                    SettingsRow(
+                        icon = com.example.ui.theme.VaultIcons.Science,
+                        iconTint = TextSecondary,
+                        title = "Labs",
+                        subtitle = "Funkcje eksperymentalne, testy powiadomień, statystyki i historia cen.",
+                        onClick = { if (!state.isBusy) onOpenDeveloperStates() },
+                        trailing = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("settings_dev_reset_hidden_states")
+                    )
+                }
             }
 
             // 7. Zarządzanie danymi (na samym dole)
@@ -961,7 +1243,25 @@ fun SettingsScreen(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
                     .navigationBarsPadding()
-                    .padding(bottom = 16.dp, top = 6.dp)
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - lastVersionTapMs > 1500L) {
+                            versionTapCount = 1
+                        } else {
+                            versionTapCount++
+                        }
+                        lastVersionTapMs = now
+                        if (versionTapCount >= 5) {
+                            versionTapCount = 0
+                            devHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.toggleDeveloperMode()
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(bottom = 8.dp)
                     .testTag("settings_app_version")
             )
         }
@@ -998,6 +1298,36 @@ fun SettingsScreen(
             },
             dismissButton = {
                 VaultDialogCancelButton(onClick = { moduleToDelete = null })
+            }
+        )
+    }
+
+    if (showDeleteHiResDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteHiResDialog = false },
+            shape = VaultDialogShape,
+            containerColor = VaultSurfaceElevated,
+            tonalElevation = 0.dp,
+            titleContentColor = TextPrimary,
+            textContentColor = TextSecondary,
+            title = { Text("Usunąć grafiki hi-res?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    "Usunie wszystkie pobrane lokalnie grafiki w wysokiej rozdzielczości i przywróci domyślne grafiki z modułów.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                VaultDialogDestructiveButton(
+                    text = "Usuń",
+                    onClick = {
+                        showDeleteHiResDialog = false
+                        viewModel.deleteAllHiResImages(context)
+                    }
+                )
+            },
+            dismissButton = {
+                VaultDialogCancelButton(onClick = { showDeleteHiResDialog = false })
             }
         )
     }

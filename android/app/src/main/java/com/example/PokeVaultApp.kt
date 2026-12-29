@@ -7,10 +7,12 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.data.local.PokeVaultDatabase
 import com.example.data.local.VaultPreferences
+import com.example.data.remote.AppUpdateManager
 import com.example.data.remote.CardmarketPriceGuideClient
 import com.example.data.remote.CardmarketPriceSyncJobService
 import com.example.data.remote.HiResImageManager
 import com.example.data.remote.RemoteCatalogManager
+import com.example.data.remote.VaultNotifications
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -63,11 +65,32 @@ class PokeVaultApp : Application(), ImageLoaderFactory {
         private set
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var startedActivitiesCount = 0
 
     override fun onCreate() {
         super.onCreate()
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: android.app.Activity) {
+                startedActivitiesCount++
+                isInForeground = startedActivitiesCount > 0
+            }
+            override fun onActivityStopped(activity: android.app.Activity) {
+                startedActivitiesCount = (startedActivitiesCount - 1).coerceAtLeast(0)
+                isInForeground = startedActivitiesCount > 0
+            }
+            override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) = Unit
+            override fun onActivityResumed(activity: android.app.Activity) = Unit
+            override fun onActivityPaused(activity: android.app.Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
+            override fun onActivityDestroyed(activity: android.app.Activity) = Unit
+        })
+        VaultNotifications.registerAllChannels(this)
+        AppUpdateManager.initialize(this)
         HiResImageManager.initialize(this)
         container = AppContainer(this)
+        appScope.launch {
+            AppUpdateManager.checkForUpdateIfDue(this@PokeVaultApp, force = false, notify = false)
+        }
         appScope.launch {
             container.repository.prefsFlow
                 .map { it.gyroCardTiltEnabled }
@@ -96,5 +119,11 @@ class PokeVaultApp : Application(), ImageLoaderFactory {
             .allowRgb565(true)
             .crossfade(false)
             .build()
+    }
+
+    companion object {
+        @Volatile
+        var isInForeground: Boolean = false
+            private set
     }
 }

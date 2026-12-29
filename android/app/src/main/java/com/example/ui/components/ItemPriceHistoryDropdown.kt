@@ -112,6 +112,7 @@ fun ItemPriceHistoryDropdown(
     manualPricePln: Double? = null,
     priceType: CardmarketPriceType = CardmarketPriceType.AVG,
     eurPlnRate: Double,
+    rememberExpandedKey: Any = itemId,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -194,7 +195,7 @@ fun ItemPriceHistoryDropdown(
     }
     val showSourceSwitch = hasCardmarket && hasManual
 
-    var expanded by remember(itemType, itemId) { mutableStateOf(false) }
+    var expanded by remember(itemType, rememberExpandedKey) { mutableStateOf(false) }
     var selectedSource by remember(itemType, itemId, hasManual) {
         mutableStateOf(if (hasManual) PriceHistorySource.MANUAL else PriceHistorySource.CARDMARKET)
     }
@@ -204,11 +205,11 @@ fun ItemPriceHistoryDropdown(
         else -> PriceHistorySource.CARDMARKET
     }
 
-    var selectedRange by remember(itemType, itemId, defaultTrendRange) { mutableStateOf(defaultTrendRange) }
+    var selectedRange by remember(itemType, rememberExpandedKey, defaultTrendRange) { mutableStateOf(defaultTrendRange) }
     var selectedIdx by remember(itemType, itemId) { mutableStateOf<Int?>(null) }
     var isScrubbing by remember(itemType, itemId) { mutableStateOf(false) }
 
-    LaunchedEffect(selectedRange, effectiveSource, priceType) {
+    LaunchedEffect(selectedRange, effectiveSource, priceType, isHoloVariant, itemId) {
         isScrubbing = false
         selectedIdx = null
     }
@@ -229,7 +230,8 @@ fun ItemPriceHistoryDropdown(
     val collapsedTrendDisplay = if (filteredPoints.size >= 2) {
         val base = filteredPoints.first().pricePln
         val latest = filteredPoints.last().pricePln
-        if (base > 0.001) {
+        val displayedSame = Formatters.formatPln(latest) == Formatters.formatPln(base)
+        if (!displayedSame && base > 0.001) {
             val delta = latest - base
             val pct = (delta / base) * 100.0
             formatTrendSuffix(com.example.domain.model.ItemPriceTrend(deltaPln = delta, deltaPercent = pct))
@@ -324,8 +326,12 @@ fun ItemPriceHistoryDropdown(
                         val activePoint = selectedIdx?.let { filteredPoints.getOrNull(it) } ?: filteredPoints.last()
                         val baselineValue = filteredPoints.first().pricePln
                         val hasMultiple = filteredPoints.size >= 2
-                        val periodDelta = if (hasMultiple) activePoint.pricePln - baselineValue else 0.0
-                        val periodDeltaPct = if (hasMultiple && baselineValue > 0.001) {
+                        val rawPeriodDelta = if (hasMultiple) activePoint.pricePln - baselineValue else 0.0
+                        val displayedPriceUnchanged = !hasMultiple ||
+                            Formatters.formatPln(activePoint.pricePln) == Formatters.formatPln(baselineValue) ||
+                            kotlin.math.abs(rawPeriodDelta) < 0.005
+                        val periodDelta = if (displayedPriceUnchanged) 0.0 else rawPeriodDelta
+                        val periodDeltaPct = if (!displayedPriceUnchanged && baselineValue > 0.001) {
                             (periodDelta / baselineValue) * 100.0
                         } else null
 
@@ -443,6 +449,9 @@ private fun extractSeriesPoints(
     isHoloVariant: Boolean,
     hasManual: Boolean
 ): List<ItemChartPoint> {
+    val hasAnyDedicatedHolo = isHoloVariant && snapshots.any {
+        (it.avgHoloPricePln ?: 0.0) > 0.0 || (it.lowHoloPricePln ?: 0.0) > 0.0
+    }
     return snapshots.mapNotNull { snap ->
         val isLegacyRow = snap.avgPricePln == null &&
             snap.lowPricePln == null &&
@@ -452,10 +461,19 @@ private fun extractSeriesPoints(
         val value = when (source) {
             PriceHistorySource.CARDMARKET -> {
                 val marketVal = if (isHoloVariant) {
-                    if (priceType == CardmarketPriceType.LOW) {
-                        snap.lowHoloPricePln ?: snap.lowPricePln ?: snap.avgHoloPricePln ?: snap.avgPricePln
+                    if (hasAnyDedicatedHolo) {
+                        // Never mix non-holo historical rows with holo rows (prevents fake +/- spikes)
+                        if (priceType == CardmarketPriceType.LOW) {
+                            snap.lowHoloPricePln ?: snap.avgHoloPricePln
+                        } else {
+                            snap.avgHoloPricePln ?: snap.lowHoloPricePln
+                        }
                     } else {
-                        snap.avgHoloPricePln ?: snap.avgPricePln ?: snap.lowHoloPricePln ?: snap.lowPricePln
+                        if (priceType == CardmarketPriceType.LOW) {
+                            snap.lowPricePln ?: snap.avgPricePln
+                        } else {
+                            snap.avgPricePln ?: snap.lowPricePln
+                        }
                     }
                 } else {
                     if (priceType == CardmarketPriceType.LOW) {

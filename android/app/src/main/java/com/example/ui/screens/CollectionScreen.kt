@@ -899,7 +899,7 @@ private fun CollectionHeaderControls(
                                         style = MaterialTheme.typography.bodyMedium.copy(
                                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                                         ),
-                                        color = if (isSelected) androidx.compose.ui.graphics.Color.White else TextSecondary
+                                        color = if (isSelected) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.86f)
                                     )
                                 },
                                 onClick = {
@@ -920,7 +920,7 @@ private fun CollectionHeaderControls(
                                         style = MaterialTheme.typography.bodyMedium.copy(
                                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                                         ),
-                                        color = if (isSelected) androidx.compose.ui.graphics.Color.White else TextSecondary
+                                        color = if (isSelected) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.86f)
                                     )
                                 },
                                 onClick = {
