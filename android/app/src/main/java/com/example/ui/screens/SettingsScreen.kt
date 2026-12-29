@@ -847,12 +847,20 @@ fun SettingsScreen(
                         )
                     }
                     val gyroToggleBackdrop = rememberCanvasBackdrop { drawRect(VaultSurface) }
-                    LiquidToggle(
-                        checked = state.gyroCardTiltEnabled,
-                        onCheckedChange = { viewModel.setGyroCardTiltEnabled(it) },
-                        backdrop = gyroToggleBackdrop,
-                        modifier = Modifier.testTag("settings_gyro_card_tilt_toggle")
-                    )
+                    Box(
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = 0.80f
+                            scaleY = 0.80f
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0.5f)
+                        }
+                    ) {
+                        LiquidToggle(
+                            checked = state.gyroCardTiltEnabled,
+                            onCheckedChange = { viewModel.setGyroCardTiltEnabled(it) },
+                            backdrop = gyroToggleBackdrop,
+                            modifier = Modifier.testTag("settings_gyro_card_tilt_toggle")
+                        )
+                    }
                 }
 
                 SettingsDivider()
