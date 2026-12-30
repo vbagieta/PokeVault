@@ -25,13 +25,14 @@ data class BackupCustomSetDto(
 
 @JsonClass(generateAdapter = true)
 data class BackupPayloadDto(
-    val schemaVersion: Int = 5,
+    val schemaVersion: Int = 6,
     val app: String = "PokeVault",
     val exportedAt: Long = System.currentTimeMillis(),
     val eurPlnRate: Double = 4.30,
     val items: List<BackupCollectionItemDto> = emptyList(),
     val sealedItems: List<BackupSealedItemDto> = emptyList(),
     val snapshots: List<BackupSnapshotDto> = emptyList(),
+    val itemSnapshots: List<PriceHistoryItemSnapshotDto> = emptyList(),
     val customSets: List<BackupCustomSetDto> = emptyList()
 )
 

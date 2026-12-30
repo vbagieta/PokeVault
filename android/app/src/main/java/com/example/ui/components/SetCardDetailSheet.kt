@@ -70,6 +70,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -116,11 +117,13 @@ import com.example.domain.model.cardLanguage
 import com.example.domain.model.effectiveApiCardId
 import com.example.domain.model.effectiveApiSetId
 import com.example.domain.model.effectiveMarketPriceEur
+import com.example.domain.model.effectiveTcgplayerPriceUsd
 import com.example.domain.model.effectiveUnitPricePln
 import com.example.domain.model.effectiveUnitPricePlnWithFallback
 import com.example.domain.model.hasManualPriceOverride
 import com.example.domain.model.normalizedRarityBucket
 import com.example.domain.model.printVariantLabel
+import com.example.domain.model.resolveEffectivePriceSource
 import com.example.domain.model.sortedPrintVariants
 import com.example.ui.theme.AmberNotice
 import com.example.ui.theme.CyanAccent
@@ -135,6 +138,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VaultBorder
 import com.example.ui.theme.VaultBorderSubtle
+import com.example.ui.theme.VaultIcons
 import com.example.ui.theme.VaultSeparator
 import com.example.ui.theme.VaultSurface
 import com.example.ui.theme.VaultSurfaceElevated
@@ -278,7 +282,7 @@ fun SetCardDetailSheet(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Bottom
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
                 val activeHiResUri = hiResState.cardFileUris[activeCard.cardId]
@@ -425,140 +429,270 @@ fun SetCardDetailSheet(
                 }
             }
 
-            // Pricing Card (Cardmarket + Manual Price Override + sibling variant fallback)
-            val normalEur = activeCard.effectiveMarketPriceEur(CardVariant.NORMAL, priceType)
-            val holoEur = activeCard.effectiveMarketPriceEur(CardVariant.HOLO, priceType)
-            val (effectivePln, isFallbackPrice) = activeCard.effectiveUnitPricePlnWithFallback(
+            // Pricing Card (Cardmarket / TCGplayer + per-item selector + Manual Price Override + sibling variant fallback)
+            val detailCtx = LocalContext.current
+            val detailRepo = remember(detailCtx) {
+                (detailCtx.applicationContext as? com.example.PokeVaultApp)?.container?.repository
+            }
+            val detailPrefs by remember(detailRepo) {
+                detailRepo?.prefsFlow ?: kotlinx.coroutines.flow.flowOf(com.example.data.local.VaultPrefsSnapshot())
+            }.collectAsState(initial = com.example.data.local.VaultPrefsSnapshot())
+            val detailScope = rememberCoroutineScope()
+            val usdPlnRate = detailPrefs.usdPlnRate
+            val globalPriceSource = com.example.domain.model.MarketPriceSource.fromRaw(detailPrefs.priceSourceMode)
+            var optimisticCardPriceSource by remember(activeCard.cardId, activeCard.preferredPriceSource) {
+                mutableStateOf(activeCard.preferredPriceSource)
+            }
+            val displayCard = remember(activeCard, optimisticCardPriceSource) {
+                if (optimisticCardPriceSource == activeCard.preferredPriceSource) {
+                    activeCard
+                } else {
+                    activeCard.copy(preferredPriceSource = optimisticCardPriceSource)
+                }
+            }
+            LaunchedEffect(activeCard.cardId, activeCard.tcgplayerProductId) {
+                if (detailRepo != null && (activeCard.tcgplayerProductId ?: 0L) > 0L) {
+                    detailRepo.ensureCardTcgplayerPriceLoaded(activeCard.cardId)
+                }
+            }
+            val activePriceSource = displayCard.resolveEffectivePriceSource(
+                globalSource = globalPriceSource,
+                variant = selectedVariant,
+                priceType = priceType
+            )
+            val normalEur = displayCard.effectiveMarketPriceEur(CardVariant.NORMAL, priceType)
+            val normalUsd = displayCard.effectiveTcgplayerPriceUsd(CardVariant.NORMAL, priceType)
+            val (effectivePln, isFallbackPrice) = displayCard.effectiveUnitPricePlnWithFallback(
                 variant = selectedVariant,
                 eurPlnRate = eurPlnRate,
                 siblingVariants = orderedPrintVariants,
-                priceType = priceType
+                priceType = priceType,
+                usdPlnRate = usdPlnRate,
+                priceSource = globalPriceSource
             )
-            val isManualOverride = activeCard.hasManualPriceOverride()
+            val isManualOverride = displayCard.hasManualPriceOverride()
+            val hasCmId = (displayCard.cardmarketProductId ?: 0L) > 0L
+            val hasTcgId = (displayCard.tcgplayerProductId ?: 0L) > 0L
+            var pricingExpanded by remember(card.cardId) { mutableStateOf(false) }
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = VaultSurface,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(28.dp),
+                            .clickable { pricingExpanded = !pricingExpanded }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = when {
                                 isManualOverride -> "Wycena (ręczna)"
-                                isFallbackPrice -> "Wycena (z wersji podstawowej)"
-                                else -> "Wycena Cardmarket"
+                                isFallbackPrice -> "Wycena (podstawowa)"
+                                else -> "Wycena"
                             },
                             style = MaterialTheme.typography.labelLarge,
                             color = if (isManualOverride) AmberNotice else TextSecondary
                         )
-                        Text(
-                            text = if (effectivePln != null) Formatters.formatPln(effectivePln) else "Brak ceny",
-                            style = TabularNumberStyle.copy(
-                                fontSize = MaterialTheme.typography.titleMedium.fontSize,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = if (effectivePln != null) ProfitEmerald else TextMuted
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!pricingExpanded && !isManualOverride && effectivePln != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = VaultSurfaceHighest
+                                ) {
+                                    Text(
+                                        text = if (activePriceSource == com.example.domain.model.MarketPriceSource.TCGPLAYER) "TCG" else "CM",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = TextSecondary,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (effectivePln != null) Formatters.formatPln(effectivePln) else "Brak ceny",
+                                style = TabularNumberStyle.copy(
+                                    fontSize = MaterialTheme.typography.titleMedium.fontSize,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = if (effectivePln != null) ProfitEmerald else TextMuted,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Icon(
+                                imageVector = if (pricingExpanded) VaultIcons.ExpandLess else VaultIcons.ExpandMore,
+                                contentDescription = if (pricingExpanded) "Zwiń wycenę" else "Rozwiń wycenę",
+                                tint = if (pricingExpanded) TextPrimary else TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
 
-                    if (isManualOverride && normalEur != null) {
-                        Text(
-                            text = "Rynkowa Cardmarket: ${Formatters.formatPln(normalEur * eurPlnRate)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextMuted,
-                            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    AnimatedVisibility(
+                        visible = pricingExpanded,
+                        enter = androidx.compose.animation.expandVertically(VaultSpringVisibility) + fadeIn(tween(160)),
+                        exit = androidx.compose.animation.shrinkVertically(tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeOut(tween(140))
                     ) {
-                        val cmProductId = activeCard.cardmarketProductId
-                        if (cmProductId != null && cmProductId > 0L) {
-                            val context = LocalContext.current
-                            OutlinedButton(
-                                onClick = {
-                                    val url = "https://www.cardmarket.com/en/Pokemon/Products?idProduct=$cmProductId"
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (hasCmId && hasTcgId && detailRepo != null) {
+                                val sourceOptions = com.example.domain.model.MarketPriceSource.entries
+                                com.example.ui.components.LiquidSegmentedControl(
+                                    options = sourceOptions.map { it.label },
+                                    selectedIndex = sourceOptions.indexOf(activePriceSource).coerceAtLeast(0),
+                                    onSelect = { idx ->
+                                        val chosen = sourceOptions[idx]
+                                        optimisticCardPriceSource = chosen.name
+                                        detailScope.launch {
+                                            detailRepo.setCardPreferredPriceSource(activeCard.cardId, chosen)
+                                        }
+                                    },
+                                    height = 34.dp
+                                )
+                            }
+
+                            if (isManualOverride) {
+                                val refPln = if (activePriceSource == com.example.domain.model.MarketPriceSource.TCGPLAYER) {
+                                    normalUsd?.times(usdPlnRate)
+                                } else {
+                                    normalEur?.times(eurPlnRate)
+                                }
+                                if (refPln != null && refPln > 0.0) {
+                                    Text(
+                                        text = "Rynkowa ${activePriceSource.label}: ${Formatters.formatPln(refPln)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextMuted,
+                                        modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val cmProductId = activeCard.cardmarketProductId?.takeIf { it > 0L }
+                                val tcgProductId = activeCard.tcgplayerProductId?.takeIf { it > 0L }
+                                val showTcgLink = (activePriceSource == com.example.domain.model.MarketPriceSource.TCGPLAYER && tcgProductId != null) ||
+                                    (cmProductId == null && tcgProductId != null)
+                                if (showTcgLink && tcgProductId != null) {
+                                    val context = LocalContext.current
+                                    OutlinedButton(
+                                        onClick = {
+                                            val url = "https://www.tcgplayer.com/product/$tcgProductId"
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                            }
+                                        },
+                                        border = null,
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = VaultSurfaceHighest,
+                                            contentColor = Color.White
+                                        ),
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                            .testTag("card_open_tcgplayer_button")
+                                    ) {
+                                        Text(
+                                            text = "Wyświetl na stronie",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
-                                },
-                                border = null,
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = VaultSurfaceHighest,
-                                    contentColor = Color.White
-                                ),
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp)
-                                    .testTag("card_open_cardmarket_button")
-                            ) {
-                                Text(
-                                    text = "Cardmarket",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                        if (onSetManualPrice != null) {
-                            OutlinedButton(
-                                onClick = { showManualPriceDialog = true },
-                                border = null,
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = VaultSurfaceHighest,
-                                    contentColor = TextPrimary
-                                ),
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp)
-                                    .testTag("card_override_price_button")
-                            ) {
-                                Text(
-                                    text = if (isManualOverride) "Zmień cenę" else "Nadpisz cenę",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        if (onEditCustom != null) {
-                            OutlinedButton(
-                                onClick = onEditCustom,
-                                border = null,
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = VaultSurfaceHighest,
-                                    contentColor = TextPrimary
-                                ),
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp)
-                            ) {
-                                Text(
-                                    text = "Edytuj",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                } else if (cmProductId != null) {
+                                    val context = LocalContext.current
+                                    OutlinedButton(
+                                        onClick = {
+                                            val url = "https://www.cardmarket.com/en/Pokemon/Products?idProduct=$cmProductId"
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                            }
+                                        },
+                                        border = null,
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = VaultSurfaceHighest,
+                                            contentColor = Color.White
+                                        ),
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                            .testTag("card_open_cardmarket_button")
+                                    ) {
+                                        Text(
+                                            text = "Wyświetl na stronie",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                if (onSetManualPrice != null) {
+                                    OutlinedButton(
+                                        onClick = { showManualPriceDialog = true },
+                                        border = null,
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = VaultSurfaceHighest,
+                                            contentColor = TextPrimary
+                                        ),
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                            .testTag("card_override_price_button")
+                                    ) {
+                                        Text(
+                                            text = if (isManualOverride) "Zmień cenę" else "Nadpisz cenę",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (onEditCustom != null) {
+                                    OutlinedButton(
+                                        onClick = onEditCustom,
+                                        border = null,
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = VaultSurfaceHighest,
+                                            contentColor = TextPrimary
+                                        ),
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                    ) {
+                                        Text(
+                                            text = "Edytuj",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -568,19 +702,49 @@ fun SetCardDetailSheet(
             val isHoloSelected = selectedVariant == CardVariant.HOLO ||
                 selectedVariant == CardVariant.REVERSE_HOLO ||
                 selectedVariant == CardVariant.FIRST_EDITION
-            val cardMarketAvgPln = activeCard.effectiveMarketPriceEur(CardVariant.NORMAL, CardmarketPriceType.AVG)
-                ?.times(eurPlnRate)
-                ?.takeIf { it > 0.0 }
-            val cardMarketLowPln = activeCard.effectiveMarketPriceEur(CardVariant.NORMAL, CardmarketPriceType.LOW)
-                ?.times(eurPlnRate)
-                ?.takeIf { it > 0.0 }
-            val cardMarketAvgHoloPln = (activeCard.avgHoloEur?.takeIf { it > 0.0 } ?: activeCard.trendHoloEur?.takeIf { it > 0.0 })
-                ?.times(eurPlnRate)
-                ?.takeIf { it > 0.0 }
-            val cardMarketLowHoloPln = activeCard.lowHoloEur
-                ?.takeIf { it > 0.0 }
-                ?.times(eurPlnRate)
-                ?.takeIf { it > 0.0 }
+            val cardMarketAvgPln = if (activePriceSource == com.example.domain.model.MarketPriceSource.TCGPLAYER) {
+                activeCard.effectiveTcgplayerPriceUsd(CardVariant.NORMAL, CardmarketPriceType.AVG)
+                    ?.times(usdPlnRate)
+                    ?.takeIf { it > 0.0 }
+                    ?: activeCard.effectiveMarketPriceEur(CardVariant.NORMAL, CardmarketPriceType.AVG)
+                        ?.times(eurPlnRate)
+                        ?.takeIf { it > 0.0 }
+            } else {
+                activeCard.effectiveMarketPriceEur(CardVariant.NORMAL, CardmarketPriceType.AVG)
+                    ?.times(eurPlnRate)
+                    ?.takeIf { it > 0.0 }
+            }
+            val cardMarketLowPln = if (activePriceSource == com.example.domain.model.MarketPriceSource.TCGPLAYER) {
+                activeCard.effectiveTcgplayerPriceUsd(CardVariant.NORMAL, CardmarketPriceType.LOW)
+                    ?.times(usdPlnRate)
+                    ?.takeIf { it > 0.0 }
+                    ?: activeCard.effectiveMarketPriceEur(CardVariant.NORMAL, CardmarketPriceType.LOW)
+                        ?.times(eurPlnRate)
+                        ?.takeIf { it > 0.0 }
+            } else {
+                activeCard.effectiveMarketPriceEur(CardVariant.NORMAL, CardmarketPriceType.LOW)
+                    ?.times(eurPlnRate)
+                    ?.takeIf { it > 0.0 }
+            }
+            val cardMarketAvgHoloPln = if (activePriceSource == com.example.domain.model.MarketPriceSource.TCGPLAYER) {
+                activeCard.tcgMarketHoloUsd?.takeIf { it > 0.0 }?.times(usdPlnRate)
+                    ?: (activeCard.avgHoloEur?.takeIf { it > 0.0 } ?: activeCard.trendHoloEur?.takeIf { it > 0.0 })
+                        ?.times(eurPlnRate)
+                        ?.takeIf { it > 0.0 }
+            } else {
+                (activeCard.avgHoloEur?.takeIf { it > 0.0 } ?: activeCard.trendHoloEur?.takeIf { it > 0.0 })
+                    ?.times(eurPlnRate)
+                    ?.takeIf { it > 0.0 }
+            }
+            val cardMarketLowHoloPln = if (activePriceSource == com.example.domain.model.MarketPriceSource.TCGPLAYER) {
+                activeCard.tcgLowHoloUsd?.takeIf { it > 0.0 }?.times(usdPlnRate)
+                    ?: activeCard.lowHoloEur?.takeIf { it > 0.0 }?.times(eurPlnRate)
+            } else {
+                activeCard.lowHoloEur
+                    ?.takeIf { it > 0.0 }
+                    ?.times(eurPlnRate)
+                    ?.takeIf { it > 0.0 }
+            }
             ItemPriceHistoryDropdown(
                 itemType = "card",
                 itemId = activeCard.cardId,
@@ -840,7 +1004,7 @@ fun SetCardDetailSheet(
                             },
                             placeholder = {
                                 Text(
-                                    text = "Zakup",
+                                    text = "Zakup (zł)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextMuted,
                                     maxLines = 1
@@ -1338,7 +1502,7 @@ fun SetSealedDetailSheet(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Bottom
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
                 val activeHiResUri = hiResState.sealedFileUris[sealed.sealedId]
@@ -1441,142 +1605,293 @@ fun SetSealedDetailSheet(
                 }
             }
 
-            // Pricing Card (Cardmarket + Manual Price Override)
-            val marketEur = sealed.effectiveMarketPriceEur(priceType)
-            val effectivePln = sealed.effectiveUnitPricePln(eurPlnRate = eurPlnRate, priceType = priceType)
-            val isManualOverride = sealed.hasManualPriceOverride()
+            // Pricing Card (Cardmarket / TCGplayer + per-item selector + Manual Price Override)
+            val sealedCtx = LocalContext.current
+            val sealedRepo = remember(sealedCtx) {
+                (sealedCtx.applicationContext as? com.example.PokeVaultApp)?.container?.repository
+            }
+            val sealedPrefs by remember(sealedRepo) {
+                sealedRepo?.prefsFlow ?: kotlinx.coroutines.flow.flowOf(com.example.data.local.VaultPrefsSnapshot())
+            }.collectAsState(initial = com.example.data.local.VaultPrefsSnapshot())
+            val sealedScope = rememberCoroutineScope()
+            val sealedUsdRate = sealedPrefs.usdPlnRate
+            val sealedGlobalSource = com.example.domain.model.MarketPriceSource.fromRaw(sealedPrefs.priceSourceMode)
+            var optimisticSealedPriceSource by remember(sealed.sealedId, sealed.preferredPriceSource) {
+                mutableStateOf(sealed.preferredPriceSource)
+            }
+            val displaySealed = remember(sealed, optimisticSealedPriceSource) {
+                if (optimisticSealedPriceSource == sealed.preferredPriceSource) {
+                    sealed
+                } else {
+                    sealed.copy(preferredPriceSource = optimisticSealedPriceSource)
+                }
+            }
+            LaunchedEffect(sealed.sealedId, sealed.tcgplayerProductId) {
+                if (sealedRepo != null && (sealed.tcgplayerProductId ?: 0L) > 0L) {
+                    sealedRepo.ensureSealedTcgplayerPriceLoaded(sealed.sealedId)
+                }
+            }
+            val sealedActiveSource = displaySealed.resolveEffectivePriceSource(
+                globalSource = sealedGlobalSource,
+                priceType = priceType
+            )
+            val marketEur = displaySealed.effectiveMarketPriceEur(priceType)
+            val marketUsd = displaySealed.effectiveTcgplayerPriceUsd(priceType)
+            val effectivePln = displaySealed.effectiveUnitPricePln(
+                eurPlnRate = eurPlnRate,
+                priceType = priceType,
+                usdPlnRate = sealedUsdRate,
+                priceSource = sealedGlobalSource
+            )
+            val isManualOverride = displaySealed.hasManualPriceOverride()
+            val sealedHasCm = (displaySealed.cardmarketProductId ?: 0L) > 0L
+            val sealedHasTcg = (displaySealed.tcgplayerProductId ?: 0L) > 0L
+            var sealedPricingExpanded by remember(sealed.sealedId) { mutableStateOf(false) }
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = VaultSurface,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(28.dp),
+                            .clickable { sealedPricingExpanded = !sealedPricingExpanded }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (isManualOverride) "Wycena (ręczna)" else "Wycena Cardmarket",
+                            text = if (isManualOverride) "Wycena (ręczna)" else "Wycena",
                             style = MaterialTheme.typography.labelLarge,
                             color = if (isManualOverride) AmberNotice else TextSecondary
                         )
-                        Text(
-                            text = if (effectivePln != null) Formatters.formatPln(effectivePln) else "Brak ceny",
-                            style = TabularNumberStyle.copy(
-                                fontSize = MaterialTheme.typography.titleMedium.fontSize,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = if (effectivePln != null) ProfitEmerald else TextMuted
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!sealedPricingExpanded && !isManualOverride && effectivePln != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = VaultSurfaceHighest
+                                ) {
+                                    Text(
+                                        text = if (sealedActiveSource == com.example.domain.model.MarketPriceSource.TCGPLAYER) "TCG" else "CM",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = TextSecondary,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (effectivePln != null) Formatters.formatPln(effectivePln) else "Brak ceny",
+                                style = TabularNumberStyle.copy(
+                                    fontSize = MaterialTheme.typography.titleMedium.fontSize,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = if (effectivePln != null) ProfitEmerald else TextMuted,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Icon(
+                                imageVector = if (sealedPricingExpanded) VaultIcons.ExpandLess else VaultIcons.ExpandMore,
+                                contentDescription = if (sealedPricingExpanded) "Zwiń wycenę" else "Rozwiń wycenę",
+                                tint = if (sealedPricingExpanded) TextPrimary else TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
 
-                    if (isManualOverride && marketEur != null) {
-                        Text(
-                            text = "Rynkowa Cardmarket: ${Formatters.formatPln(marketEur * eurPlnRate)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextMuted,
-                            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    AnimatedVisibility(
+                        visible = sealedPricingExpanded,
+                        enter = androidx.compose.animation.expandVertically(VaultSpringVisibility) + fadeIn(tween(160)),
+                        exit = androidx.compose.animation.shrinkVertically(tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeOut(tween(140))
                     ) {
-                        val sealedCmId = sealed.cardmarketProductId
-                        if (sealedCmId != null && sealedCmId > 0L) {
-                            val context = LocalContext.current
-                            OutlinedButton(
-                                onClick = {
-                                    val url = "https://www.cardmarket.com/en/Pokemon/Products?idProduct=$sealedCmId"
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (sealedHasCm && sealedHasTcg && sealedRepo != null) {
+                                val sourceOptions = com.example.domain.model.MarketPriceSource.entries
+                                com.example.ui.components.LiquidSegmentedControl(
+                                    options = sourceOptions.map { it.label },
+                                    selectedIndex = sourceOptions.indexOf(sealedActiveSource).coerceAtLeast(0),
+                                    onSelect = { idx ->
+                                        val chosen = sourceOptions[idx]
+                                        optimisticSealedPriceSource = chosen.name
+                                        sealedScope.launch {
+                                            sealedRepo.setSealedPreferredPriceSource(sealed.sealedId, chosen)
+                                        }
+                                    },
+                                    height = 34.dp
+                                )
+                            }
+
+                            if (isManualOverride) {
+                                val refPln = if (sealedActiveSource == com.example.domain.model.MarketPriceSource.TCGPLAYER) {
+                                    marketUsd?.times(sealedUsdRate)
+                                } else {
+                                    marketEur?.times(eurPlnRate)
+                                }
+                                if (refPln != null && refPln > 0.0) {
+                                    Text(
+                                        text = "Rynkowa ${sealedActiveSource.label}: ${Formatters.formatPln(refPln)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextMuted,
+                                        modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val sealedCmId = sealed.cardmarketProductId?.takeIf { it > 0L }
+                                val sealedTcgId = sealed.tcgplayerProductId?.takeIf { it > 0L }
+                                val showSealedTcgLink = (sealedActiveSource == com.example.domain.model.MarketPriceSource.TCGPLAYER && sealedTcgId != null) ||
+                                    (sealedCmId == null && sealedTcgId != null)
+                                if (showSealedTcgLink && sealedTcgId != null) {
+                                    val context = LocalContext.current
+                                    OutlinedButton(
+                                        onClick = {
+                                            val url = "https://www.tcgplayer.com/product/$sealedTcgId"
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                            }
+                                        },
+                                        border = null,
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = VaultSurfaceHighest,
+                                            contentColor = Color.White
+                                        ),
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                            .testTag("sealed_open_tcgplayer_button")
+                                    ) {
+                                        Text(
+                                            text = "Wyświetl na stronie",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
-                                },
-                                border = null,
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = VaultSurfaceHighest,
-                                    contentColor = Color.White
-                                ),
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp)
-                                    .testTag("sealed_open_cardmarket_button")
-                            ) {
-                                Text(
-                                    text = "Cardmarket",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                        if (onSetManualPrice != null) {
-                            OutlinedButton(
-                                onClick = { showManualPriceDialog = true },
-                                border = null,
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = VaultSurfaceHighest,
-                                    contentColor = TextPrimary
-                                ),
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp)
-                                    .testTag("sealed_override_price_button")
-                            ) {
-                                Text(
-                                    text = if (isManualOverride) "Zmień cenę" else "Nadpisz cenę",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        if (onEditCustom != null) {
-                            OutlinedButton(
-                                onClick = onEditCustom,
-                                border = null,
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = VaultSurfaceHighest,
-                                    contentColor = TextPrimary
-                                ),
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp)
-                            ) {
-                                Text(
-                                    text = "Edytuj",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                } else if (sealedCmId != null) {
+                                    val context = LocalContext.current
+                                    OutlinedButton(
+                                        onClick = {
+                                            val url = "https://www.cardmarket.com/en/Pokemon/Products?idProduct=$sealedCmId"
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                            }
+                                        },
+                                        border = null,
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = VaultSurfaceHighest,
+                                            contentColor = Color.White
+                                        ),
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                            .testTag("sealed_open_cardmarket_button")
+                                    ) {
+                                        Text(
+                                            text = "Wyświetl na stronie",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                if (onSetManualPrice != null) {
+                                    OutlinedButton(
+                                        onClick = { showManualPriceDialog = true },
+                                        border = null,
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = VaultSurfaceHighest,
+                                            contentColor = TextPrimary
+                                        ),
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                            .testTag("sealed_override_price_button")
+                                    ) {
+                                        Text(
+                                            text = if (isManualOverride) "Zmień cenę" else "Nadpisz cenę",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (onEditCustom != null) {
+                                    OutlinedButton(
+                                        onClick = onEditCustom,
+                                        border = null,
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = VaultSurfaceHighest,
+                                            contentColor = TextPrimary
+                                        ),
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                    ) {
+                                        Text(
+                                            text = "Edytuj",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
 
-            val sealedMarketAvgPln = sealed.effectiveMarketPriceEur(CardmarketPriceType.AVG)
-                ?.times(eurPlnRate)
-                ?.takeIf { it > 0.0 }
-            val sealedMarketLowPln = sealed.effectiveMarketPriceEur(CardmarketPriceType.LOW)
-                ?.times(eurPlnRate)
-                ?.takeIf { it > 0.0 }
+            val sealedMarketAvgPln = if (sealedActiveSource == com.example.domain.model.MarketPriceSource.TCGPLAYER) {
+                sealed.effectiveTcgplayerPriceUsd(CardmarketPriceType.AVG)
+                    ?.times(sealedUsdRate)
+                    ?.takeIf { it > 0.0 }
+                    ?: sealed.effectiveMarketPriceEur(CardmarketPriceType.AVG)
+                        ?.times(eurPlnRate)
+                        ?.takeIf { it > 0.0 }
+            } else {
+                sealed.effectiveMarketPriceEur(CardmarketPriceType.AVG)
+                    ?.times(eurPlnRate)
+                    ?.takeIf { it > 0.0 }
+            }
+            val sealedMarketLowPln = if (sealedActiveSource == com.example.domain.model.MarketPriceSource.TCGPLAYER) {
+                sealed.effectiveTcgplayerPriceUsd(CardmarketPriceType.LOW)
+                    ?.times(sealedUsdRate)
+                    ?.takeIf { it > 0.0 }
+                    ?: sealed.effectiveMarketPriceEur(CardmarketPriceType.LOW)
+                        ?.times(eurPlnRate)
+                        ?.takeIf { it > 0.0 }
+            } else {
+                sealed.effectiveMarketPriceEur(CardmarketPriceType.LOW)
+                    ?.times(eurPlnRate)
+                    ?.takeIf { it > 0.0 }
+            }
             ItemPriceHistoryDropdown(
                 itemType = "sealed",
                 itemId = sealed.sealedId,
@@ -1688,7 +2003,7 @@ fun SetSealedDetailSheet(
                             },
                             placeholder = {
                                 Text(
-                                    text = "Zakup",
+                                    text = "Zakup (zł)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextMuted,
                                     maxLines = 1
@@ -2221,23 +2536,25 @@ private fun FullscreenHiResImageDialog(
                             val event = awaitPointerEvent()
                             val down = event.changes.firstOrNull()
                             if (down != null && down.pressed) {
-                                var startX = down.position.x
+                                val startX = down.position.x
                                 var totalDx = 0f
-                                var didFlip = false
                                 isTouchTilting = true
                                 while (true) {
                                     val nextEvent = awaitPointerEvent()
                                     val cur = nextEvent.changes.firstOrNull { it.id == down.id }
                                     if (cur == null || !cur.pressed) {
-                                        if (!didFlip && kotlin.math.abs(totalDx) >= flipThresholdPx) {
-                                            val direction = if (totalDx >= 0f) -180f else 180f
-                                            val nextTarget = (kotlin.math.round(flipAnim.value / 180f) * 180f) + direction
+                                        if (!isSealed && kotlin.math.abs(totalDx) >= flipThresholdPx) {
+                                            // +180f rotates front face to the RIGHT (matching right swipe),
+                                            // -180f rotates front face to the LEFT (matching left swipe)
+                                            val direction = if (totalDx >= 0f) 180f else -180f
+                                            val baseAngle = kotlin.math.round(flipAnim.value / 180f) * 180f
+                                            val nextTarget = baseAngle + direction
                                             flipScope.launch {
                                                 flipAnim.animateTo(
                                                     targetValue = nextTarget,
                                                     animationSpec = androidx.compose.animation.core.spring(
-                                                        dampingRatio = 0.80f,
-                                                        stiffness = 380f
+                                                        dampingRatio = 0.82f,
+                                                        stiffness = 320f
                                                     )
                                                 )
                                             }
@@ -2560,7 +2877,7 @@ private fun HiResTapHintDialog(
                     )
                 }
                 Text(
-                    text = "Kliknij na ikonkę karty, by powiększyć",
+                    text = "Kliknij na kartę, aby powiększyć.",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = TextPrimary,
                     textAlign = TextAlign.Center

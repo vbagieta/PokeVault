@@ -34,12 +34,17 @@ import java.util.Collections
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-const val REMOTE_TCGPLAYER_IDS_URL = "https://vbagieta.github.io/pokevault-assets/tcgplayer_ids.json"
 private const val TCGPLAYER_HIRES_URL_TEMPLATE = "https://tcgplayer-cdn.tcgplayer.com/product/%d_in_1000x1000.jpg"
 private const val MIN_VALID_IMAGE_BYTES = 2048L
 private const val MAX_DOWNLOAD_ATTEMPTS = 3
 private const val MAX_CONCURRENT_DOWNLOADS = 2
 private const val HIRES_ERROR_NOTIFICATION_ID = 4812
+
+data class HiResCollectionTarget(
+    val itemId: String,
+    val isSealed: Boolean,
+    val tcgplayerId: Long?
+)
 
 data class HiResFailure(
     val itemId: String,
@@ -73,63 +78,6 @@ private sealed class SingleDownloadResult {
     data class Success(val sha256: String) : SingleDownloadResult()
     data object SkippedUnchangedDismissed : SingleDownloadResult()
     data class Failure(val reason: String, val retryable: Boolean) : SingleDownloadResult()
-}
-
-private data class TcgplayerIdMapping(
-    val cards: Map<String, Long>,
-    val sealed: Map<String, Long>,
-    val flat: Map<String, Long>
-) {
-    fun resolveCard(cardId: String): Long? {
-        val trimmed = cardId.trim()
-        val lower = trimmed.lowercase()
-        cards[trimmed]?.let { return it }
-        flat[trimmed]?.let { return it }
-        cards[lower]?.let { return it }
-        flat[lower]?.let { return it }
-        // Handle module-prefixed IDs such as ME_JP_M2A__M2A-228 or setId|M2A-228
-        val afterDoubleUnderscore = trimmed.substringAfterLast("__", missingDelimiterValue = "")
-        if (afterDoubleUnderscore.isNotEmpty()) {
-            cards[afterDoubleUnderscore]?.let { return it }
-            flat[afterDoubleUnderscore]?.let { return it }
-            cards[afterDoubleUnderscore.lowercase()]?.let { return it }
-            flat[afterDoubleUnderscore.lowercase()]?.let { return it }
-        }
-        val afterPipe = trimmed.substringAfter('|', missingDelimiterValue = "")
-        if (afterPipe.isNotEmpty()) {
-            cards[afterPipe]?.let { return it }
-            cards[afterPipe.lowercase()]?.let { return it }
-        }
-        val baseKey = (if (afterDoubleUnderscore.isNotEmpty()) afterDoubleUnderscore else lower).lowercase()
-        val normalizedKey = baseKey.replace(Regex("""^([a-z0-9_]+-)0+(\d+)$"""), "$1$2")
-        if (normalizedKey != baseKey) {
-            cards[normalizedKey]?.let { return it }
-            flat[normalizedKey]?.let { return it }
-        }
-        return null
-    }
-
-    fun resolveSealed(sealedId: String): Long? {
-        val trimmed = sealedId.trim()
-        val lower = trimmed.lowercase()
-        sealed[trimmed]?.let { return it }
-        flat[trimmed]?.let { return it }
-        sealed[lower]?.let { return it }
-        flat[lower]?.let { return it }
-        val afterDoubleUnderscore = trimmed.substringAfterLast("__", missingDelimiterValue = "")
-        if (afterDoubleUnderscore.isNotEmpty()) {
-            sealed[afterDoubleUnderscore]?.let { return it }
-            flat[afterDoubleUnderscore]?.let { return it }
-            sealed[afterDoubleUnderscore.lowercase()]?.let { return it }
-            flat[afterDoubleUnderscore.lowercase()]?.let { return it }
-        }
-        val afterPipe = trimmed.substringAfter('|', missingDelimiterValue = "")
-        if (afterPipe.isNotEmpty()) {
-            sealed[afterPipe]?.let { return it }
-            sealed[afterPipe.lowercase()]?.let { return it }
-        }
-        return null
-    }
 }
 
 object HiResImageManager {
@@ -287,21 +235,16 @@ object HiResImageManager {
 
     suspend fun downloadForCollection(
         context: Context,
-        ownedCardIds: List<String>,
-        ownedSealedIds: List<String>,
-        mappingUrl: String = REMOTE_TCGPLAYER_IDS_URL
+        targets: List<HiResCollectionTarget>
     ): Result<HiResDownloadSummary> = withContext(Dispatchers.IO) {
         if (_state.value.isDownloading) {
             return@withContext Result.failure(IllegalStateException("Pobieranie grafik już trwa."))
         }
         val appCtx = context.applicationContext
-        val uniqueCards = ownedCardIds.distinct().filter {
-            it.isNotBlank() && !it.startsWith("custom_", ignoreCase = true)
-        }
-        val uniqueSealed = ownedSealedIds.distinct().filter {
-            it.isNotBlank() && !it.startsWith("custom_", ignoreCase = true)
-        }
-        val totalItems = uniqueCards.size + uniqueSealed.size
+        val uniqueTargets = targets
+            .filter { it.itemId.isNotBlank() && !it.itemId.startsWith("custom_", ignoreCase = true) }
+            .distinctBy { "${it.isSealed}|${it.itemId}" }
+        val totalItems = uniqueTargets.size
         if (totalItems == 0) {
             return@withContext Result.success(
                 HiResDownloadSummary(
@@ -318,7 +261,7 @@ object HiResImageManager {
             isDownloading = true,
             progressCurrent = 0,
             progressTotal = totalItems,
-            progressMessage = "Pobieranie mapowania TCGplayer…",
+            progressMessage = "Przygotowanie grafik hi-res…",
             lastFailures = emptyList()
         )
 
@@ -329,7 +272,6 @@ object HiResImageManager {
         var dirtySinceFlush = 0
 
         try {
-            val mapping = fetchMapping(mappingUrl)
             cardsDir(appCtx).mkdirs()
             sealedDir(appCtx).mkdirs()
 
@@ -344,33 +286,19 @@ object HiResImageManager {
             val unmappedIds = ArrayList<String>()
             val tasks = ArrayList<DownloadTask>()
 
-            for (cardId in uniqueCards) {
-                val existingRel = cardRelPaths[cardId]
+            for (target in uniqueTargets) {
+                val relMap = if (target.isSealed) sealedRelPaths else cardRelPaths
+                val existingRel = relMap[target.itemId]
                 if (existingRel != null && File(rootDir(appCtx), existingRel).length() >= MIN_VALID_IMAGE_BYTES) {
                     alreadyPresent++
                     continue
                 }
-                val tcgId = mapping.resolveCard(cardId)
+                val tcgId = target.tcgplayerId
                 if (tcgId == null || tcgId <= 0L) {
                     unmapped++
-                    unmappedIds.add(cardId)
+                    unmappedIds.add(target.itemId)
                 } else {
-                    tasks.add(DownloadTask(isSealed = false, itemId = cardId, tcgplayerId = tcgId))
-                }
-            }
-
-            for (sealedId in uniqueSealed) {
-                val existingRel = sealedRelPaths[sealedId]
-                if (existingRel != null && File(rootDir(appCtx), existingRel).length() >= MIN_VALID_IMAGE_BYTES) {
-                    alreadyPresent++
-                    continue
-                }
-                val tcgId = mapping.resolveSealed(sealedId)
-                if (tcgId == null || tcgId <= 0L) {
-                    unmapped++
-                    unmappedIds.add(sealedId)
-                } else {
-                    tasks.add(DownloadTask(isSealed = true, itemId = sealedId, tcgplayerId = tcgId))
+                    tasks.add(DownloadTask(isSealed = target.isSealed, itemId = target.itemId, tcgplayerId = tcgId))
                 }
             }
 
@@ -466,7 +394,7 @@ object HiResImageManager {
                         HiResFailure(
                             itemId = uid,
                             tcgplayerId = null,
-                            reason = "Brak ID w tcgplayer_ids.json"
+                            reason = "Brak tcgplayerId w zainstalowanym module (zaktualizuj moduł)"
                         )
                     )
                 }
@@ -487,13 +415,13 @@ object HiResImageManager {
                 )
             )
         } catch (t: Throwable) {
-            val mappingFailure = HiResFailure(
-                itemId = "tcgplayer_ids.json",
+            val errFailure = HiResFailure(
+                itemId = "hi-res",
                 tcgplayerId = null,
                 reason = t.localizedMessage ?: t.javaClass.simpleName
             )
-            _state.value = _state.value.copy(lastFailures = listOf(mappingFailure))
-            postFailureNotificationIfPermitted(appCtx, listOf(mappingFailure))
+            _state.value = _state.value.copy(lastFailures = listOf(errFailure))
+            postFailureNotificationIfPermitted(appCtx, listOf(errFailure))
             Result.failure(t)
         } finally {
             synchronized(indexLock) {
@@ -550,68 +478,6 @@ object HiResImageManager {
         indexData.dismissedSha256ById.clear()
         writeIndex(appCtx, indexData)
         cleared
-    }
-
-    private fun fetchMapping(url: String): TcgplayerIdMapping {
-        val sep = if (url.contains('?')) '&' else '?'
-        val freshUrl = "$url${sep}t=${System.currentTimeMillis()}"
-        val req = Request.Builder()
-            .url(freshUrl)
-            .header("Accept", "application/json")
-            .header("Cache-Control", "no-cache, no-store")
-            .header("Pragma", "no-cache")
-            .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                error("Nie udało się pobrać mapowania TCGplayer (HTTP ${resp.code}).")
-            }
-            val body = resp.body?.string().orEmpty()
-            if (body.isBlank()) {
-                error("Pusty plik mapowania TCGplayer.")
-            }
-            val root = JSONObject(body)
-            val cards = HashMap<String, Long>()
-            val sealed = HashMap<String, Long>()
-            val flat = HashMap<String, Long>()
-
-            val cardsObj = root.optJSONObject("cards")
-            val sealedObj = root.optJSONObject("sealed")
-            if (cardsObj != null || sealedObj != null) {
-                if (cardsObj != null) {
-                    val it = cardsObj.keys()
-                    while (it.hasNext()) {
-                        val k = it.next()
-                        val v = cardsObj.optLong(k, -1L)
-                        if (v > 0L) {
-                            cards[k] = v
-                            cards[k.lowercase()] = v
-                        }
-                    }
-                }
-                if (sealedObj != null) {
-                    val it = sealedObj.keys()
-                    while (it.hasNext()) {
-                        val k = it.next()
-                        val v = sealedObj.optLong(k, -1L)
-                        if (v > 0L) {
-                            sealed[k] = v
-                            sealed[k.lowercase()] = v
-                        }
-                    }
-                }
-            } else {
-                val it = root.keys()
-                while (it.hasNext()) {
-                    val k = it.next()
-                    val v = root.optLong(k, -1L)
-                    if (v > 0L) {
-                        flat[k] = v
-                        flat[k.lowercase()] = v
-                    }
-                }
-            }
-            return TcgplayerIdMapping(cards = cards, sealed = sealed, flat = flat)
-        }
     }
 
     private suspend fun downloadSingleImageWithRetry(

@@ -37,7 +37,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
@@ -160,6 +159,13 @@ private val SettingsCardShape = RoundedCornerShape(20.dp)
 private val SettingsInnerShape = RoundedCornerShape(12.dp)
 private val SettingsButtonHeight = 44.dp
 
+private enum class SettingsSubPage(val title: String) {
+    SORTING("Sortowanie"),
+    PRICING("Wycena"),
+    APPEARANCE("Wygląd"),
+    DATA_BACKUP("Dane i backup")
+}
+
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
@@ -175,10 +181,14 @@ fun SettingsScreen(
 
     var pendingImportReplaceMode by remember { mutableStateOf<Boolean?>(null) }
     var showImportChoiceDialog by remember { mutableStateOf(false) }
+    var showCollectrImportDialog by remember { mutableStateOf(false) }
+    var collectrUrlInput by remember { mutableStateOf("") }
     var showClearCollectionDialog by remember { mutableStateOf(false) }
     var showDeleteHiResDialog by remember { mutableStateOf(false) }
+    var activeSubPage by remember { mutableStateOf<SettingsSubPage?>(null) }
     val appUpdateState by com.example.data.remote.AppUpdateManager.state.collectAsStateWithLifecycle()
     val hiResState by com.example.data.remote.HiResImageManager.state.collectAsStateWithLifecycle()
+    val collectrState by com.example.data.remote.CollectrImportManager.state.collectAsStateWithLifecycle()
     val hintPrefs = remember(context) {
         context.getSharedPreferences(com.example.data.local.VaultHintKeys.PREFS_NAME, android.content.Context.MODE_PRIVATE)
     }
@@ -193,8 +203,14 @@ fun SettingsScreen(
     var moduleToDelete by remember { mutableStateOf<List<com.example.data.local.InstalledModuleMeta>?>(null) }
 
     val predictiveBackProgress = remember { Animatable(0f) }
+    val subPageBackProgress = remember { Animatable(0f) }
     LaunchedEffect(predictiveBackProgress.value) {
         onBackProgressChanged(predictiveBackProgress.value)
+    }
+    LaunchedEffect(activeSubPage) {
+        if (activeSubPage != null) {
+            subPageBackProgress.snapTo(0f)
+        }
     }
     LaunchedEffect(Unit) {
         focusManager.clearFocus()
@@ -208,7 +224,7 @@ fun SettingsScreen(
             viewModel.clearStatusMessage()
         }
     }
-    PredictiveBackHandler { progressFlow ->
+    PredictiveBackHandler(enabled = activeSubPage == null) { progressFlow ->
         try {
             progressFlow.collect { backEvent ->
                 predictiveBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
@@ -236,11 +252,46 @@ fun SettingsScreen(
         }
     }
 
+    PredictiveBackHandler(enabled = activeSubPage != null) { progressFlow ->
+        try {
+            progressFlow.collect { backEvent ->
+                subPageBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+            }
+            subPageBackProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 210,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing
+                )
+            )
+            activeSubPage = null
+            subPageBackProgress.snapTo(0f)
+        } catch (_: CancellationException) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                subPageBackProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = 170,
+                        easing = androidx.compose.animation.core.FastOutSlowInEasing
+                    )
+                )
+            }
+        }
+    }
+
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
             viewModel.exportBackup(context, uri)
+        }
+    }
+
+    val collectrDiagExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportCollectrDiagnosticsTxt(context, uri)
         }
     }
 
@@ -283,6 +334,9 @@ fun SettingsScreen(
             )
     ) {
         val scrollState = rememberScrollState()
+        LaunchedEffect(activeSubPage) {
+            scrollState.scrollTo(0)
+        }
         var viewportBottomY by remember { mutableFloatStateOf(0f) }
         var daneCardBottomY by remember { mutableFloatStateOf(0f) }
         val bottomMarginPx = with(density) { 16.dp.toPx() }
@@ -291,16 +345,199 @@ fun SettingsScreen(
                 .fillMaxSize(),
             contentAlignment = Alignment.TopCenter
         ) {
+        if (activeSubPage != null) {
+            val sp = subPageBackProgress.value
+            // Lightweight main Settings preview behind the sub-page during predictive back
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 720.dp)
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationX = -((1f - sp) * 28.dp.toPx())
+                        val scale = 0.96f + (0.04f * sp)
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = 0.65f + (0.35f * sp)
+                    }
+                    .background(ObsidianBg)
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 0.dp, bottom = 24.dp)
+            ) {
+                FloatingLiquidHeader(
+                    backdrop = null,
+                    horizontalPadding = 0.dp,
+                    showStatusBarScrim = false
+                ) {
+                    Text(
+                        text = "Ustawienia",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = TextPrimary,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                val previewUpdate = appUpdateState.availableUpdate
+                if (previewUpdate != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SettingsCard(
+                        containerColor = CyanAccent.copy(alpha = 0.12f),
+                        borderColor = CyanAccent.copy(alpha = 0.30f)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Wykryto nową wersję aplikacji v${previewUpdate.versionName}",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = com.example.ui.theme.InterFamily
+                                    ),
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = appUpdateState.statusText
+                                        ?: "Pobierz najnowszą wersję z GitHub Releases, aby zaktualizować aplikację.",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = com.example.ui.theme.InterFamily),
+                                    color = TextSecondary
+                                )
+                            }
+                            LiquidGlassWhiteButton(
+                                onClick = {},
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(SettingsButtonHeight)
+                            ) {
+                                Text(
+                                    text = if (appUpdateState.isDownloading) "Pobieranie…" else "Pobierz",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.Black.copy(alpha = 0.92f),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+                if (!notificationBannerDismissed) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SettingsCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Skonfiguruj wysyłane powiadomienia w ustawieniach powiadomień",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = com.example.ui.theme.InterFamily
+                                    ),
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "Dostosuj kategorie powiadomień (aktualizacje kolekcji, moduły, błędy) w ustawieniach systemu.",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = com.example.ui.theme.InterFamily),
+                                    color = TextMuted
+                                )
+                            }
+                            LiquidGlassWhiteButton(
+                                onClick = {},
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(SettingsButtonHeight)
+                            ) {
+                                Text(
+                                    text = "Ustawienia powiadomień",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.Black.copy(alpha = 0.92f),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                SettingsCard {
+                    SettingsRow(
+                        icon = Icons.AutoMirrored.Filled.List,
+                        title = "Sortowanie",
+                        subtitle = "Domyślna kolejność kart i produktów.",
+                        trailing = {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = TextMuted, modifier = Modifier.size(20.dp))
+                        }
+                    )
+                    SettingsDivider(startPadding = 48.dp)
+                    SettingsRow(
+                        icon = Icons.Filled.Refresh,
+                        title = "Wycena",
+                        subtitle = "Źródło i rodzaj ceny rynkowej.",
+                        trailing = {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = TextMuted, modifier = Modifier.size(20.dp))
+                        }
+                    )
+                    SettingsDivider(startPadding = 48.dp)
+                    SettingsRow(
+                        icon = VaultIcons.Sparkle,
+                        title = "Wygląd",
+                        subtitle = "Efekt 3D kart i grafiki hi-res.",
+                        trailing = {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = TextMuted, modifier = Modifier.size(20.dp))
+                        }
+                    )
+                    SettingsDivider(startPadding = 48.dp)
+                    SettingsRow(
+                        icon = VaultIcons.CloudBackup,
+                        title = "Dane i backup",
+                        subtitle = "Moduły, kopia zapasowa i import z Collectr.",
+                        trailing = {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = TextMuted, modifier = Modifier.size(20.dp))
+                        }
+                    )
+                }
+                if (state.developerModeEnabled) {
+                    SectionHeader(title = "Labs")
+                    SettingsCard {
+                        SettingsRow(
+                            icon = com.example.ui.theme.VaultIcons.Science,
+                            iconTint = TextSecondary,
+                            title = "Labs",
+                            subtitle = "Funkcje eksperymentalne, testy powiadomień, statystyki i historia cen.",
+                            trailing = {
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = TextMuted, modifier = Modifier.size(20.dp))
+                            }
+                        )
+                    }
+                }
+            }
+        }
         Column(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
+                .graphicsLayer {
+                    if (activeSubPage != null) {
+                        val sp = subPageBackProgress.value
+                        translationX = sp * size.width
+                        shape = RoundedCornerShape((sp * 24f).dp)
+                        clip = sp > 0f
+                    }
+                }
+                .background(ObsidianBg)
                 .onGloballyPositioned { coords ->
                     viewportBottomY = coords.positionInRoot().y + coords.size.height
                 }
                 .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp)
-                .padding(top = 0.dp, bottom = 24.dp)
+                .padding(top = 0.dp, bottom = if (activeSubPage == null) 72.dp else 24.dp)
         ) {
             FloatingLiquidHeader(
                 backdrop = null,
@@ -308,13 +545,24 @@ fun SettingsScreen(
                 showStatusBarScrim = false
             ) {
                 Text(
-                    text = "Ustawienia",
+                    text = activeSubPage?.title ?: "Ustawienia",
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = TextPrimary,
                     maxLines = 1,
                     modifier = Modifier.weight(1f)
                 )
             }
+    LaunchedEffect(collectrState.lastSummaryMessage, collectrState.lastError) {
+        val summary = collectrState.lastSummaryMessage
+        val err = collectrState.lastError
+        val msg = err ?: summary ?: return@LaunchedEffect
+        android.widget.Toast.makeText(
+            context,
+            msg,
+            if (err != null) android.widget.Toast.LENGTH_LONG else android.widget.Toast.LENGTH_SHORT
+        ).show()
+        com.example.data.remote.CollectrImportManager.clearLastMessages()
+    }
     LaunchedEffect(state.statusMessage) {
         val msg = state.statusMessage ?: return@LaunchedEffect
         val isError = msg.contains("Błąd", ignoreCase = true) || msg.contains("Nie udało", ignoreCase = true)
@@ -330,7 +578,7 @@ fun SettingsScreen(
 
             // 0a. Powiadomienie o dostępnej aktualizacji aplikacji (GitHub Releases)
             val availableUpdate = appUpdateState.availableUpdate
-            if (availableUpdate != null) {
+            if (activeSubPage == null && availableUpdate != null) {
                 Spacer(modifier = Modifier.height(6.dp))
                 SettingsCard(
                     containerColor = CyanAccent.copy(alpha = 0.12f),
@@ -399,7 +647,7 @@ fun SettingsScreen(
             }
 
             // 0b. Baner konfiguracji powiadomień przy pierwszym uruchomieniu
-            if (!notificationBannerDismissed) {
+            if (activeSubPage == null && !notificationBannerDismissed) {
                 Spacer(modifier = Modifier.height(6.dp))
                 SettingsCard {
                     Column(
@@ -486,11 +734,81 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(6.dp))
             }
 
+            if (activeSubPage == null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                SettingsCard {
+                    SettingsRow(
+                        icon = Icons.AutoMirrored.Filled.List,
+                        title = "Sortowanie",
+                        subtitle = "Domyślna kolejność kart i produktów.",
+                        onClick = { activeSubPage = SettingsSubPage.SORTING },
+                        trailing = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("settings_nav_sorting")
+                    )
+                    SettingsDivider(startPadding = 48.dp)
+                    SettingsRow(
+                        icon = Icons.Filled.Refresh,
+                        title = "Wycena",
+                        subtitle = "Źródło i rodzaj ceny rynkowej.",
+                        onClick = { activeSubPage = SettingsSubPage.PRICING },
+                        trailing = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("settings_nav_pricing")
+                    )
+                    SettingsDivider(startPadding = 48.dp)
+                    SettingsRow(
+                        icon = VaultIcons.Sparkle,
+                        title = "Wygląd",
+                        subtitle = "Efekt 3D kart i grafiki hi-res.",
+                        onClick = { activeSubPage = SettingsSubPage.APPEARANCE },
+                        trailing = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("settings_nav_appearance")
+                    )
+                    SettingsDivider(startPadding = 48.dp)
+                    SettingsRow(
+                        icon = VaultIcons.CloudBackup,
+                        title = "Dane i backup",
+                        subtitle = "Moduły, kopia zapasowa i import z Collectr.",
+                        onClick = { activeSubPage = SettingsSubPage.DATA_BACKUP },
+                        trailing = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("settings_nav_data_backup")
+                    )
+                }
+            }
+
             // 1. Domyślne sortowanie
             var showCollectionSortMenu by remember { mutableStateOf(false) }
             var showCollectionSealedSortMenu by remember { mutableStateOf(false) }
             var showSetCardsSortMenu by remember { mutableStateOf(false) }
             var showSetSealedSortMenu by remember { mutableStateOf(false) }
+            if (activeSubPage == SettingsSubPage.SORTING) {
             SectionHeader(
                 title = "Domyślne sortowanie",
                 topPadding = 10.dp
@@ -750,9 +1068,11 @@ fun SettingsScreen(
                     modifier = Modifier.testTag("settings_default_set_sealed_sort")
                 )
             }
+            }
 
             // 3. Wycena
-            SectionHeader(title = "Wycena")
+            if (activeSubPage == SettingsSubPage.PRICING) {
+            SectionHeader(title = "Wycena", topPadding = 10.dp)
             SettingsCard {
                 Row(
                     modifier = Modifier
@@ -766,12 +1086,16 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = "Rodzaj ceny rynkowej",
+                            text = "Źródło i rodzaj ceny rynkowej",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = TextPrimary
                         )
                         Text(
-                            text = "Określa, która cena z Cardmarket jest używana do wyceny.",
+                            text = if (state.priceSourceMode == com.example.domain.model.MarketPriceSource.TCGPLAYER) {
+                                "Ceny z TCGplayer (USD → PLN)."
+                            } else {
+                                "Ceny z Cardmarket (EUR → PLN)."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextMuted
                         )
@@ -798,6 +1122,15 @@ fun SettingsScreen(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val sources = com.example.domain.model.MarketPriceSource.entries
+                    LiquidSegmentedControl(
+                        options = sources.map { it.label },
+                        selectedIndex = sources.indexOf(state.priceSourceMode).coerceAtLeast(0),
+                        onSelect = { idx -> viewModel.setPriceSourceMode(sources[idx]) },
+                        optionTestTags = sources.map { "settings_price_source_${it.name.lowercase()}" },
+                        height = 38.dp
+                    )
+
                     LiquidSegmentedControl(
                         options = CardmarketPriceType.entries.map { it.label },
                         selectedIndex = CardmarketPriceType.entries.indexOf(state.priceMetricMode).coerceAtLeast(0),
@@ -817,9 +1150,11 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
 
             // 3b. Wygląd i grafiki (Efekt 3D kart + Hi-res)
-            SectionHeader(title = "Wygląd i grafiki")
+            if (activeSubPage == SettingsSubPage.APPEARANCE) {
+            SectionHeader(title = "Wygląd i grafiki", topPadding = 10.dp)
             SettingsCard {
                 Row(
                     modifier = Modifier
@@ -833,7 +1168,7 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = "Efekt 3D kart (żyroskop)",
+                            text = "Efekt 3D kart",
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = FontWeight.Medium,
                                 fontFamily = com.example.ui.theme.InterFamily
@@ -841,25 +1176,47 @@ fun SettingsScreen(
                             color = TextPrimary
                         )
                         Text(
-                            text = "Przechyla powiększoną kartę wraz z ruchem telefonu i dodaje połysk oraz efekt holo.",
+                            text = "Interaktywny podgląd 3D kart reagujący na ruch telefonu.",
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = com.example.ui.theme.InterFamily),
                             color = TextMuted
                         )
                     }
                     val gyroToggleBackdrop = rememberCanvasBackdrop { drawRect(VaultSurface) }
+                    val hasHiRes = hiResState.totalCount > 0
                     Box(
                         modifier = Modifier.graphicsLayer {
                             scaleX = 0.80f
                             scaleY = 0.80f
+                            alpha = if (hasHiRes) 1f else 0.45f
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0.5f)
                         }
                     ) {
                         LiquidToggle(
-                            checked = state.gyroCardTiltEnabled,
-                            onCheckedChange = { viewModel.setGyroCardTiltEnabled(it) },
+                            checked = state.gyroCardTiltEnabled && hasHiRes,
+                            onCheckedChange = { enable ->
+                                if (hasHiRes) {
+                                    viewModel.setGyroCardTiltEnabled(enable)
+                                }
+                            },
                             backdrop = gyroToggleBackdrop,
                             modifier = Modifier.testTag("settings_gyro_card_tilt_toggle")
                         )
+                        if (!hasHiRes) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .clickable(
+                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                        indication = null
+                                    ) {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Najpierw pobierz grafiki w wysokiej rozdzielczości.",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                            )
+                        }
                     }
                 }
 
@@ -885,9 +1242,9 @@ fun SettingsScreen(
                         Text(
                             text = hiResState.progressMessage
                                 ?: if (hiResState.totalCount > 0) {
-                                    "Pobrano lokalnie: ${hiResState.totalCount} grafik ($sizeLabel) dla pozycji w kolekcji."
+                                    "Pobrano: ${hiResState.totalCount} grafik ($sizeLabel)."
                                 } else {
-                                    "Pobiera grafiki hi-res (1000×1000) dla kart i produktów zapisanych w Twojej kolekcji."
+                                    "Lepsza jakość grafik dla kart i produktów w kolekcji."
                                 },
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = com.example.ui.theme.InterFamily),
                             color = TextMuted
@@ -936,9 +1293,11 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
 
             // 3. Dane (dropdown tylko dla zainstalowanych er; Katalogi i import zawsze widoczne)
-            SectionHeader(title = "Dane")
+            if (activeSubPage == SettingsSubPage.DATA_BACKUP) {
+            SectionHeader(title = "Dane", topPadding = 10.dp)
             SettingsCard(
                 modifier = Modifier.onGloballyPositioned { coords ->
                     daneCardBottomY = coords.positionInRoot().y + coords.size.height
@@ -1074,7 +1433,7 @@ fun SettingsScreen(
                         color = TextPrimary
                     )
                     Text(
-                        text = "Dodaje jedną lub wiele er kart i produktów z katalogu online lub plików .zip.",
+                        text = "Pobierz katalogi online lub dodaj własne pliki .zip.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextMuted
                     )
@@ -1200,10 +1559,85 @@ fun SettingsScreen(
                         }
                     }
                 }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    icon = VaultIcons.Download,
+                    title = "Import z Collectr",
+                    subtitle = if (collectrState.isRunning) {
+                        collectrState.statusText ?: "Importowanie z Collectr…"
+                    } else {
+                        "Zaimportuj kolekcję z publicznego linku profilu Collectr."
+                    },
+                    onClick = {
+                        if (!collectrState.isRunning) {
+                            showCollectrImportDialog = true
+                        }
+                    },
+                    trailing = {
+                        if (collectrState.isRunning) {
+                            CircularProgressIndicator(
+                                color = CyanAccent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    },
+                    modifier = Modifier.testTag("settings_collectr_import_row")
+                )
+
+                SettingsDivider()
+
+                SettingsRow(
+                    icon = Icons.AutoMirrored.Filled.List,
+                    title = "Diagnostyka Collectr (.txt)",
+                    subtitle = "Eksportuj raport ostatniego importu z Collectr.",
+                    onClick = {
+                        if (!state.isBusy) {
+                            val dateStamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+                            collectrDiagExportLauncher.launch("pokevault_collectr_diag_$dateStamp.txt")
+                        }
+                    },
+                    trailing = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = TextMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("settings_export_collectr_diag_row")
+                )
+            }
+
+            // Zarządzanie danymi (przeniesione do Dane i backup)
+            SectionHeader(title = "Zarządzanie danymi")
+            SettingsCard(
+                containerColor = LossCoral.copy(alpha = 0.08f),
+                borderColor = LossCoral.copy(alpha = 0.22f)
+            ) {
+                SettingsRow(
+                    icon = com.example.ui.theme.VaultIcons.DeleteOutlined,
+                    iconTint = LossCoral.copy(alpha = 0.95f),
+                    title = "Wyczyść lokalną kolekcję",
+                    subtitle = "Usuwa wszystkie dodane karty i produkty z Twojej kolekcji.",
+                    titleColor = LossCoral.copy(alpha = 0.95f),
+                    onClick = { if (!state.isBusy) showClearCollectionDialog = true },
+                    modifier = Modifier.testTag("settings_clear_collection_button")
+                )
+            }
             }
 
             // 6. Labs (ukryte za 5× tapnięciem na numer wersji)
-            if (state.developerModeEnabled) {
+            if (activeSubPage == null && state.developerModeEnabled) {
                 SectionHeader(title = "Labs")
                 SettingsCard {
                     SettingsRow(
@@ -1224,32 +1658,14 @@ fun SettingsScreen(
                     )
                 }
             }
-
-            // 7. Zarządzanie danymi (na samym dole)
-            SectionHeader(title = "Zarządzanie danymi")
-            SettingsCard(
-                containerColor = LossCoral.copy(alpha = 0.08f),
-                borderColor = LossCoral.copy(alpha = 0.22f)
-            ) {
-                SettingsRow(
-                    icon = com.example.ui.theme.VaultIcons.DeleteOutlined,
-                    iconTint = LossCoral.copy(alpha = 0.95f),
-                    title = "Wyczyść lokalną kolekcję",
-                    subtitle = "Usuwa wszystkie dodane karty i produkty z Twojej kolekcji.",
-                    titleColor = LossCoral.copy(alpha = 0.95f),
-                    onClick = { if (!state.isBusy) showClearCollectionDialog = true },
-                    modifier = Modifier.testTag("settings_clear_collection_button")
-                )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
+        }
+        if (activeSubPage == null) {
             Text(
                 text = "PokéVault ${BuildConfig.VERSION_NAME}",
                 style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
                 color = TextMuted,
                 modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
+                    .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .clickable(
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
@@ -1268,8 +1684,7 @@ fun SettingsScreen(
                             viewModel.toggleDeveloperMode()
                         }
                     }
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .padding(bottom = 8.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
                     .testTag("settings_app_version")
             )
         }
@@ -1366,6 +1781,64 @@ fun SettingsScreen(
             },
             dismissButton = {
                 VaultDialogCancelButton(onClick = { showClearCollectionDialog = false })
+            }
+        )
+    }
+
+    if (showCollectrImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showCollectrImportDialog = false },
+            shape = VaultDialogShape,
+            containerColor = VaultSurfaceElevated,
+            tonalElevation = 0.dp,
+            titleContentColor = TextPrimary,
+            textContentColor = TextSecondary,
+            title = { Text("Import z Collectr", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Wklej publiczny link do swojego profilu Collectr. Nieznalezione pozycje pojawią się w powiadomieniu.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = collectrUrlInput,
+                        onValueChange = { collectrUrlInput = it },
+                        placeholder = {
+                            Text(
+                                text = "https://app.getcollectr.com/showcase/profile/…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextMuted
+                            )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = VaultSurface,
+                            unfocusedContainerColor = VaultSurface,
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = VaultBorder,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                VaultDialogPrimaryButton(
+                    text = "Importuj",
+                    onClick = {
+                        val trimmed = collectrUrlInput.trim()
+                        if (trimmed.isNotEmpty()) {
+                            showCollectrImportDialog = false
+                            viewModel.startCollectrImport(context, trimmed)
+                        }
+                    }
+                )
+            },
+            dismissButton = {
+                VaultDialogCancelButton(onClick = { showCollectrImportDialog = false })
             }
         )
     }

@@ -914,22 +914,35 @@ fun Modifier.detectPinchGridColumns(
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false)
             var cumulativeZoom = 1f
-            var triggered = false
+            var activeCols = latestCols
             var hadMultiTouch = false
             do {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val pressedCount = event.changes.count { it.pressed }
                 if (pressedCount >= 2) {
-                    hadMultiTouch = true
+                    if (!hadMultiTouch) {
+                        hadMultiTouch = true
+                        activeCols = latestCols
+                        cumulativeZoom = 1f
+                    }
                     val zoomStep = event.calculateZoom()
-                    cumulativeZoom *= zoomStep
-                    if (!triggered) {
-                        if (cumulativeZoom >= 1.16f && latestCols > 2) {
-                            triggered = true
+                    if (zoomStep.isFinite() && zoomStep > 0f) {
+                        cumulativeZoom *= zoomStep
+                        // Clamp excess movement past current grid boundary so reversing finger direction
+                        // switches back immediately without lifting fingers
+                        if (activeCols >= 3 && cumulativeZoom < 1f) {
+                            cumulativeZoom = 1f
+                        } else if (activeCols <= 2 && cumulativeZoom > 1f) {
+                            cumulativeZoom = 1f
+                        }
+                        if (cumulativeZoom >= 1.15f && activeCols > 2) {
+                            activeCols = 2
+                            cumulativeZoom = 1f
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             latestOnChange(2)
-                        } else if (cumulativeZoom <= 0.84f && latestCols < 3) {
-                            triggered = true
+                        } else if (cumulativeZoom <= 0.85f && activeCols < 3) {
+                            activeCols = 3
+                            cumulativeZoom = 1f
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             latestOnChange(3)
                         }

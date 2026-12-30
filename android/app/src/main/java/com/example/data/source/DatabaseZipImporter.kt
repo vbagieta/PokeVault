@@ -42,7 +42,8 @@ data class ZipCardDto(
     val variants: List<String>? = null,
     val imagePath: String = "",
     val language: String? = null,
-    val productId: Long? = null
+    val productId: Long? = null,
+    val tcgplayerId: Long? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -50,7 +51,8 @@ data class ZipSealedDto(
     val setCode: String = "",
     val productName: String = "",
     val imagePath: String = "",
-    val productId: Long? = null
+    val productId: Long? = null,
+    val tcgplayerId: Long? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -111,6 +113,7 @@ data class ModuleCardInfoDto(
     val number: String? = null,
     val rarity: String? = null,
     val printings: List<String>? = null,
+    val tcgplayerId: Long? = null,
     val cardmarketId: Long? = null,
     val imagePath: String = ""
 )
@@ -120,6 +123,7 @@ data class ModuleSealedInfoDto(
     val id: String = "",
     val setId: String = "",
     val name: String = "",
+    val tcgplayerId: Long? = null,
     val cardmarketId: Long? = null,
     val imagePath: String = ""
 )
@@ -275,10 +279,17 @@ class DatabaseZipImporter(
                             trendEur = old.trendEur,
                             trendHoloEur = old.trendHoloEur,
                             avg7Eur = old.avg7Eur,
+                            avgHoloEur = old.avgHoloEur,
                             lowEur = old.lowEur,
                             lowHoloEur = old.lowHoloEur,
                             cardmarketUpdated = old.cardmarketUpdated,
-                            priceUpdatedAt = old.priceUpdatedAt
+                            priceUpdatedAt = old.priceUpdatedAt,
+                            tcgplayerProductId = fresh.tcgplayerProductId ?: old.tcgplayerProductId,
+                            tcgMarketUsd = old.tcgMarketUsd,
+                            tcgLowUsd = old.tcgLowUsd,
+                            tcgMarketHoloUsd = old.tcgMarketHoloUsd,
+                            tcgLowHoloUsd = old.tcgLowHoloUsd,
+                            preferredPriceSource = old.preferredPriceSource
                         )
                     } else {
                         fresh
@@ -293,7 +304,11 @@ class DatabaseZipImporter(
                             trendEur = old.trendEur,
                             avg7Eur = old.avg7Eur,
                             lowEur = old.lowEur,
-                            priceUpdatedAt = old.priceUpdatedAt
+                            priceUpdatedAt = old.priceUpdatedAt,
+                            tcgplayerProductId = fresh.tcgplayerProductId ?: old.tcgplayerProductId,
+                            tcgMarketUsd = old.tcgMarketUsd,
+                            tcgLowUsd = old.tcgLowUsd,
+                            preferredPriceSource = old.preferredPriceSource
                         )
                     } else {
                         fresh
@@ -737,7 +752,8 @@ class DatabaseZipImporter(
                         hasFirstEdition = variants.hasFirstEdition,
                         language = setEntity.language,
                         apiCardId = cardId,
-                        cardmarketProductId = cardDto.cardmarketId?.takeIf { it > 0L }
+                        cardmarketProductId = cardDto.cardmarketId?.takeIf { it > 0L },
+                        tcgplayerProductId = cardDto.tcgplayerId?.takeIf { it > 0L }
                     )
                 )
             }
@@ -759,7 +775,8 @@ class DatabaseZipImporter(
                         name = sealedDto.name.trim().ifEmpty { sealedId },
                         imageUrl = resolveImageFile(sealedDto.imagePath),
                         language = setEntity.language,
-                        cardmarketProductId = sealedDto.cardmarketId?.takeIf { it > 0L }
+                        cardmarketProductId = sealedDto.cardmarketId?.takeIf { it > 0L },
+                        tcgplayerProductId = sealedDto.tcgplayerId?.takeIf { it > 0L }
                     )
                 )
             }

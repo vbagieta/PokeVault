@@ -33,7 +33,8 @@ data class SetEntity(
         Index(value = ["localId"]),
         Index(value = ["displayNumber"]),
         Index(value = ["language"]),
-        Index(value = ["cardmarketProductId"])
+        Index(value = ["cardmarketProductId"]),
+        Index(value = ["tcgplayerProductId"])
     ]
 )
 data class CardCatalogEntity(
@@ -62,7 +63,13 @@ data class CardCatalogEntity(
     val manualPricePln: Double? = null,
     val language: String = "en",
     val apiCardId: String = "",
-    val cardmarketProductId: Long? = null
+    val cardmarketProductId: Long? = null,
+    val tcgplayerProductId: Long? = null,
+    val tcgMarketUsd: Double? = null,
+    val tcgLowUsd: Double? = null,
+    val tcgMarketHoloUsd: Double? = null,
+    val tcgLowHoloUsd: Double? = null,
+    val preferredPriceSource: String? = null
 )
 
 @Entity(
@@ -137,7 +144,8 @@ data class CollectionItemWithCard(
         Index(value = ["setId"]),
         Index(value = ["name"]),
         Index(value = ["setCode"]),
-        Index(value = ["cardmarketProductId"])
+        Index(value = ["cardmarketProductId"]),
+        Index(value = ["tcgplayerProductId"])
     ]
 )
 data class SealedProductEntity(
@@ -153,7 +161,11 @@ data class SealedProductEntity(
     val trendEur: Double? = null,
     val avg7Eur: Double? = null,
     val lowEur: Double? = null,
-    val priceUpdatedAt: Long = 0L
+    val priceUpdatedAt: Long = 0L,
+    val tcgplayerProductId: Long? = null,
+    val tcgMarketUsd: Double? = null,
+    val tcgLowUsd: Double? = null,
+    val preferredPriceSource: String? = null
 )
 
 @Entity(

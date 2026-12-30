@@ -484,6 +484,22 @@ enum class CardmarketPriceType(val label: String) {
     LOW("Low")
 }
 
+enum class MarketPriceSource(val label: String) {
+    CARDMARKET("Cardmarket"),
+    TCGPLAYER("TCGplayer");
+
+    companion object {
+        fun fromRaw(raw: String?): MarketPriceSource =
+            if (raw.equals("TCGPLAYER", ignoreCase = true)) TCGPLAYER else CARDMARKET
+
+        fun fromOptionalRaw(raw: String?): MarketPriceSource? = when {
+            raw.equals("TCGPLAYER", ignoreCase = true) -> TCGPLAYER
+            raw.equals("CARDMARKET", ignoreCase = true) -> CARDMARKET
+            else -> null
+        }
+    }
+}
+
 fun CardCatalogEntity.effectiveMarketPriceEur(
     variant: CardVariant = CardVariant.NORMAL,
     priceType: CardmarketPriceType = CardmarketPriceType.AVG
@@ -519,18 +535,88 @@ fun CardCatalogEntity.effectiveMarketPriceEur(
     }
 }
 
+fun CardCatalogEntity.effectiveTcgplayerPriceUsd(
+    variant: CardVariant = CardVariant.NORMAL,
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG
+): Double? {
+    val isHolo = variant == CardVariant.HOLO || variant == CardVariant.FIRST_EDITION || variant == CardVariant.REVERSE_HOLO
+    return when (priceType) {
+        CardmarketPriceType.AVG -> if (isHolo) {
+            tcgMarketHoloUsd?.takeIf { it > 0.0 }
+                ?: tcgMarketUsd?.takeIf { it > 0.0 }
+                ?: tcgLowHoloUsd?.takeIf { it > 0.0 }
+                ?: tcgLowUsd?.takeIf { it > 0.0 }
+        } else {
+            tcgMarketUsd?.takeIf { it > 0.0 }
+                ?: tcgLowUsd?.takeIf { it > 0.0 }
+                ?: tcgMarketHoloUsd?.takeIf { it > 0.0 }
+                ?: tcgLowHoloUsd?.takeIf { it > 0.0 }
+        }
+        CardmarketPriceType.LOW -> if (isHolo) {
+            tcgLowHoloUsd?.takeIf { it > 0.0 }
+                ?: tcgMarketHoloUsd?.takeIf { it > 0.0 }
+                ?: tcgLowUsd?.takeIf { it > 0.0 }
+                ?: tcgMarketUsd?.takeIf { it > 0.0 }
+        } else {
+            tcgLowUsd?.takeIf { it > 0.0 }
+                ?: tcgMarketUsd?.takeIf { it > 0.0 }
+                ?: tcgLowHoloUsd?.takeIf { it > 0.0 }
+                ?: tcgMarketHoloUsd?.takeIf { it > 0.0 }
+        }
+    }
+}
+
+fun CardCatalogEntity.resolveEffectivePriceSource(
+    globalSource: MarketPriceSource = MarketPriceSource.CARDMARKET,
+    variant: CardVariant = CardVariant.NORMAL,
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG
+): MarketPriceSource {
+    val preferred = MarketPriceSource.fromOptionalRaw(preferredPriceSource)
+    val desired = preferred ?: globalSource
+    val hasCmId = (cardmarketProductId ?: 0L) > 0L
+    val hasTcgId = (tcgplayerProductId ?: 0L) > 0L
+    val cmPrice = effectiveMarketPriceEur(variant, priceType)
+    val tcgPrice = effectiveTcgplayerPriceUsd(variant, priceType)
+    return when (desired) {
+        MarketPriceSource.CARDMARKET -> when {
+            cmPrice != null -> MarketPriceSource.CARDMARKET
+            !hasCmId && (tcgPrice != null || hasTcgId) -> MarketPriceSource.TCGPLAYER
+            tcgPrice != null -> MarketPriceSource.TCGPLAYER
+            else -> MarketPriceSource.CARDMARKET
+        }
+        MarketPriceSource.TCGPLAYER -> when {
+            tcgPrice != null -> MarketPriceSource.TCGPLAYER
+            !hasTcgId && (cmPrice != null || hasCmId) -> MarketPriceSource.CARDMARKET
+            hasTcgId -> MarketPriceSource.TCGPLAYER
+            cmPrice != null -> MarketPriceSource.CARDMARKET
+            else -> MarketPriceSource.TCGPLAYER
+        }
+    }
+}
+
 fun CardCatalogEntity.effectiveUnitPricePln(
     variant: CardVariant = CardVariant.NORMAL,
     eurPlnRate: Double = 4.30,
-    priceType: CardmarketPriceType = CardmarketPriceType.AVG
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG,
+    usdPlnRate: Double = 4.10,
+    priceSource: MarketPriceSource = MarketPriceSource.CARDMARKET
 ): Double? {
     manualPricePln?.takeIf { it > 0.0 }?.let { return it }
-    val eur = effectiveMarketPriceEur(variant, priceType) ?: return null
-    return eur * eurPlnRate
+    val activeSource = resolveEffectivePriceSource(priceSource, variant, priceType)
+    return when (activeSource) {
+        MarketPriceSource.CARDMARKET -> {
+            effectiveMarketPriceEur(variant, priceType)?.times(eurPlnRate)
+                ?: effectiveTcgplayerPriceUsd(variant, priceType)?.times(usdPlnRate)
+        }
+        MarketPriceSource.TCGPLAYER -> {
+            effectiveTcgplayerPriceUsd(variant, priceType)?.times(usdPlnRate)
+                ?: effectiveMarketPriceEur(variant, priceType)?.times(eurPlnRate)
+        }
+    }
 }
 
 /**
- * Returns the card's own price if available (manual or API); otherwise falls back to
+ * Returns the card's own price if available (manual, Cardmarket, or TCGplayer); otherwise falls back to
  * the base print variant (or any other sibling print variant in the same card number group)
  * that has a known price.
  */
@@ -538,15 +624,17 @@ fun CardCatalogEntity.effectiveUnitPricePlnWithFallback(
     variant: CardVariant = CardVariant.NORMAL,
     eurPlnRate: Double = 4.30,
     siblingVariants: List<CardCatalogEntity> = emptyList(),
-    priceType: CardmarketPriceType = CardmarketPriceType.AVG
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG,
+    usdPlnRate: Double = 4.10,
+    priceSource: MarketPriceSource = MarketPriceSource.CARDMARKET
 ): Pair<Double?, Boolean> {
-    effectiveUnitPricePln(variant, eurPlnRate, priceType)?.let { return it to false }
+    effectiveUnitPricePln(variant, eurPlnRate, priceType, usdPlnRate, priceSource)?.let { return it to false }
     val orderedSiblings = siblingVariants
         .filter { it.cardId != cardId }
         .sortedPrintVariants()
     for (sibling in orderedSiblings) {
-        val siblingPrice = sibling.effectiveUnitPricePln(variant, eurPlnRate, priceType)
-            ?: sibling.effectiveUnitPricePln(CardVariant.NORMAL, eurPlnRate, priceType)
+        val siblingPrice = sibling.effectiveUnitPricePln(variant, eurPlnRate, priceType, usdPlnRate, priceSource)
+            ?: sibling.effectiveUnitPricePln(CardVariant.NORMAL, eurPlnRate, priceType, usdPlnRate, priceSource)
         if (siblingPrice != null && siblingPrice > 0.0) {
             return siblingPrice to true
         }
@@ -565,13 +653,60 @@ fun SealedProductEntity.effectiveMarketPriceEur(
         lowEur?.takeIf { it > 0.0 } ?: trendEur?.takeIf { it > 0.0 } ?: avg7Eur?.takeIf { it > 0.0 }
 }
 
+fun SealedProductEntity.effectiveTcgplayerPriceUsd(
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG
+): Double? = when (priceType) {
+    CardmarketPriceType.AVG ->
+        tcgMarketUsd?.takeIf { it > 0.0 } ?: tcgLowUsd?.takeIf { it > 0.0 }
+    CardmarketPriceType.LOW ->
+        tcgLowUsd?.takeIf { it > 0.0 } ?: tcgMarketUsd?.takeIf { it > 0.0 }
+}
+
+fun SealedProductEntity.resolveEffectivePriceSource(
+    globalSource: MarketPriceSource = MarketPriceSource.CARDMARKET,
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG
+): MarketPriceSource {
+    val preferred = MarketPriceSource.fromOptionalRaw(preferredPriceSource)
+    val desired = preferred ?: globalSource
+    val hasCmId = (cardmarketProductId ?: 0L) > 0L
+    val hasTcgId = (tcgplayerProductId ?: 0L) > 0L
+    val cmPrice = effectiveMarketPriceEur(priceType)
+    val tcgPrice = effectiveTcgplayerPriceUsd(priceType)
+    return when (desired) {
+        MarketPriceSource.CARDMARKET -> when {
+            cmPrice != null -> MarketPriceSource.CARDMARKET
+            !hasCmId && (tcgPrice != null || hasTcgId) -> MarketPriceSource.TCGPLAYER
+            tcgPrice != null -> MarketPriceSource.TCGPLAYER
+            else -> MarketPriceSource.CARDMARKET
+        }
+        MarketPriceSource.TCGPLAYER -> when {
+            tcgPrice != null -> MarketPriceSource.TCGPLAYER
+            !hasTcgId && (cmPrice != null || hasCmId) -> MarketPriceSource.CARDMARKET
+            hasTcgId -> MarketPriceSource.TCGPLAYER
+            cmPrice != null -> MarketPriceSource.CARDMARKET
+            else -> MarketPriceSource.TCGPLAYER
+        }
+    }
+}
+
 fun SealedProductEntity.effectiveUnitPricePln(
     eurPlnRate: Double = 4.30,
-    priceType: CardmarketPriceType = CardmarketPriceType.AVG
+    priceType: CardmarketPriceType = CardmarketPriceType.AVG,
+    usdPlnRate: Double = 4.10,
+    priceSource: MarketPriceSource = MarketPriceSource.CARDMARKET
 ): Double? {
     manualPricePln?.takeIf { it > 0.0 }?.let { return it }
-    val eur = effectiveMarketPriceEur(priceType) ?: return null
-    return eur * eurPlnRate
+    val activeSource = resolveEffectivePriceSource(priceSource, priceType)
+    return when (activeSource) {
+        MarketPriceSource.CARDMARKET -> {
+            effectiveMarketPriceEur(priceType)?.times(eurPlnRate)
+                ?: effectiveTcgplayerPriceUsd(priceType)?.times(usdPlnRate)
+        }
+        MarketPriceSource.TCGPLAYER -> {
+            effectiveTcgplayerPriceUsd(priceType)?.times(usdPlnRate)
+                ?: effectiveMarketPriceEur(priceType)?.times(eurPlnRate)
+        }
+    }
 }
 
 fun SealedProductEntity.hasManualPriceOverride(): Boolean = (manualPricePln ?: 0.0) > 0.0

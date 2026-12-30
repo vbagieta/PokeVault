@@ -65,8 +65,8 @@ enum class CollectionCardsSort(val label: String, val shortLabel: String) {
     DEFAULT("Ostatnio dodane", "Ostatnie"),
     PRICE_DESC("Cena ↓", "Cena ↓"),
     PRICE_ASC("Cena ↑", "Cena ↑"),
-    TREND_DESC("Trend wzrost", "Trend ↑"),
-    TREND_ASC("Trend spadek", "Trend ↓"),
+    TREND_DESC("Trend ↑", "Trend ↑"),
+    TREND_ASC("Trend ↓", "Trend ↓"),
     RARITY_DESC("Rzadkość ↓", "Rzadkość ↓"),
     RARITY_ASC("Rzadkość ↑", "Rzadkość ↑"),
     NUMBER("Numer karty", "Numer")
@@ -76,8 +76,8 @@ enum class CollectionSealedSort(val label: String, val shortLabel: String) {
     DEFAULT("Ostatnio dodane", "Ostatnie"),
     PRICE_DESC("Cena ↓", "Cena ↓"),
     PRICE_ASC("Cena ↑", "Cena ↑"),
-    TREND_DESC("Trend wzrost", "Trend ↑"),
-    TREND_ASC("Trend spadek", "Trend ↓")
+    TREND_DESC("Trend ↑", "Trend ↑"),
+    TREND_ASC("Trend ↓", "Trend ↓")
 }
 
 data class CollectionUiState(
@@ -108,6 +108,8 @@ data class CollectionUiState(
     val isLoaded: Boolean = false,
     val customSets: List<com.example.data.local.CustomSetEntry> = emptyList(),
     val priceType: CardmarketPriceType = CardmarketPriceType.AVG,
+    val usdPlnRate: Double = 4.10,
+    val priceSource: com.example.domain.model.MarketPriceSource = com.example.domain.model.MarketPriceSource.CARDMARKET,
     val priceTrends: Map<String, ItemPriceTrend> = emptyMap(),
     val alternativeCollectionView: Boolean = false,
     val hideCardNumberInCollection: Boolean = true,
@@ -257,6 +259,8 @@ class CollectionViewModel(
 
         val priceType = runCatching { CardmarketPriceType.valueOf(prefs.priceMetricMode) }
             .getOrDefault(CardmarketPriceType.AVG)
+        val priceSource = com.example.domain.model.MarketPriceSource.fromRaw(prefs.priceSourceMode)
+        val usdPlnRate = prefs.usdPlnRate
         val filteredAndSorted = applyCollectionFilterAndSort(
             cards = allCards,
             filter = effectiveFilter,
@@ -266,7 +270,9 @@ class CollectionViewModel(
             eurPlnRate = summary.eurPlnRate,
             customRarityOrder = prefs.customRarityOrder,
             priceType = priceType,
-            priceTrends = sealedSlice.priceTrends
+            priceTrends = sealedSlice.priceTrends,
+            usdPlnRate = usdPlnRate,
+            priceSource = priceSource
         )
 
         val cleanQuery = sealedSlice.searchQuery.trim().lowercase()
@@ -286,11 +292,11 @@ class CollectionViewModel(
         }
         val sortedSealed = when (sealedSort) {
             CollectionSealedSort.DEFAULT -> filteredSealed.sortedBy {
-                it.sealed.effectiveUnitPricePln(prefs.eurPlnRate, priceType)?.takeIf { p -> p > 0.0 } == null
+                it.sealed.effectiveUnitPricePln(prefs.eurPlnRate, priceType, usdPlnRate, priceSource)?.takeIf { p -> p > 0.0 } == null
             }
             CollectionSealedSort.PRICE_DESC -> filteredSealed.sortedWith { a, b ->
-                val pa = a.sealed.effectiveUnitPricePln(prefs.eurPlnRate, priceType)?.takeIf { it > 0.0 }
-                val pb = b.sealed.effectiveUnitPricePln(prefs.eurPlnRate, priceType)?.takeIf { it > 0.0 }
+                val pa = a.sealed.effectiveUnitPricePln(prefs.eurPlnRate, priceType, usdPlnRate, priceSource)?.takeIf { it > 0.0 }
+                val pb = b.sealed.effectiveUnitPricePln(prefs.eurPlnRate, priceType, usdPlnRate, priceSource)?.takeIf { it > 0.0 }
                 when {
                     pa == null && pb == null -> 0
                     pa == null -> 1
@@ -299,8 +305,8 @@ class CollectionViewModel(
                 }
             }
             CollectionSealedSort.PRICE_ASC -> filteredSealed.sortedWith { a, b ->
-                val pa = a.sealed.effectiveUnitPricePln(prefs.eurPlnRate, priceType)?.takeIf { it > 0.0 }
-                val pb = b.sealed.effectiveUnitPricePln(prefs.eurPlnRate, priceType)?.takeIf { it > 0.0 }
+                val pa = a.sealed.effectiveUnitPricePln(prefs.eurPlnRate, priceType, usdPlnRate, priceSource)?.takeIf { it > 0.0 }
+                val pb = b.sealed.effectiveUnitPricePln(prefs.eurPlnRate, priceType, usdPlnRate, priceSource)?.takeIf { it > 0.0 }
                 when {
                     pa == null && pb == null -> 0
                     pa == null -> 1
@@ -348,6 +354,8 @@ class CollectionViewModel(
             isLoaded = true,
             customSets = prefs.customSets,
             priceType = priceType,
+            usdPlnRate = usdPlnRate,
+            priceSource = priceSource,
             priceTrends = sealedSlice.priceTrends,
             alternativeCollectionView = prefs.alternativeCollectionView,
             hideCardNumberInCollection = prefs.hideCardNumberInCollection,
@@ -722,7 +730,9 @@ internal fun applyCollectionFilterAndSort(
     eurPlnRate: Double = 4.30,
     customRarityOrder: List<String> = emptyList(),
     priceType: CardmarketPriceType = CardmarketPriceType.AVG,
-    priceTrends: Map<String, ItemPriceTrend> = emptyMap()
+    priceTrends: Map<String, ItemPriceTrend> = emptyMap(),
+    usdPlnRate: Double = 4.10,
+    priceSource: com.example.domain.model.MarketPriceSource = com.example.domain.model.MarketPriceSource.CARDMARKET
 ): List<GroupedCollectionCard> {
     val cleanQuery = query.trim().lowercase()
     val filtered = cards.filter { grouped ->
@@ -750,10 +760,10 @@ internal fun applyCollectionFilterAndSort(
     return when (sort) {
         CollectionCardsSort.DEFAULT -> filtered
         CollectionCardsSort.PRICE_DESC -> filtered.sortedWith { a, b ->
-            CardSortUtils.compareByPriceDesc(a.card, b.card, eurPlnRate, priceType = priceType)
+            CardSortUtils.compareByPriceDesc(a.card, b.card, eurPlnRate, priceType = priceType, usdPlnRate = usdPlnRate, priceSource = priceSource)
         }
         CollectionCardsSort.PRICE_ASC -> filtered.sortedWith { a, b ->
-            CardSortUtils.compareByPriceAsc(a.card, b.card, eurPlnRate, priceType = priceType)
+            CardSortUtils.compareByPriceAsc(a.card, b.card, eurPlnRate, priceType = priceType, usdPlnRate = usdPlnRate, priceSource = priceSource)
         }
         CollectionCardsSort.TREND_DESC -> filtered.sortedWith { a, b ->
             val ta = priceTrends[ItemPriceTrend.key("card", a.card.cardId)]

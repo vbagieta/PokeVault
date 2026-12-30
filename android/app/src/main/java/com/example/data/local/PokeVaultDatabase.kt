@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SealedCollectionItemEntity::class,
         ItemPriceSnapshotEntity::class
     ],
-    version = 15,
+    version = 16,
     exportSchema = false
 )
 abstract class PokeVaultDatabase : RoomDatabase() {
@@ -188,6 +188,24 @@ abstract class PokeVaultDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cards_catalog ADD COLUMN tcgplayerProductId INTEGER")
+                db.execSQL("ALTER TABLE cards_catalog ADD COLUMN tcgMarketUsd REAL")
+                db.execSQL("ALTER TABLE cards_catalog ADD COLUMN tcgLowUsd REAL")
+                db.execSQL("ALTER TABLE cards_catalog ADD COLUMN tcgMarketHoloUsd REAL")
+                db.execSQL("ALTER TABLE cards_catalog ADD COLUMN tcgLowHoloUsd REAL")
+                db.execSQL("ALTER TABLE cards_catalog ADD COLUMN preferredPriceSource TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cards_catalog_tcgplayerProductId ON cards_catalog(tcgplayerProductId)")
+
+                db.execSQL("ALTER TABLE sealed_products ADD COLUMN tcgplayerProductId INTEGER")
+                db.execSQL("ALTER TABLE sealed_products ADD COLUMN tcgMarketUsd REAL")
+                db.execSQL("ALTER TABLE sealed_products ADD COLUMN tcgLowUsd REAL")
+                db.execSQL("ALTER TABLE sealed_products ADD COLUMN preferredPriceSource TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sealed_products_tcgplayerProductId ON sealed_products(tcgplayerProductId)")
+            }
+        }
+
         fun getInstance(context: Context): PokeVaultDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -209,7 +227,8 @@ abstract class PokeVaultDatabase : RoomDatabase() {
                         MIGRATION_11_12,
                         MIGRATION_12_13,
                         MIGRATION_13_14,
-                        MIGRATION_14_15
+                        MIGRATION_14_15,
+                        MIGRATION_15_16
                     )
                     .build()
                     .also { INSTANCE = it }

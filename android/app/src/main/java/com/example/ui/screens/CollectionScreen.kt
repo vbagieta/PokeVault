@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -500,6 +501,8 @@ fun CollectionScreen(
                                 CollectionGridCardItem(
                                     grouped = grouped,
                                     eurPlnRate = state.summary.eurPlnRate,
+                                    usdPlnRate = state.usdPlnRate,
+                                    priceSource = state.priceSource,
                                     priceType = state.priceType,
                                     priceTrend = resolvedTrend,
                                     showLanguageBadge = showMultiLangUi || grouped.card.cardLanguage() != singleActiveLang,
@@ -537,6 +540,8 @@ fun CollectionScreen(
                                 CollectionGridSealedItem(
                                     grouped = groupedSealed,
                                     eurPlnRate = state.summary.eurPlnRate,
+                                    usdPlnRate = state.usdPlnRate,
+                                    priceSource = state.priceSource,
                                     priceType = state.priceType,
                                     priceTrend = state.priceTrends[com.example.domain.model.ItemPriceTrend.key("sealed", groupedSealed.sealed.sealedId)],
                                     showLanguageBadge = showMultiLangUi || groupedSealed.sealed.cardLanguage() != singleActiveLang,
@@ -906,6 +911,16 @@ private fun CollectionHeaderControls(
                                     onSelectSealedSort(sortOption)
                                     sortMenuExpanded = false
                                 },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = TextPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null,
                                 modifier = Modifier.testTag("collection_sealed_sort_option_${sortOption.name.lowercase()}")
                             )
                             if (idx < CollectionSealedSort.entries.lastIndex) VaultMenuDivider()
@@ -927,6 +942,16 @@ private fun CollectionHeaderControls(
                                     onSelectSort(sortOption)
                                     sortMenuExpanded = false
                                 },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = TextPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null,
                                 modifier = Modifier.testTag("collection_cards_sort_option_${sortOption.name.lowercase()}")
                             )
                             if (idx < CollectionCardsSort.entries.lastIndex) VaultMenuDivider()
@@ -962,6 +987,8 @@ private fun CollectionContentTabSwitcher(
 private fun CollectionGridCardItem(
     grouped: GroupedCollectionCard,
     eurPlnRate: Double,
+    usdPlnRate: Double = 4.10,
+    priceSource: com.example.domain.model.MarketPriceSource = com.example.domain.model.MarketPriceSource.CARDMARKET,
     priceType: CardmarketPriceType,
     priceTrend: com.example.domain.model.ItemPriceTrend?,
     showLanguageBadge: Boolean,
@@ -976,7 +1003,9 @@ private fun CollectionGridCardItem(
     val pricePln = grouped.card.effectiveUnitPricePln(
         variant = primaryVariant,
         eurPlnRate = eurPlnRate,
-        priceType = priceType
+        priceType = priceType,
+        usdPlnRate = usdPlnRate,
+        priceSource = priceSource
     )
 
     if (!alternativeLayout) {
@@ -1191,6 +1220,8 @@ private fun CollectionGridCardItem(
 private fun CollectionGridSealedItem(
     grouped: GroupedCollectionSealed,
     eurPlnRate: Double,
+    usdPlnRate: Double = 4.10,
+    priceSource: com.example.domain.model.MarketPriceSource = com.example.domain.model.MarketPriceSource.CARDMARKET,
     priceType: CardmarketPriceType,
     priceTrend: com.example.domain.model.ItemPriceTrend?,
     showLanguageBadge: Boolean,
@@ -1198,7 +1229,12 @@ private fun CollectionGridSealedItem(
     onClick: () -> Unit
 ) {
     val sealed = grouped.sealed
-    val pricePln = sealed.effectiveUnitPricePln(eurPlnRate = eurPlnRate, priceType = priceType)
+    val pricePln = sealed.effectiveUnitPricePln(
+        eurPlnRate = eurPlnRate,
+        priceType = priceType,
+        usdPlnRate = usdPlnRate,
+        priceSource = priceSource
+    )
 
     if (!alternativeLayout) {
         // Default Sets-style boxed sealed tile (symmetric 2-line title, price left / trend or setCode right)

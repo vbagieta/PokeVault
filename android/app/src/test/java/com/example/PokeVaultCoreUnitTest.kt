@@ -761,17 +761,17 @@ class PokeVaultCoreUnitTest {
     }
 
     @Test
-    fun cardSortUtils_trendSortingOrdersGainersFirstAndNullsLast() {
+    fun cardSortUtils_trendSortingOrdersGainsNeutralAndLosses() {
         val gain = com.example.domain.model.ItemPriceTrend(deltaPln = 15.0, deltaPercent = 25.0)
         val smallGain = com.example.domain.model.ItemPriceTrend(deltaPln = 2.0, deltaPercent = 5.0)
         val loss = com.example.domain.model.ItemPriceTrend(deltaPln = -10.0, deltaPercent = -20.0)
         val items = listOf(loss, null, smallGain, gain)
 
         val desc = items.sortedWith { a, b -> com.example.ui.util.CardSortUtils.compareByTrendDesc(a, b) }
-        assertEquals(listOf(gain, smallGain, loss, null), desc)
+        assertEquals(listOf(gain, smallGain, null, loss), desc)
 
         val asc = items.sortedWith { a, b -> com.example.ui.util.CardSortUtils.compareByTrendAsc(a, b) }
-        assertEquals(listOf(loss, smallGain, gain, null), asc)
+        assertEquals(listOf(loss, null, smallGain, gain), asc)
     }
 
     @Test

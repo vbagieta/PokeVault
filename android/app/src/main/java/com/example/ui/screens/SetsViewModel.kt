@@ -66,8 +66,8 @@ enum class SetCardsSort(val label: String, val shortLabel: String) {
     NUMBER("Numer karty", "Numer"),
     PRICE_DESC("Cena ↓", "Cena ↓"),
     PRICE_ASC("Cena ↑", "Cena ↑"),
-    TREND_DESC("Trend wzrost", "Trend ↑"),
-    TREND_ASC("Trend spadek", "Trend ↓"),
+    TREND_DESC("Trend ↑", "Trend ↑"),
+    TREND_ASC("Trend ↓", "Trend ↓"),
     RARITY_DESC("Rzadkość ↓", "Rzadkość ↓"),
     RARITY_ASC("Rzadkość ↑", "Rzadkość ↑")
 }
@@ -76,16 +76,16 @@ enum class SetSealedSort(val label: String, val shortLabel: String) {
     DEFAULT("Domyślnie", "Sortuj"),
     PRICE_DESC("Cena ↓", "Cena ↓"),
     PRICE_ASC("Cena ↑", "Cena ↑"),
-    TREND_DESC("Trend wzrost", "Trend ↑"),
-    TREND_ASC("Trend spadek", "Trend ↓")
+    TREND_DESC("Trend ↑", "Trend ↑"),
+    TREND_ASC("Trend ↓", "Trend ↓")
 }
 
 enum class CardSearchSort(val label: String, val shortLabel: String) {
     DEFAULT("Domyślnie", "Sortuj"),
     PRICE_DESC("Cena ↓", "Cena ↓"),
     PRICE_ASC("Cena ↑", "Cena ↑"),
-    TREND_DESC("Trend wzrost", "Trend ↑"),
-    TREND_ASC("Trend spadek", "Trend ↓"),
+    TREND_DESC("Trend ↑", "Trend ↑"),
+    TREND_ASC("Trend ↓", "Trend ↓"),
     RARITY_DESC("Rzadkość ↓", "Rzadkość ↓"),
     RARITY_ASC("Rzadkość ↑", "Rzadkość ↑")
 }
@@ -162,6 +162,8 @@ data class SetsUiState(
     val sealedToAdd: SealedProductEntity? = null,
     val editingSealedEntry: SealedCollectionItemEntity? = null,
     val eurPlnRate: Double = 4.30,
+    val usdPlnRate: Double = 4.10,
+    val priceSource: com.example.domain.model.MarketPriceSource = com.example.domain.model.MarketPriceSource.CARDMARKET,
     val priceType: CardmarketPriceType = CardmarketPriceType.AVG,
     val priceTrends: Map<String, ItemPriceTrend> = emptyMap(),
     val defaultGridColumns: Int = 2
@@ -472,19 +474,23 @@ class SetsViewModel(
             )
         }
 
+        val usdPlnRate = prefs.usdPlnRate
+        val priceSource = com.example.domain.model.MarketPriceSource.fromRaw(prefs.priceSourceMode)
         val effectiveCardResults = if (cleanQuery.isEmpty()) {
             emptyList()
         } else {
             val filtered = rawCardSearchResults.filter {
-                !prefs.hideUnmappedSealed || (it.cardmarketProductId != null && it.cardmarketProductId > 0L)
+                !prefs.hideUnmappedSealed ||
+                    (it.cardmarketProductId != null && it.cardmarketProductId > 0L) ||
+                    (it.tcgplayerProductId != null && it.tcgplayerProductId > 0L)
             }
             when (cardSearchSort) {
                 CardSearchSort.DEFAULT -> filtered
                 CardSearchSort.PRICE_DESC -> filtered.sortedWith { a, b ->
-                    CardSortUtils.compareByPriceDesc(a, b, eurPlnRate, priceType = priceType)
+                    CardSortUtils.compareByPriceDesc(a, b, eurPlnRate, priceType = priceType, usdPlnRate = usdPlnRate, priceSource = priceSource)
                 }
                 CardSearchSort.PRICE_ASC -> filtered.sortedWith { a, b ->
-                    CardSortUtils.compareByPriceAsc(a, b, eurPlnRate, priceType = priceType)
+                    CardSortUtils.compareByPriceAsc(a, b, eurPlnRate, priceType = priceType, usdPlnRate = usdPlnRate, priceSource = priceSource)
                 }
                 CardSearchSort.TREND_DESC -> filtered.sortedWith { a, b ->
                     val ta = sealedSlice.priceTrends[ItemPriceTrend.key("card", a.cardId)]
@@ -508,9 +514,13 @@ class SetsViewModel(
             emptyList()
         } else {
             sealedSlice.sealedSearchResults
-                .filter { !prefs.hideUnmappedSealed || (it.cardmarketProductId != null && it.cardmarketProductId > 0L) }
+                .filter {
+                    !prefs.hideUnmappedSealed ||
+                        (it.cardmarketProductId != null && it.cardmarketProductId > 0L) ||
+                        (it.tcgplayerProductId != null && it.tcgplayerProductId > 0L)
+                }
                 .sortedBy {
-                    it.effectiveUnitPricePln(eurPlnRate, priceType)?.takeIf { p -> p > 0.0 } == null
+                    it.effectiveUnitPricePln(eurPlnRate, priceType, usdPlnRate, priceSource)?.takeIf { p -> p > 0.0 } == null
                 }
         }
         val ownedSealedMap = sealedSlice.groupedSealedCollection.associateBy { it.sealed.sealedId }
@@ -522,7 +532,9 @@ class SetsViewModel(
         }
 
         val visibleSetCards = rawSetCards.filter {
-            !prefs.hideUnmappedSealed || (it.cardmarketProductId != null && it.cardmarketProductId > 0L)
+            !prefs.hideUnmappedSealed ||
+                (it.cardmarketProductId != null && it.cardmarketProductId > 0L) ||
+                (it.tcgplayerProductId != null && it.tcgplayerProductId > 0L)
         }
         val ownedGroupByCardId = groupedCollection.associateBy { it.card.cardId }
         val allChecklistItems = buildUnifiedSetChecklistItems(
@@ -555,10 +567,10 @@ class SetsViewModel(
         val sortedCards = when (cardsSort) {
             SetCardsSort.NUMBER -> filteredCards.sortedWith(cardNumberComparator)
             SetCardsSort.PRICE_DESC -> filteredCards.sortedWith { a, b ->
-                CardSortUtils.compareByPriceDesc(a.card, b.card, eurPlnRate, a.variantCards, b.variantCards, priceType)
+                CardSortUtils.compareByPriceDesc(a.card, b.card, eurPlnRate, a.variantCards, b.variantCards, priceType, usdPlnRate, priceSource)
             }
             SetCardsSort.PRICE_ASC -> filteredCards.sortedWith { a, b ->
-                CardSortUtils.compareByPriceAsc(a.card, b.card, eurPlnRate, a.variantCards, b.variantCards, priceType)
+                CardSortUtils.compareByPriceAsc(a.card, b.card, eurPlnRate, a.variantCards, b.variantCards, priceType, usdPlnRate, priceSource)
             }
             SetCardsSort.TREND_DESC -> filteredCards.sortedWith { a, b ->
                 val ta = sealedSlice.priceTrends[ItemPriceTrend.key("card", a.card.cardId)]
@@ -624,7 +636,9 @@ class SetsViewModel(
         }
 
         val visibleSetSealedProducts = sealedSlice.sealedProducts.filter { item ->
-            !prefs.hideUnmappedSealed || (item.cardmarketProductId != null && item.cardmarketProductId > 0L)
+            !prefs.hideUnmappedSealed ||
+                (item.cardmarketProductId != null && item.cardmarketProductId > 0L) ||
+                (item.tcgplayerProductId != null && item.tcgplayerProductId > 0L)
         }
 
         val filteredSealedProducts = visibleSetSealedProducts.filter { item ->
@@ -636,11 +650,11 @@ class SetsViewModel(
         }
         val sortedSealedProducts = when (sealedSort) {
             SetSealedSort.DEFAULT -> filteredSealedProducts.sortedBy {
-                it.effectiveUnitPricePln(eurPlnRate, priceType)?.takeIf { p -> p > 0.0 } == null
+                it.effectiveUnitPricePln(eurPlnRate, priceType, usdPlnRate, priceSource)?.takeIf { p -> p > 0.0 } == null
             }
             SetSealedSort.PRICE_DESC -> filteredSealedProducts.sortedWith { a, b ->
-                val pa = a.effectiveUnitPricePln(eurPlnRate, priceType)?.takeIf { it > 0.0 }
-                val pb = b.effectiveUnitPricePln(eurPlnRate, priceType)?.takeIf { it > 0.0 }
+                val pa = a.effectiveUnitPricePln(eurPlnRate, priceType, usdPlnRate, priceSource)?.takeIf { it > 0.0 }
+                val pb = b.effectiveUnitPricePln(eurPlnRate, priceType, usdPlnRate, priceSource)?.takeIf { it > 0.0 }
                 when {
                     pa == null && pb == null -> 0
                     pa == null -> 1
@@ -649,8 +663,8 @@ class SetsViewModel(
                 }
             }
             SetSealedSort.PRICE_ASC -> filteredSealedProducts.sortedWith { a, b ->
-                val pa = a.effectiveUnitPricePln(eurPlnRate, priceType)?.takeIf { it > 0.0 }
-                val pb = b.effectiveUnitPricePln(eurPlnRate, priceType)?.takeIf { it > 0.0 }
+                val pa = a.effectiveUnitPricePln(eurPlnRate, priceType, usdPlnRate, priceSource)?.takeIf { it > 0.0 }
+                val pb = b.effectiveUnitPricePln(eurPlnRate, priceType, usdPlnRate, priceSource)?.takeIf { it > 0.0 }
                 when {
                     pa == null && pb == null -> 0
                     pa == null -> 1
@@ -710,6 +724,8 @@ class SetsViewModel(
             sealedToAdd = sealedSlice.sealedToAdd,
             editingSealedEntry = sealedSlice.editingSealedEntry,
             eurPlnRate = sealedSlice.eurPlnRate,
+            usdPlnRate = usdPlnRate,
+            priceSource = priceSource,
             priceType = priceType,
             priceTrends = sealedSlice.priceTrends,
             defaultGridColumns = prefs.defaultGridColumns
@@ -776,6 +792,9 @@ class SetsViewModel(
         sealedSortFlow.value = null
         sealedFilterFlow.value = SetCardsFilter.ALL
         inspectedSealedFlow.value = null
+        viewModelScope.launch {
+            repository.syncTcgplayerPricesForSet(setId)
+        }
     }
 
     fun openSetAndCard(card: CardCatalogEntity) {

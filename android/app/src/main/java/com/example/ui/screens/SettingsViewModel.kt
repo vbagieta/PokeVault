@@ -45,6 +45,7 @@ data class SettingsUiState(
     val hideUnmappedSealed: Boolean = false,
     val customSets: List<com.example.data.local.CustomSetEntry> = emptyList(),
     val priceMetricMode: CardmarketPriceType = CardmarketPriceType.AVG,
+    val priceSourceMode: com.example.domain.model.MarketPriceSource = com.example.domain.model.MarketPriceSource.CARDMARKET,
     val dailyPriceSnapshotsEnabled: Boolean = true,
     val eurPlnRate: Double = 4.30,
     val lastPriceSyncAtMillis: Long = 0L,
@@ -180,6 +181,7 @@ class SettingsViewModel(
             priceMetricMode = runCatching {
                 CardmarketPriceType.valueOf(prefs.priceMetricMode)
             }.getOrDefault(CardmarketPriceType.AVG),
+            priceSourceMode = com.example.domain.model.MarketPriceSource.fromRaw(prefs.priceSourceMode),
             dailyPriceSnapshotsEnabled = prefs.dailyPriceSnapshotsEnabled,
             eurPlnRate = prefs.eurPlnRate,
             lastPriceSyncAtMillis = prefs.lastPriceSyncAtMillis,
@@ -292,6 +294,27 @@ class SettingsViewModel(
     fun setPriceMetricMode(mode: CardmarketPriceType) {
         viewModelScope.launch {
             repository.setPriceMetricMode(mode.name)
+        }
+    }
+
+    fun setPriceSourceMode(source: com.example.domain.model.MarketPriceSource) {
+        viewModelScope.launch {
+            busyFlow.value = true
+            repository.setPriceSourceMode(source)
+            busyFlow.value = false
+        }
+    }
+
+    fun startCollectrImport(context: Context, rawUrl: String) {
+        val res = com.example.data.remote.CollectrImportManager.startImportInBackground(
+            context = context,
+            rawUrl = rawUrl,
+            repository = repository
+        )
+        res.onSuccess {
+            statusMessageFlow.value = "Rozpoczęto import z Collectr w tle. Po zakończeniu otrzymasz powiadomienie."
+        }.onFailure { err ->
+            statusMessageFlow.value = err.localizedMessage ?: "Nieprawidłowy link Collectr."
         }
     }
 
@@ -538,6 +561,20 @@ class SettingsViewModel(
 
     fun clearStatusMessage() {
         statusMessageFlow.value = null
+    }
+
+    fun exportCollectrDiagnosticsTxt(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            busyFlow.value = true
+            repository.exportCollectrDiagnosticsTxtToUri(context, uri)
+                .onSuccess {
+                    statusMessageFlow.value = "Zapisano diagnostykę Collectr (.txt)."
+                }
+                .onFailure { err ->
+                    statusMessageFlow.value = "Błąd eksportu diagnostyki: ${err.localizedMessage ?: "nieznany błąd"}"
+                }
+            busyFlow.value = false
+        }
     }
 
     fun updateCustomSet(oldName: String, newName: String, newLanguage: String) {

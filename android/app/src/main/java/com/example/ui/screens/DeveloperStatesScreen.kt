@@ -107,6 +107,7 @@ private val hiddenDeveloperKeys = setOf(
     "default_set_sealed_sort",
     "custom_sets",
     "price_metric_mode",
+    "price_source_mode",
     "installed_modules",
     "database_imported",
     "daily_price_snapshots_enabled",
@@ -122,7 +123,8 @@ private val hiddenDeveloperKeys = setOf(
     "database_sets_count",
     "database_cards_count",
     "database_sealed_count",
-    "eur_pln_rate"
+    "eur_pln_rate",
+    "usd_pln_rate"
 )
 
 @Composable
@@ -229,6 +231,7 @@ fun DeveloperStatesScreen(
     val statsCardsCount = remember(statesByKey) { statesByKey["database_cards_count"]?.currentValue?.toIntOrNull() ?: 0 }
     val statsSealedCount = remember(statesByKey) { statesByKey["database_sealed_count"]?.currentValue?.toIntOrNull() ?: 0 }
     val statsEurPlnRate = remember(statesByKey) { statesByKey["eur_pln_rate"]?.currentValue?.toDoubleOrNull() ?: 4.30 }
+    val statsUsdPlnRate = remember(statesByKey) { statesByKey["usd_pln_rate"]?.currentValue?.toDoubleOrNull() ?: 4.10 }
     val statsLastNbpSyncMs = remember(statesByKey) { statesByKey["last_price_sync_at_millis"]?.currentValue?.toLongOrNull() ?: 0L }
     val statsS3UpdatedMs = remember(statesByKey) {
         val stored = statesByKey["last_price_guide_updated_at_millis"]?.currentValue?.toLongOrNull() ?: 0L
@@ -305,6 +308,7 @@ fun DeveloperStatesScreen(
                     cardsCount = statsCardsCount,
                     sealedCount = statsSealedCount,
                     eurPlnRate = statsEurPlnRate,
+                    usdPlnRate = statsUsdPlnRate,
                     lastSyncMillis = statsLastNbpSyncMs,
                     s3UpdatedMillis = statsS3UpdatedMs
                 )
@@ -1100,11 +1104,15 @@ private fun DevStatsTile(
     cardsCount: Int,
     sealedCount: Int,
     eurPlnRate: Double,
+    usdPlnRate: Double = 4.10,
     lastSyncMillis: Long,
     s3UpdatedMillis: Long
 ) {
     val formattedRate = remember(eurPlnRate) {
         com.example.ui.util.Formatters.formatRate4Pln(eurPlnRate)
+    }
+    val formattedUsdRate = remember(usdPlnRate) {
+        com.example.ui.util.Formatters.formatRate4Pln(usdPlnRate)
     }
     val lastSyncText = remember(lastSyncMillis) {
         com.example.ui.util.Formatters.formatTimestamp(lastSyncMillis)
@@ -1164,6 +1172,23 @@ private fun DevStatsTile(
                     )
                     Text(
                         text = formattedRate,
+                        style = MaterialTheme.typography.bodyMedium.merge(TabularNumberStyle).copy(fontWeight = FontWeight.SemiBold),
+                        color = TextPrimary
+                    )
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = DevStatesSeparator)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Kurs USD / PLN",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Text(
+                        text = formattedUsdRate,
                         style = MaterialTheme.typography.bodyMedium.merge(TabularNumberStyle).copy(fontWeight = FontWeight.SemiBold),
                         color = TextPrimary
                     )
@@ -1491,40 +1516,55 @@ private fun EditPersistedStateDialog(
 }
 
 private val CUSTOM_MODULE_PACK_GUIDE_MD = """
-# PokéVault — Wytyczne tworzenia własnych paczek kart (.zip)
+# PokéVault — Kompletne wytyczne tworzenia i importu paczek kart (.zip)
 
-Ten dokument opisuje dokładny format pliku `.zip` obsługiwanego przez importer modułów w aplikacji **PokéVault** (Ustawienia → Dane → przycisk `+` obok „Instaluj katalogi kart”).
+Ten dokument opisuje pełną specyfikację paczek modułów `.zip` obsługiwanych przez **PokéVault**, wszystkie pola plików JSON (w tym `tcgplayerId` i `cardmarketId`), działanie grafik Hi-Res, wyceny Cardmarket/TCGplayer oraz dokładny sposób importowania i aktualizowania własnych modułów w aplikacji.
 
 ---
 
-## 1. Struktura archiwum ZIP
+## 1. Jak zaimportować paczkę `.zip` w aplikacji PokéVault
+
+1. Otwórz aplikację **PokéVault** i przejdź do **Ustawienia** (ikona koła zębatego w prawym górnym rogu).
+2. Przewiń do sekcji **Dane** → **Katalogi i import**.
+3. Obok dużego przycisku **„Instaluj katalogi kart”** (który służy do pobierania oficjalnych er online z GitHuba) znajduje się okrągły przycisk **`+`** po prawej stronie.
+4. Kliknij przycisk **`+`** — otworzy się systemowy wybór plików Androida.
+5. Wybierz jeden lub **kilka plików `.zip` naraz** z pamięci telefonu.
+6. Aplikacja automatycznie zweryfikuje strukturę archiwum, wypakuje grafiki WebP/JPG/PNG i zapisze sety, karty oraz produkty sealed w lokalnej bazie danych:
+   - **Aktualizacja istniejącej paczki:** Ponowny import pliku `.zip` z tym samym `moduleId` w `manifest.json` bezpiecznie zaktualizuje moduł, **zachowując** posiadane w kolekcji egzemplarze, ręcznie nadpisane ceny, wybrane źródło wyceny (Cardmarket / TCGplayer) oraz historię wykresów.
+   - **Usuwanie paczki:** Zainstalowane moduły pojawiają się na rozwijanej liście **„Zainstalowane ery”** w sekcji **Dane** — możesz je w każdej chwili usunąć przyciskiem **Usuń** (pozycje dodane już do Twojej kolekcji nie zostaną utracone).
+
+---
+
+## 2. Struktura archiwum ZIP
+
+Wszystkie pliki JSON muszą znajdować się bezpośrednio w głównym katalogu (root) archiwum `.zip`, a grafiki w podkatalogu `images/`:
 
 ```text
 moj_modul.zip
-├── manifest.json          # Metadane modułu (wymagane)
+├── manifest.json          # Metadane i statystyki modułu (wymagane)
 ├── set_info.json          # Lista setów w module (wymagane)
-├── card_info.json         # Lista kart w module (opcjonalne, jeśli paczka ma tylko sealed)
+├── card_info.json         # Lista kart w module (wymagane; może być pustą tablicą [] dla paczki wyłącznie sealed)
 ├── sealed_info.json       # Lista produktów sealed (opcjonalne)
-└── images/                # Lokalne grafiki (logo setów, kart i produktów)
-    ├── sets/
-    │   └── MYSET.webp
-    ├── cards/
-    │   └── MYSET-001.webp
-    └── sealed/
-        └── MYSET-BB.webp
+└── images/                # Lokalne grafiki (logo setów, miniatury kart i produktów)
+    ├── MYSET_set_logo.webp
+    ├── MYSET_card_001.webp
+    └── MYSET_sealed_booster-box.webp
 ```
 
-> **Wskazówka:** Wszystkie ścieżki w polach `imagePath` są względne względem korzenia archiwum ZIP (np. `images/cards/MYSET-001.webp`). Obsługiwane formaty obrazów: `.webp` (zalecane), `.jpg`, `.jpeg`, `.png`.
+> **Ważne:** Wszystkie ścieżki w polach `imagePath` są względne względem korzenia archiwum ZIP i muszą zaczynać się od `images/` (np. `"images/MYSET_card_001.webp"`). Zalecany format grafik w module to `.webp` (obsługiwane są również `.jpg`, `.jpeg`, `.png`).
 
 ---
 
-## 2. `manifest.json`
+## 3. `manifest.json`
+
+Plik opisujący identyfikator modułu i liczbę zawartych w nim pozycji:
 
 ```json
 {
   "moduleId": "CUSTOM_MY_ERA",
-  "builtAt": "2026-01-15T12:00:00Z",
+  "builtAt": "2026-12-30T12:00:00Z",
   "schemaVersion": "1.0.0",
+  "cmCacheUpdatedAt": "2026-12-30T08:00:00Z",
   "counts": {
     "sets": 1,
     "cardsTotal": 2,
@@ -1535,15 +1575,18 @@ moj_modul.zip
 }
 ```
 
-- `moduleId` *(string, wymagane)* — unikalny identyfikator modułu (np. `CUSTOM_PROMOS_EN`). Ponowny import pliku z tym samym `moduleId` nadpisuje ten moduł.
-- `builtAt` *(string, ISO-8601)* — data utworzenia paczki.
-- `schemaVersion` *(string)* — zawsze `"1.0.0"`.
+### Opis pól `manifest.json`:
+- `moduleId` *(string, wymagane)* — unikalny identyfikator modułu (np. `"ME"`, `"SV_JP"`, `"CUSTOM_PROMOS"`). Służy jako klucz przy aktualizacji lub usuwaniu modułu.
+- `builtAt` *(string, ISO-8601, wymagane)* — data i godzina zbudowania paczki.
+- `schemaVersion` *(string, wymagane)* — wersja schematu modułu (`"1.0.0"`).
+- `cmCacheUpdatedAt` *(string | null, opcjonalne)* — znacznik czasu katalogu Cardmarket użytego podczas mapowania.
+- `counts` *(object, opcjonalne)* — podsumowanie liczby setów, kart i produktów sealed w paczce.
 
 ---
 
-## 3. `set_info.json`
+## 4. `set_info.json`
 
-Tablica JSON obiektów setów:
+Tablica JSON obiektów definiujących sety wchodzące w skład modułu:
 
 ```json
 [
@@ -1553,25 +1596,26 @@ Tablica JSON obiektów setów:
     "era": "Custom Era",
     "language": "en",
     "code": "MYS",
-    "releaseDate": "2026-01-15",
-    "imagePath": "images/sets/MYSET.webp"
+    "releaseDate": "2026-12-30",
+    "imagePath": "images/MYSET_set_logo.webp"
   }
 ]
 ```
 
-- `id` *(string, wymagane)* — unikalne ID setu.
-- `name` *(string, wymagane)* — pełna nazwa setu wyświetlana w aplikacji.
-- `era` *(string, opcjonalne)* — nazwa ery (używana do grupowania w Ustawieniach).
-- `language` *(string)* — kod języka: `"en"` (angielski), `"ja"` (japoński) lub `"zh"` (chiński).
-- `code` *(string, opcjonalne)* — krótki kod setu widoczny na kartach (używany m.in. przez skaner OCR).
-- `releaseDate` *(string, opcjonalne)* — data premiery w formacie `YYYY-MM-DD`.
-- `imagePath` *(string, opcjonalne)* — względna ścieżka do logo setu w archiwum ZIP.
+### Opis pól `set_info.json`:
+- `id` *(string, wymagane)* — unikalny identyfikator setu w obrębie modułu (np. `"ME01"`, `"M2A"`). Jeśli dwa różne moduły (np. angielski i japoński) użyją tego samego `id`, PokéVault automatycznie odseparuje je wewnętrznie bez utraty kodu setu.
+- `name` *(string, wymagane)* — pełna nazwa setu wyświetlana na liście Setów i kartach.
+- `era` *(string | null, opcjonalne)* — nazwa ery, pod którą moduł jest grupowany w *Ustawienia → Zainstalowane ery* (np. `"Mega Evolution"`, `"Scarlet & Violet (JP)"`).
+- `language` *(string, wymagane)* — język kart w secie: `"en"` (angielski) lub `"ja"` / `"jp"` (japoński). *(Sety chińskie `"zh"` są automatycznie pomijane przy imporcie).*
+- `code` *(string | null, opcjonalne)* — oficjalny skrót/kod setu drukowany w rogu karty (np. `"MEG"`, `"PRE"`, `"m2a"`). Wykorzystywany przez skaner aparatu (OCR) do zawężania wyników.
+- `releaseDate` *(string | null, opcjonalne)* — data premiery w formacie `YYYY-MM-DD` (używana do sortowania setów od najnowszych / najstarszych).
+- `imagePath` *(string | null, opcjonalne)* — ścieżka do logo setu wewnątrz ZIP (`"images/..."`).
 
 ---
 
-## 4. `card_info.json`
+## 5. `card_info.json`
 
-Tablica JSON kart należących do setów z `set_info.json`:
+Tablica JSON wszystkich kart należących do setów zdefiniowanych w `set_info.json`:
 
 ```json
 [
@@ -1581,51 +1625,82 @@ Tablica JSON kart należących do setów z `set_info.json`:
     "name": "Pikachu ex",
     "number": "001/150",
     "rarity": "Double Rare",
-    "printings": ["Holo", "Reverse Holo"],
-    "cardmarketId": 756123,
-    "imagePath": "images/cards/MYSET-001.webp"
+    "printings": [
+      "Holofoil"
+    ],
+    "tcgplayerId": 654342,
+    "cardmarketId": 851074,
+    "imagePath": "images/MYSET_card_001.webp"
+  },
+  {
+    "id": "MYSET-002",
+    "setId": "MYSET",
+    "name": "Bulbasaur (Best Buy Exclusive)",
+    "number": "002/150",
+    "rarity": "Promo",
+    "printings": [
+      "Holofoil"
+    ],
+    "tcgplayerId": 654999,
+    "cardmarketId": null,
+    "imagePath": "images/MYSET_card_002.webp"
   }
 ]
 ```
 
-- `id` *(string, wymagane)* — unikalne ID karty (zalecany format: `<setId>-<numer>`).
-- `setId` *(string, wymagane)* — musi odpowiadać `id` jednego z setów w `set_info.json`.
-- `name` *(string, wymagane)* — nazwa karty.
-- `number` *(string, opcjonalne)* — numer karty (np. `"001/150"`, `"SWSH284"`).
-- `rarity` *(string, opcjonalne)* — rzadkość (np. `"Common"`, `"Uncommon"`, `"Rare"`, `"Holo Rare"`, `"Double Rare"`, `"Illustration Rare"`, `"Special Illustration Rare"`).
-- `printings` *(string[], opcjonalne)* — dostępne warianty karty (np. `["Normal", "Reverse Holo"]`, `["Holo"]`, `["Poke Ball", "Master Ball"]`).
-- `cardmarketId` *(number | null, opcjonalne)* — ID produktu z Cardmarket (`idProduct`). Pozwala aplikacji automatycznie pobierać dzienne ceny (AVG / LOW / Holo) z Cardmarket S3!
-- `imagePath` *(string)* — ścieżka do grafiki karty w ZIP.
+### Opis pól `card_info.json`:
+- `id` *(string, wymagane)* — unikalne ID karty w module (zalecany format: `<setId>-<numer>` lub `<setId>-<numer>-<wariant>`).
+- `setId` *(string, wymagane)* — musi dokładnie odpowiadać polu `id` jednego z setów w `set_info.json`.
+- `name` *(string, wymagane)* — nazwa karty. Jeśli ten sam numer karty ma osobne wersje nadruku (np. `"Pikachu"`, `"Pikachu (Poke Ball)"`, `"Pikachu (Master Ball)"`), umieść nazwę wariantu w nawiasie `(...)` — aplikacja automatycznie zgrupuje je pod jednym kafelkiem z przełącznikiem wersji!
+- `number` *(string | null, opcjonalne)* — numer kolekcjonerski karty (np. `"001/150"`, `"228/193"`, `"SWSH284"`). Wykorzystywany przez wyszukiwarkę i skaner OCR.
+- `rarity` *(string | null, opcjonalne)* — rzadkość karty (np. `"Common"`, `"Uncommon"`, `"Rare"`, `"Holo Rare"`, `"Double Rare"`, `"Ultra Rare"`, `"Illustration Rare"`, `"Special Illustration Rare"`, `"Hyper Rare"`, `"Promo"`). Decyduje m.in. o hierarchii sortowania oraz efekcie hologramu 3D (karty wyższe niż Common/Uncommon mają aktywny połysk Holo 3D).
+- `printings` *(string[], opcjonalne)* — lista dostępnych wykończeń dla danej pozycji:
+  - `"Normal"` → odblokowuje wariant *Normal*
+  - `"Holofoil"` / `"Holo"` → odblokowuje wariant *Holo*
+  - `"Reverse Holofoil"` / `"Reverse Holo"` → odblokowuje wariant *Reverse Holo*
+  - `"1st Edition"` → odblokowuje wariant *1st Edition*
+- `tcgplayerId` *(number | null, opcjonalne — zalecane!)* — numeryczne ID produktu w katalogu **TCGplayer** (np. `654342`). Zapisywane bezpośrednio w module (aplikacja nie pobiera już zewnętrznego pliku `tcgplayer_ids.json`). Odpowiada za **4 funkcje**:
+  1. **Grafiki Hi-Res (1000×1000):** pobieranie obrazków w wysokiej rozdzielczości (`https://tcgplayer-cdn.tcgplayer.com/product/{tcgplayerId}_in_1000x1000.jpg`) dla kart z kolekcji.
+  2. **Wycena TCGplayer (USD → PLN):** wycena rynkowa (*Market / Low*, w tym osobno *Normal* i *Foil/Holo*) po przełączeniu źródła cen na TCGplayer globalnie lub dla pojedynczej karty.
+  3. **Automatyczny fallback cenowy:** jeśli karta nie posiada `cardmarketId` (`null`), aplikacja automatycznie wyświetli jej cenę z TCGplayer nawet wtedy, gdy domyślnym źródłem jest Cardmarket.
+  4. **Import kolekcji z Collectr:** 100% pewne dopasowanie kart podczas automatycznego importu profilu Collectr Showcase.
+- `cardmarketId` *(number | null, opcjonalne)* — numeryczne ID produktu z **Cardmarket** (`idProduct`). Pozwala na automatyczną codzienną aktualizację cen EUR → PLN (*Avg / Low* oraz osobno *Holo*) z oficjalnego pliku Cardmarket S3.
+- `imagePath` *(string, wymagane)* — względna ścieżka do miniatury karty w archiwum ZIP (`"images/..."`).
 
 ---
 
-## 5. `sealed_info.json`
+## 6. `sealed_info.json`
 
-Tablica JSON produktów sealed (Booster Box, ETB, Tin itp.):
+Tablica JSON produktów zamkniętych (Booster Box, Elite Trainer Box, Booster Bundle, Blister, Tin, UPC itp.):
 
 ```json
 [
   {
-    "id": "MYSET-BB",
+    "id": "MYSET-etb",
     "setId": "MYSET",
-    "name": "My Custom Set Booster Box",
-    "cardmarketId": 759999,
-    "imagePath": "images/sealed/MYSET-BB.webp"
+    "name": "My Custom Set Elite Trainer Box",
+    "tcgplayerId": 654213,
+    "cardmarketId": 851900,
+    "imagePath": "images/MYSET_sealed_etb.webp"
   }
 ]
 ```
 
-- `id`, `setId`, `name` — wymagane.
-- `cardmarketId` *(number | null, opcjonalne)* — ID produktu z Cardmarket do automatycznej wyceny.
-- `imagePath` *(string)* — ścieżka do zdjęcia produktu w ZIP.
+### Opis pól `sealed_info.json`:
+- `id` *(string, wymagane)* — unikalny identyfikator produktu sealed w module.
+- `setId` *(string, wymagane)* — ID setu z `set_info.json`.
+- `name` *(string, wymagane)* — pełna nazwa produktu.
+- `tcgplayerId` *(number | null, opcjonalne — zalecane!)* — ID produktu na **TCGplayer**. Umożliwia pobranie grafiki Hi-Res 1000×1000, wycenę z TCGplayer (oraz automatyczny fallback cenowy, gdy `cardmarketId` wynosi `null`, np. dla ekskluzywnych zestawów z USA), a także 100% dopasowanie przy imporcie z Collectr.
+- `cardmarketId` *(number | null, opcjonalne)* — ID produktu na **Cardmarket** (`idProduct`) do codziennej wyceny z Cardmarket S3.
+- `imagePath` *(string, wymagane)* — względna ścieżka do grafiki produktu w archiwum ZIP (`"images/..."`).
 
 ---
 
-## 6. Dobre praktyki
+## 7. Dobre praktyki i wymagania techniczne
 
-1. **Kompresja grafik:** Używaj formatu **WebP** (szerokość ~350–450 px dla kart, jakość 80–85%), aby moduł był lekki i szybki w imporcie.
-2. **Brak polskich znaków w nazwach plików:** Używaj wyłącznie znaków ASCII (`A-Z`, `0-9`, `-`, `_`) w ścieżkach `images/...`.
-3. **Kodowanie:** Wszystkie pliki `.json` muszą być zapisane w **UTF-8** (bez BOM).
-4. **Testowanie:** Zaimportuj gotowy plik `.zip` w *Ustawienia → Dane → przycisk `+`*. W razie błędów składni JSON aplikacja wyświetli szczegółowy komunikat.
+1. **Optymalizacja grafik w ZIP:** Zapisuj miniatury w paczce jako **WebP** (szerokość ok. `360–480 px`, jakość `80–85%`). Dzięki temu cały moduł zajmuje niewiele miejsca i płynnie przewija się w siatce 2×N / 3×N, a pełne `1000×1000 px` użytkownik może dociągnąć na żądanie dla swoich kart dzięki `tcgplayerId`.
+2. **Unikalność ID:** Każde `id` w `set_info.json`, `card_info.json` i `sealed_info.json` musi być unikalne. Jeśli `tcgplayerId` lub `cardmarketId` jest podane, musi być dodatnią liczbą całkowitą (`> 0`) lub `null`.
+3. **Nazwy plików ASCII:** W ścieżkach `images/...` używaj wyłącznie bezpiecznych znaków ASCII (`A-Z`, `a-z`, `0-9`, `_`, `-`, `.`) — bez spacji i znaków diakrytycznych.
+4. **Kodowanie znaków:** Wszystkie pliki JSON zapisuj w kodowaniu **UTF-8 bez BOM**.
 """.trimIndent()
 

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -583,6 +584,16 @@ private fun SetsOverviewBody(
                                             onSelectSort(sortOption)
                                             setSortMenuExpanded = false
                                         },
+                                        trailingIcon = if (isSelected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = TextPrimary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        } else null,
                                         modifier = Modifier.testTag("sets_list_sort_option_${sortOption.name.lowercase()}")
                                     )
                                     if (idx < SetListSort.entries.lastIndex) VaultMenuDivider()
@@ -853,7 +864,17 @@ private fun SetsOverviewBody(
                                                         onClick = {
                                                             cardSearchSortExpanded = false
                                                             onSelectCardSearchSort(option)
-                                                        }
+                                                        },
+                                                        trailingIcon = if (isSelected) {
+                                                            {
+                                                                Icon(
+                                                                    imageVector = Icons.Filled.Check,
+                                                                    contentDescription = null,
+                                                                    tint = TextPrimary,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        } else null
                                                     )
                                                     if (idx < CardSearchSort.entries.lastIndex) VaultMenuDivider()
                                                 }
@@ -869,6 +890,8 @@ private fun SetsOverviewBody(
                             SearchCardResultRow(
                                 card = card,
                                 eurPlnRate = state.eurPlnRate,
+                                usdPlnRate = state.usdPlnRate,
+                                priceSource = state.priceSource,
                                 priceType = state.priceType,
                                 priceTrend = state.priceTrends[com.example.domain.model.ItemPriceTrend.key("card", card.cardId)],
                                 showLanguageBadge = state.availableLanguages.size > 1,
@@ -909,6 +932,8 @@ private fun SetsOverviewBody(
                                 sealed = sealed,
                                 ownedQuantity = ownedQty,
                                 eurPlnRate = state.eurPlnRate,
+                                usdPlnRate = state.usdPlnRate,
+                                priceSource = state.priceSource,
                                 priceType = state.priceType,
                                 priceTrend = state.priceTrends[com.example.domain.model.ItemPriceTrend.key("sealed", sealed.sealedId)],
                                 showLanguageBadge = state.availableLanguages.size > 1,
@@ -990,6 +1015,8 @@ private fun SetsOverviewBody(
 private fun SearchCardResultRow(
     card: CardCatalogEntity,
     eurPlnRate: Double,
+    usdPlnRate: Double = 4.10,
+    priceSource: com.example.domain.model.MarketPriceSource = com.example.domain.model.MarketPriceSource.CARDMARKET,
     priceType: CardmarketPriceType,
     priceTrend: com.example.domain.model.ItemPriceTrend? = null,
     showLanguageBadge: Boolean,
@@ -998,7 +1025,9 @@ private fun SearchCardResultRow(
     val pricePln = card.effectiveUnitPricePln(
         variant = CardVariant.NORMAL,
         eurPlnRate = eurPlnRate,
-        priceType = priceType
+        priceType = priceType,
+        usdPlnRate = usdPlnRate,
+        priceSource = priceSource
     )
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1330,6 +1359,16 @@ private fun SetDetailBody(
                                                     onSelectSort(sortOption)
                                                     sortMenuExpanded = false
                                                 },
+                                                trailingIcon = if (isSelected) {
+                                                    {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Check,
+                                                            contentDescription = null,
+                                                            tint = TextPrimary,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                } else null,
                                                 modifier = Modifier.testTag("set_cards_sort_option_${sortOption.name.lowercase()}")
                                             )
                                             if (idx < SetCardsSort.entries.lastIndex) VaultMenuDivider()
@@ -1427,6 +1466,16 @@ private fun SetDetailBody(
                                                     onSelectSealedSort(sortOption)
                                                     sealedSortExpanded = false
                                                 },
+                                                trailingIcon = if (isSelected) {
+                                                    {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Check,
+                                                            contentDescription = null,
+                                                            tint = TextPrimary,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                } else null,
                                                 modifier = Modifier.testTag("set_sealed_sort_option_${sortOption.name.lowercase()}")
                                             )
                                             if (idx < SetSealedSort.entries.lastIndex) VaultMenuDivider()
@@ -1633,6 +1682,8 @@ private fun SetDetailBody(
                                 SetChecklistCardItem(
                                     item = item,
                                     eurPlnRate = state.eurPlnRate,
+                                    usdPlnRate = state.usdPlnRate,
+                                    priceSource = state.priceSource,
                                     priceType = state.priceType,
                                     priceTrend = state.priceTrends[com.example.domain.model.ItemPriceTrend.key("card", item.card.cardId)],
                                     onClick = { onCardClick(item.card) }
@@ -1701,6 +1752,8 @@ private fun SetDetailBody(
                                     sealed = sealed,
                                     ownedQuantity = ownedQty,
                                     eurPlnRate = state.eurPlnRate,
+                                    usdPlnRate = state.usdPlnRate,
+                                    priceSource = state.priceSource,
                                     priceType = state.priceType,
                                     priceTrend = state.priceTrends[com.example.domain.model.ItemPriceTrend.key("sealed", sealed.sealedId)],
                                     onClick = { onSealedClick(sealed) }
@@ -1740,13 +1793,20 @@ private fun SearchSealedResultRow(
     sealed: SealedProductEntity,
     ownedQuantity: Int,
     eurPlnRate: Double,
+    usdPlnRate: Double = 4.10,
+    priceSource: com.example.domain.model.MarketPriceSource = com.example.domain.model.MarketPriceSource.CARDMARKET,
     priceType: CardmarketPriceType,
     priceTrend: com.example.domain.model.ItemPriceTrend? = null,
     showLanguageBadge: Boolean,
     onRowClick: () -> Unit
 ) {
     val isOwned = ownedQuantity > 0
-    val pricePln = sealed.effectiveUnitPricePln(eurPlnRate = eurPlnRate, priceType = priceType)
+    val pricePln = sealed.effectiveUnitPricePln(
+        eurPlnRate = eurPlnRate,
+        priceType = priceType,
+        usdPlnRate = usdPlnRate,
+        priceSource = priceSource
+    )
     val borderColor = if (isOwned) ProfitEmerald.copy(alpha = 0.45f) else VaultBorderSubtle
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1855,13 +1915,15 @@ private fun SetSealedGridItem(
     sealed: SealedProductEntity,
     ownedQuantity: Int = 0,
     eurPlnRate: Double = 4.30,
+    usdPlnRate: Double = 4.10,
+    priceSource: com.example.domain.model.MarketPriceSource = com.example.domain.model.MarketPriceSource.CARDMARKET,
     priceType: CardmarketPriceType = CardmarketPriceType.AVG,
     priceTrend: com.example.domain.model.ItemPriceTrend? = null,
     onClick: () -> Unit
 ) {
     val isOwned = ownedQuantity > 0
     val borderColor = if (isOwned) ProfitEmerald.copy(alpha = 0.50f) else VaultBorderSubtle
-    val pricePln = sealed.effectiveUnitPricePln(eurPlnRate, priceType)
+    val pricePln = sealed.effectiveUnitPricePln(eurPlnRate, priceType, usdPlnRate, priceSource)
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -1947,6 +2009,8 @@ private fun SetSealedGridItem(
 private fun SetChecklistCardItem(
     item: SetCardChecklistItem,
     eurPlnRate: Double = 4.30,
+    usdPlnRate: Double = 4.10,
+    priceSource: com.example.domain.model.MarketPriceSource = com.example.domain.model.MarketPriceSource.CARDMARKET,
     priceType: CardmarketPriceType = CardmarketPriceType.AVG,
     priceTrend: com.example.domain.model.ItemPriceTrend? = null,
     onClick: () -> Unit
@@ -1959,7 +2023,9 @@ private fun SetChecklistCardItem(
         variant = CardVariant.NORMAL,
         eurPlnRate = eurPlnRate,
         siblingVariants = item.variantCards,
-        priceType = priceType
+        priceType = priceType,
+        usdPlnRate = usdPlnRate,
+        priceSource = priceSource
     ).first
 
     Surface(

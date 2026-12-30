@@ -196,7 +196,12 @@ object ModuleInstallQueueManager {
                             progress = importProgress,
                             statusText = importMsg
                         )
-                        val importResult = repository.importModuleZip(appCtx, Uri.fromFile(zipFile), sha256 = part.sha256)
+                        val importResult = repository.importModuleZip(
+                            context = appCtx,
+                            uri = Uri.fromFile(zipFile),
+                            sha256 = part.sha256,
+                            syncPricesAfter = false
+                        )
                         if (importResult.isFailure) {
                             failedError = importResult.exceptionOrNull()?.localizedMessage
                                 ?: "Błąd importu ${part.file}"
@@ -221,6 +226,11 @@ object ModuleInstallQueueManager {
                         lastEventMessage = "Błąd instalacji ${era.name}: $failedError"
                     )
                 } else {
+                    _state.value = _state.value.copy(
+                        progress = 0.99f,
+                        statusText = "Aktualizowanie cen…"
+                    )
+                    repository.syncCollectionPricesAndRecordSnapshot(forceAll = true)
                     _state.value = _state.value.copy(
                         lastEventMessage = "Zainstalowano erę ${era.name} ($installedCount/${pendingParts.size} części)."
                     )

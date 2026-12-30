@@ -110,7 +110,9 @@ interface CardCatalogDao {
                    ELSE cardId
                END) AS totalCount
         FROM cards_catalog
-        WHERE :hideUnmapped = 0 OR (cardmarketProductId IS NOT NULL AND cardmarketProductId > 0)
+        WHERE :hideUnmapped = 0
+           OR (cardmarketProductId IS NOT NULL AND cardmarketProductId > 0)
+           OR (tcgplayerProductId IS NOT NULL AND tcgplayerProductId > 0)
         GROUP BY setId
         """
     )
@@ -196,6 +198,44 @@ interface CardCatalogDao {
     @Query("UPDATE cards_catalog SET manualPricePln = :manualPricePln WHERE cardId = :cardId")
     suspend fun updateManualPricePln(cardId: String, manualPricePln: Double?)
 
+    @Query("UPDATE cards_catalog SET preferredPriceSource = :preferredSource WHERE cardId = :cardId")
+    suspend fun updatePreferredPriceSource(cardId: String, preferredSource: String?)
+
+    @Query("SELECT DISTINCT tcgplayerProductId FROM cards_catalog WHERE tcgplayerProductId IS NOT NULL AND tcgplayerProductId > 0")
+    suspend fun getAllTcgplayerProductIdsOnce(): List<Long>
+
+    @Query("SELECT * FROM cards_catalog WHERE tcgplayerProductId = :tcgplayerId")
+    suspend fun getCardsByTcgplayerIdOnce(tcgplayerId: Long): List<CardCatalogEntity>
+
+    @Query(
+        """
+        SELECT DISTINCT tcgplayerProductId FROM cards_catalog
+        WHERE tcgplayerProductId IS NOT NULL AND tcgplayerProductId > 0
+          AND (cardmarketProductId IS NULL OR cardmarketProductId <= 0)
+        """
+    )
+    suspend fun getUnmappedCmCardTcgplayerIdsOnce(): List<Long>
+
+    @Query(
+        """
+        UPDATE cards_catalog
+        SET tcgMarketUsd = COALESCE(:marketUsd, tcgMarketUsd),
+            tcgLowUsd = COALESCE(:lowUsd, tcgLowUsd),
+            tcgMarketHoloUsd = COALESCE(:marketHoloUsd, tcgMarketHoloUsd),
+            tcgLowHoloUsd = COALESCE(:lowHoloUsd, tcgLowHoloUsd),
+            priceUpdatedAt = CASE WHEN :priceUpdatedAt > priceUpdatedAt THEN :priceUpdatedAt ELSE priceUpdatedAt END
+        WHERE tcgplayerProductId = :tcgplayerId
+        """
+    )
+    suspend fun updateCardTcgPricingByTcgplayerId(
+        tcgplayerId: Long,
+        marketUsd: Double?,
+        lowUsd: Double?,
+        marketHoloUsd: Double?,
+        lowHoloUsd: Double?,
+        priceUpdatedAt: Long
+    )
+
     @Query(
         """
         DELETE FROM cards_catalog
@@ -223,6 +263,8 @@ interface CardCatalogDao {
         WHERE trendEur IS NOT NULL OR trendHoloEur IS NOT NULL
            OR avg7Eur IS NOT NULL OR avgHoloEur IS NOT NULL
            OR lowEur IS NOT NULL OR lowHoloEur IS NOT NULL
+           OR tcgMarketUsd IS NOT NULL OR tcgLowUsd IS NOT NULL
+           OR tcgMarketHoloUsd IS NOT NULL OR tcgLowHoloUsd IS NOT NULL
            OR manualPricePln IS NOT NULL
         """
     )
@@ -317,7 +359,9 @@ interface CollectionDao {
                COALESCE(SUM(ci.quantity), 0) AS totalCopies
         FROM collection_items ci
         INNER JOIN cards_catalog c ON c.cardId = ci.cardId
-        WHERE :hideUnmapped = 0 OR (c.cardmarketProductId IS NOT NULL AND c.cardmarketProductId > 0)
+        WHERE :hideUnmapped = 0
+           OR (c.cardmarketProductId IS NOT NULL AND c.cardmarketProductId > 0)
+           OR (c.tcgplayerProductId IS NOT NULL AND c.tcgplayerProductId > 0)
         GROUP BY c.setId
         """
     )
@@ -462,6 +506,40 @@ interface SealedProductDao {
     @Query("UPDATE sealed_products SET manualPricePln = :manualPricePln WHERE sealedId = :sealedId")
     suspend fun updateManualPricePln(sealedId: String, manualPricePln: Double?)
 
+    @Query("UPDATE sealed_products SET preferredPriceSource = :preferredSource WHERE sealedId = :sealedId")
+    suspend fun updatePreferredPriceSource(sealedId: String, preferredSource: String?)
+
+    @Query("SELECT DISTINCT tcgplayerProductId FROM sealed_products WHERE tcgplayerProductId IS NOT NULL AND tcgplayerProductId > 0")
+    suspend fun getAllSealedTcgplayerProductIdsOnce(): List<Long>
+
+    @Query("SELECT * FROM sealed_products WHERE tcgplayerProductId = :tcgplayerId")
+    suspend fun getSealedByTcgplayerIdOnce(tcgplayerId: Long): List<SealedProductEntity>
+
+    @Query(
+        """
+        SELECT DISTINCT tcgplayerProductId FROM sealed_products
+        WHERE tcgplayerProductId IS NOT NULL AND tcgplayerProductId > 0
+          AND (cardmarketProductId IS NULL OR cardmarketProductId <= 0)
+        """
+    )
+    suspend fun getUnmappedCmSealedTcgplayerIdsOnce(): List<Long>
+
+    @Query(
+        """
+        UPDATE sealed_products
+        SET tcgMarketUsd = COALESCE(:marketUsd, tcgMarketUsd),
+            tcgLowUsd = COALESCE(:lowUsd, tcgLowUsd),
+            priceUpdatedAt = CASE WHEN :priceUpdatedAt > priceUpdatedAt THEN :priceUpdatedAt ELSE priceUpdatedAt END
+        WHERE tcgplayerProductId = :tcgplayerId
+        """
+    )
+    suspend fun updateSealedTcgPricingByTcgplayerId(
+        tcgplayerId: Long,
+        marketUsd: Double?,
+        lowUsd: Double?,
+        priceUpdatedAt: Long
+    )
+
     @Query(
         """
         DELETE FROM sealed_products
@@ -493,7 +571,9 @@ interface SealedProductDao {
         """
         SELECT * FROM sealed_products
         WHERE trendEur IS NOT NULL OR avg7Eur IS NOT NULL
-           OR lowEur IS NOT NULL OR manualPricePln IS NOT NULL
+           OR lowEur IS NOT NULL
+           OR tcgMarketUsd IS NOT NULL OR tcgLowUsd IS NOT NULL
+           OR manualPricePln IS NOT NULL
         """
     )
     suspend fun getAllPricedSealedOnce(): List<SealedProductEntity>

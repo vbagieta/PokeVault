@@ -99,6 +99,7 @@ data class VaultPrefsSnapshot(
     val databaseCardsCount: Int = 0,
     val databaseSealedCount: Int = 0,
     val eurPlnRate: Double = 4.30,
+    val usdPlnRate: Double = 4.10,
     val lastPriceSyncAtMillis: Long = 0L,
     val lastPriceGuideTag: String = "",
     val lastPriceGuideUpdatedAtMillis: Long = 0L,
@@ -122,6 +123,7 @@ data class VaultPrefsSnapshot(
     val priceUpdateNotificationEnabled: Boolean = false,
     val customSets: List<CustomSetEntry> = emptyList(),
     val priceMetricMode: String = "AVG",
+    val priceSourceMode: String = "CARDMARKET",
     val installedModules: List<InstalledModuleMeta> = emptyList(),
     val developerModeEnabled: Boolean = false
 ) {
@@ -197,6 +199,11 @@ class VaultPreferences(private val context: Context) {
             "eur_pln_rate",
             4.30,
             "Zapisany kurs przeliczeniowy EUR → PLN używany do wyceny."
+        )
+        val USD_PLN_RATE = regDouble(
+            "usd_pln_rate",
+            4.10,
+            "Zapisany kurs przeliczeniowy USD → PLN używany do wyceny TCGplayer."
         )
         val LAST_PRICE_SYNC_AT_MILLIS = regLong(
             "last_price_sync_at_millis",
@@ -312,6 +319,11 @@ class VaultPreferences(private val context: Context) {
             "price_metric_mode",
             "AVG",
             "Wybrana metryka wyceny Cardmarket (AVG lub LOW)."
+        )
+        val PRICE_SOURCE_MODE = regString(
+            "price_source_mode",
+            "CARDMARKET",
+            "Wybrane źródło cen rynkowych (CARDMARKET lub TCGPLAYER)."
         )
         val INSTALLED_MODULES = regString(
             "installed_modules",
@@ -592,6 +604,7 @@ class VaultPreferences(private val context: Context) {
             databaseCardsCount = prefs[Keys.DATABASE_CARDS_COUNT] ?: 0,
             databaseSealedCount = prefs[Keys.DATABASE_SEALED_COUNT] ?: 0,
             eurPlnRate = prefs[Keys.EUR_PLN_RATE] ?: 4.30,
+            usdPlnRate = prefs[Keys.USD_PLN_RATE] ?: 4.10,
             lastPriceSyncAtMillis = prefs[Keys.LAST_PRICE_SYNC_AT_MILLIS] ?: 0L,
             lastPriceGuideTag = prefs[Keys.LAST_PRICE_GUIDE_TAG].orEmpty(),
             lastPriceGuideUpdatedAtMillis = prefs[Keys.LAST_PRICE_GUIDE_UPDATED_AT_MILLIS] ?: 0L,
@@ -616,6 +629,9 @@ class VaultPreferences(private val context: Context) {
             customSets = parseCustomSets(prefs[Keys.CUSTOM_SETS]),
             priceMetricMode = (prefs[Keys.PRICE_METRIC_MODE] ?: "AVG").let {
                 if (it.equals("TREND", ignoreCase = true) || it.isBlank()) "AVG" else it
+            },
+            priceSourceMode = (prefs[Keys.PRICE_SOURCE_MODE] ?: "CARDMARKET").let {
+                if (it.equals("TCGPLAYER", ignoreCase = true)) "TCGPLAYER" else "CARDMARKET"
             },
             installedModules = parseInstalledModules(prefs[Keys.INSTALLED_MODULES]),
             developerModeEnabled = prefs[Keys.DEVELOPER_MODE_ENABLED] ?: false
@@ -681,11 +697,15 @@ class VaultPreferences(private val context: Context) {
         syncedAtMillis: Long,
         snapshotDateKey: String? = null,
         priceGuideTag: String? = null,
-        priceGuideUpdatedAtMillis: Long? = null
+        priceGuideUpdatedAtMillis: Long? = null,
+        usdPlnRate: Double? = null
     ) {
         context.vaultDataStore.edit { prefs ->
             if (eurPlnRate in 2.5..8.0) {
                 prefs[Keys.EUR_PLN_RATE] = eurPlnRate
+            }
+            if (usdPlnRate != null && usdPlnRate in 2.0..8.0) {
+                prefs[Keys.USD_PLN_RATE] = usdPlnRate
             }
             if (syncedAtMillis > 0L) {
                 prefs[Keys.LAST_PRICE_SYNC_AT_MILLIS] = syncedAtMillis
@@ -867,6 +887,13 @@ class VaultPreferences(private val context: Context) {
             prefs[Keys.PRICE_METRIC_MODE] = modeName.trim().let {
                 if (it.isEmpty() || it.equals("TREND", ignoreCase = true)) "AVG" else it
             }
+        }
+    }
+
+    suspend fun setPriceSourceMode(sourceName: String) {
+        context.vaultDataStore.edit { prefs ->
+            prefs[Keys.PRICE_SOURCE_MODE] =
+                if (sourceName.trim().equals("TCGPLAYER", ignoreCase = true)) "TCGPLAYER" else "CARDMARKET"
         }
     }
 

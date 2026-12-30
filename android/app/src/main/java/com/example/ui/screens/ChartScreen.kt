@@ -74,6 +74,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -117,6 +118,8 @@ private val AppleSegmentedThumbColor = Color(0xFF2C2C2E)
 fun ChartScreen(
     viewModel: ChartViewModel,
     onNavigateToSettings: () -> Unit,
+    onOpenCard: (String) -> Unit = {},
+    onOpenSealed: (String) -> Unit = {},
     onScrollCollapsedChanged: (Boolean) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -270,8 +273,115 @@ fun ChartScreen(
                     )
                 }
             }
+
+            if (state.topExpensiveItems.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Najdroższe w kolekcji",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = TextPrimary,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    state.topExpensiveItems.chunked(2).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowItems.forEach { topItem ->
+                                TopExpensiveCollectionTile(
+                                    item = topItem,
+                                    onClick = {
+                                        when {
+                                            topItem.card != null -> onOpenCard(topItem.card.cardId)
+                                            topItem.sealed != null -> onOpenSealed(topItem.sealed.sealedId)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (rowItems.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
+    }
+}
+
+@Composable
+private fun TopExpensiveCollectionTile(
+    item: TopValuedCollectionItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xFF141414),
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag("chart_top_item_${item.key}")
+    ) {
+        Column(
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            when {
+                item.card != null -> {
+                    com.example.ui.components.CardArtwork(
+                        card = item.card,
+                        highRes = false,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                item.sealed != null -> {
+                    com.example.ui.components.SealedArtwork(
+                        sealed = item.sealed,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+            Text(
+                text = item.name,
+                style = MaterialTheme.typography.labelMedium,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = Formatters.formatPln(item.pricePln),
+                    style = TabularNumberStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                    color = ProfitEmerald,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                val trendDisplay = item.priceTrend?.let { com.example.ui.components.formatTrendSuffix(it) }
+                if (trendDisplay != null) {
+                    val (trendText, trendColor) = trendDisplay
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = trendText,
+                        style = TabularNumberStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = trendColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
     }
 }
 

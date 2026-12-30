@@ -516,6 +516,24 @@ object VaultIcons {
         }
     }
 
+    val Sparkle: ImageVector by lazy {
+        materialPathIcon("Sparkle") {
+            // Gemini / Galaxy AI style 4-point star + small secondary twinkle
+            moveTo(11f, 2f)
+            curveTo(11f, 7.2f, 13.8f, 10f, 19f, 10f)
+            curveTo(13.8f, 10f, 11f, 12.8f, 11f, 18f)
+            curveTo(11f, 12.8f, 8.2f, 10f, 3f, 10f)
+            curveTo(8.2f, 10f, 11f, 7.2f, 11f, 2f)
+            close()
+            moveTo(18.5f, 14.5f)
+            curveTo(18.5f, 16.5f, 19.6f, 17.6f, 21.6f, 17.6f)
+            curveTo(19.6f, 17.6f, 18.5f, 18.7f, 18.5f, 20.7f)
+            curveTo(18.5f, 18.7f, 17.4f, 17.6f, 15.4f, 17.6f)
+            curveTo(17.4f, 17.6f, 18.5f, 16.5f, 18.5f, 14.5f)
+            close()
+        }
+    }
+
     private fun materialPathIcon(
         name: String,
         block: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit

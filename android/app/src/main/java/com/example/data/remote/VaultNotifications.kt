@@ -29,6 +29,8 @@ object VaultNotifications {
     const val NOTIF_ID_SYNC_ERROR = 5104
     const val NOTIF_ID_APP_UPDATE = 5105
     const val NOTIF_ID_TEST_ERROR = 5107
+    const val NOTIF_ID_COLLECTR_PROGRESS = 5108
+    const val NOTIF_ID_COLLECTR_REPORT = 5109
 
     fun hasPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
@@ -254,5 +256,91 @@ object VaultNotifications {
         runCatching {
             NotificationManagerCompat.from(context).cancel(NOTIF_ID_MODULE_PROGRESS)
         }
+    }
+
+    fun postCollectrProgressSilent(
+        context: Context,
+        statusText: String
+    ) {
+        if (!hasPermission(context)) return
+        ensureChannel(
+            context = context,
+            id = CHANNEL_PRICE_SILENT,
+            name = "Aktualizowanie kolekcji",
+            description = "Ciche powiadomienia o nowych cenach kolekcji pobranych z Cardmarket S3.",
+            importance = NotificationManager.IMPORTANCE_LOW
+        ) ?: return
+        val notification = NotificationCompat.Builder(context, CHANNEL_PRICE_SILENT)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Import kolekcji z Collectr")
+            .setContentText(statusText)
+            .setProgress(0, 0, true)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        runCatching {
+            NotificationManagerCompat.from(context).notify(NOTIF_ID_COLLECTR_PROGRESS, notification)
+        }
+    }
+
+    fun cancelCollectrProgress(context: Context) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(NOTIF_ID_COLLECTR_PROGRESS)
+        }
+    }
+
+    fun postCollectrUnimportedReport(
+        context: Context,
+        importedCount: Int,
+        alreadyPresentCount: Int,
+        skippedLines: List<String>
+    ) {
+        if (!hasPermission(context)) return
+        if (skippedLines.isEmpty()) {
+            ensureChannel(
+                context = context,
+                id = CHANNEL_PRICE_SILENT,
+                name = "Aktualizowanie kolekcji",
+                description = "Ciche powiadomienia o nowych cenach kolekcji pobranych z Cardmarket S3.",
+                importance = NotificationManager.IMPORTANCE_LOW
+            ) ?: return
+            val summary = buildString {
+                append("Zaimportowano 100% pozycji ($importedCount)")
+                if (alreadyPresentCount > 0) append(" • już w kolekcji: $alreadyPresentCount")
+            }
+            val notification = NotificationCompat.Builder(context, CHANNEL_PRICE_SILENT)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("Zakończono import z Collectr")
+                .setContentText(summary)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setAutoCancel(true)
+                .build()
+            runCatching {
+                NotificationManagerCompat.from(context).notify(NOTIF_ID_COLLECTR_REPORT, notification)
+            }
+            return
+        }
+
+        val maxShown = 14
+        val preview = skippedLines.take(maxShown).joinToString("\n") { "• $it" }
+        val overflow = skippedLines.size - maxShown
+        val fullBody = buildString {
+            append("Zaimportowano: $importedCount")
+            if (alreadyPresentCount > 0) append(" (już było: $alreadyPresentCount)")
+            append(" • Pominięto: ${skippedLines.size}\n")
+            append(preview)
+            if (overflow > 0) {
+                append("\n…oraz $overflow kolejnych pozycji.")
+            }
+        }
+        postError(
+            context = context,
+            title = "Collectr: nie zaimportowano ${skippedLines.size} pozycji",
+            message = fullBody,
+            notificationId = NOTIF_ID_COLLECTR_REPORT
+        )
     }
 }

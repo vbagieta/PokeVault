@@ -96,10 +96,12 @@ object CardSortUtils {
         eurPlnRate: Double,
         aSiblings: List<CardCatalogEntity> = emptyList(),
         bSiblings: List<CardCatalogEntity> = emptyList(),
-        priceType: CardmarketPriceType = CardmarketPriceType.AVG
+        priceType: CardmarketPriceType = CardmarketPriceType.AVG,
+        usdPlnRate: Double = 4.10,
+        priceSource: com.example.domain.model.MarketPriceSource = com.example.domain.model.MarketPriceSource.CARDMARKET
     ): Int {
-        val pa = a.effectiveUnitPricePlnWithFallback(CardVariant.NORMAL, eurPlnRate, aSiblings, priceType).first?.takeIf { it > 0.0 }
-        val pb = b.effectiveUnitPricePlnWithFallback(CardVariant.NORMAL, eurPlnRate, bSiblings, priceType).first?.takeIf { it > 0.0 }
+        val pa = a.effectiveUnitPricePlnWithFallback(CardVariant.NORMAL, eurPlnRate, aSiblings, priceType, usdPlnRate, priceSource).first?.takeIf { it > 0.0 }
+        val pb = b.effectiveUnitPricePlnWithFallback(CardVariant.NORMAL, eurPlnRate, bSiblings, priceType, usdPlnRate, priceSource).first?.takeIf { it > 0.0 }
         if (pa == null && pb == null) return compareByNumber(a, b)
         if (pa == null) return 1
         if (pb == null) return -1
@@ -113,10 +115,12 @@ object CardSortUtils {
         eurPlnRate: Double,
         aSiblings: List<CardCatalogEntity> = emptyList(),
         bSiblings: List<CardCatalogEntity> = emptyList(),
-        priceType: CardmarketPriceType = CardmarketPriceType.AVG
+        priceType: CardmarketPriceType = CardmarketPriceType.AVG,
+        usdPlnRate: Double = 4.10,
+        priceSource: com.example.domain.model.MarketPriceSource = com.example.domain.model.MarketPriceSource.CARDMARKET
     ): Int {
-        val pa = a.effectiveUnitPricePlnWithFallback(CardVariant.NORMAL, eurPlnRate, aSiblings, priceType).first?.takeIf { it > 0.0 }
-        val pb = b.effectiveUnitPricePlnWithFallback(CardVariant.NORMAL, eurPlnRate, bSiblings, priceType).first?.takeIf { it > 0.0 }
+        val pa = a.effectiveUnitPricePlnWithFallback(CardVariant.NORMAL, eurPlnRate, aSiblings, priceType, usdPlnRate, priceSource).first?.takeIf { it > 0.0 }
+        val pb = b.effectiveUnitPricePlnWithFallback(CardVariant.NORMAL, eurPlnRate, bSiblings, priceType, usdPlnRate, priceSource).first?.takeIf { it > 0.0 }
         if (pa == null && pb == null) return compareByNumber(a, b)
         if (pa == null) return 1
         if (pb == null) return -1
@@ -124,31 +128,43 @@ object CardSortUtils {
         return if (cmp != 0) cmp else compareByNumber(a, b)
     }
 
+    private fun normalizedTrendKey(trend: ItemPriceTrend?): Pair<Double, Double> {
+        if (trend == null) return 0.0 to 0.0
+        if (kotlin.math.abs(trend.deltaPln) < 0.005 || kotlin.math.abs(trend.deltaPercent) < 0.05) {
+            return 0.0 to 0.0
+        }
+        return trend.deltaPercent to trend.deltaPln
+    }
+
+    /**
+     * Trend ↑ (Wzrost): highest gain -> lowest gain -> no change (0% / null) -> smallest loss -> largest loss.
+     */
     fun compareByTrendDesc(
         aTrend: ItemPriceTrend?,
         bTrend: ItemPriceTrend?,
         fallback: () -> Int = { 0 }
     ): Int {
-        if (aTrend == null && bTrend == null) return fallback()
-        if (aTrend == null) return 1
-        if (bTrend == null) return -1
-        val cmpPct = bTrend.deltaPercent.compareTo(aTrend.deltaPercent)
+        val (aPct, aPln) = normalizedTrendKey(aTrend)
+        val (bPct, bPln) = normalizedTrendKey(bTrend)
+        val cmpPct = bPct.compareTo(aPct)
         if (cmpPct != 0) return cmpPct
-        val cmpPln = bTrend.deltaPln.compareTo(aTrend.deltaPln)
+        val cmpPln = bPln.compareTo(aPln)
         return if (cmpPln != 0) cmpPln else fallback()
     }
 
+    /**
+     * Trend ↓ (Spadek): largest loss -> smallest loss -> no change (0% / null) -> lowest gain -> highest gain.
+     */
     fun compareByTrendAsc(
         aTrend: ItemPriceTrend?,
         bTrend: ItemPriceTrend?,
         fallback: () -> Int = { 0 }
     ): Int {
-        if (aTrend == null && bTrend == null) return fallback()
-        if (aTrend == null) return 1
-        if (bTrend == null) return -1
-        val cmpPct = aTrend.deltaPercent.compareTo(bTrend.deltaPercent)
+        val (aPct, aPln) = normalizedTrendKey(aTrend)
+        val (bPct, bPln) = normalizedTrendKey(bTrend)
+        val cmpPct = aPct.compareTo(bPct)
         if (cmpPct != 0) return cmpPct
-        val cmpPln = aTrend.deltaPln.compareTo(bTrend.deltaPln)
+        val cmpPln = aPln.compareTo(bPln)
         return if (cmpPln != 0) cmpPln else fallback()
     }
 }
