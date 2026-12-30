@@ -231,7 +231,7 @@ private fun PokeVaultUnlockedContent(
         isBarCollapsed = false
         isFilterRowInteracting = false
         isNavbarDragging = false
-        if (idx == 1) {
+        if (idx == 1 && currentPage == 1) {
             setsResetTrigger++
             setsSearchQuery = ""
         } else if (idx == 0 && currentPage == 0) {
@@ -331,22 +331,9 @@ private fun PokeVaultUnlockedContent(
         if (isSearchOpen) {
             isSearchOpen = false
         }
-        setsSearchQuery = ""
-        setsVm.openSetAndCard(card)
-        activePagerScrollJob?.cancel()
-        activePagerScrollJob = scope.launch {
-            pagerState.animateScrollToPage(
-                page = 1,
-                pageOffsetFraction = 0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 440f
-                )
-            )
-            if (pagerState.currentPage != 1 || abs(pagerState.currentPageOffsetFraction) > 0.0001f) {
-                pagerState.scrollToPage(1, 0f)
-            }
-        }
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        setsVm.openCardDetail(card)
     }
 
     val isInnerOverlayOpen = isCustomItemEditorOpen || (isSetDetailOpen && currentPage == 1) || isSettingsOpen || isScannerOpen || isRemoteErasOpen || isDeveloperStatesOpen
@@ -477,14 +464,10 @@ private fun PokeVaultUnlockedContent(
                     viewModel = chartVm,
                     onNavigateToSettings = openSettings,
                     onOpenCard = { cardId ->
-                        collectionVm.selectTab(com.example.ui.screens.CollectionContentTab.CARDS)
                         collectionVm.selectCard(cardId)
-                        selectTab(0)
                     },
                     onOpenSealed = { sealedId ->
-                        collectionVm.selectTab(com.example.ui.screens.CollectionContentTab.SEALED)
                         collectionVm.selectSealed(sealedId)
-                        selectTab(0)
                     },
                     onScrollCollapsedChanged = { collapsed ->
                         if (pagerState.currentPage == 2) {

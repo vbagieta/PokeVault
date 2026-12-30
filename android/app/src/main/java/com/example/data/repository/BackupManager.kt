@@ -25,10 +25,11 @@ data class BackupCustomSetDto(
 
 @JsonClass(generateAdapter = true)
 data class BackupPayloadDto(
-    val schemaVersion: Int = 6,
+    val schemaVersion: Int = 7,
     val app: String = "PokeVault",
     val exportedAt: Long = System.currentTimeMillis(),
     val eurPlnRate: Double = 4.30,
+    val usdPlnRate: Double = 4.10,
     val items: List<BackupCollectionItemDto> = emptyList(),
     val sealedItems: List<BackupSealedItemDto> = emptyList(),
     val snapshots: List<BackupSnapshotDto> = emptyList(),
@@ -52,14 +53,18 @@ data class BackupCollectionItemDto(
     val hasHolo: Boolean,
     val hasReverse: Boolean,
     val hasFirstEdition: Boolean,
-    val trendEur: Double?,
-    val trendHoloEur: Double?,
+    val trendEur: Double? = null,
+    val trendHoloEur: Double? = null,
     val avg7Eur: Double? = null,
     val avgHoloEur: Double? = null,
     val lowEur: Double? = null,
     val lowHoloEur: Double? = null,
     val manualPricePln: Double? = null,
     val cardmarketProductId: Long? = null,
+    val tcgplayerProductId: Long? = null,
+    val tcgMarketUsd: Double? = null,
+    val tcgMarketHoloUsd: Double? = null,
+    val preferredPriceSource: String? = null,
     val variant: String,
     val condition: String,
     val quantity: Int,
@@ -82,6 +87,9 @@ data class BackupSealedItemDto(
     val lowEur: Double? = null,
     val manualPricePln: Double? = null,
     val cardmarketProductId: Long? = null,
+    val tcgplayerProductId: Long? = null,
+    val tcgMarketUsd: Double? = null,
+    val preferredPriceSource: String? = null,
     val condition: String = "NM",
     val quantity: Int = 1,
     val purchasePricePln: Double = 0.0,
@@ -99,7 +107,8 @@ data class BackupSnapshotDto(
     val totalCardsCount: Int,
     val recordedAt: Long,
     val totalValueLowPln: Double? = null,
-    val totalValueLowEur: Double? = null
+    val totalValueLowEur: Double? = null,
+    val priceSource: String = "CARDMARKET"
 )
 
 @JsonClass(generateAdapter = true)
@@ -120,7 +129,8 @@ data class PriceHistoryItemSnapshotDto(
     val lowHoloPricePln: Double? = null,
     val manualPricePln: Double? = null,
     val eurPlnRate: Double,
-    val recordedAt: Long
+    val recordedAt: Long,
+    val priceSource: String = "CARDMARKET"
 )
 
 @JsonClass(generateAdapter = true)
@@ -299,7 +309,11 @@ fun BackupCollectionItemDto.toCatalogEntity(): CardCatalogEntity = CardCatalogEn
     priceUpdatedAt = System.currentTimeMillis(),
     language = language.ifBlank { "en" },
     apiCardId = apiCardId,
-    cardmarketProductId = cardmarketProductId?.takeIf { it > 0L }
+    cardmarketProductId = cardmarketProductId?.takeIf { it > 0L },
+    tcgplayerProductId = tcgplayerProductId?.takeIf { it > 0L },
+    tcgMarketUsd = tcgMarketUsd?.takeIf { it > 0.0 },
+    tcgMarketHoloUsd = tcgMarketHoloUsd?.takeIf { it > 0.0 },
+    preferredPriceSource = preferredPriceSource
 )
 
 fun BackupCollectionItemDto.toCollectionEntity(): CollectionItemEntity = CollectionItemEntity(
@@ -324,7 +338,10 @@ fun BackupSealedItemDto.toSealedProductEntity(): SealedProductEntity = SealedPro
     trendEur = trendEur,
     avg7Eur = avg7Eur,
     lowEur = lowEur,
-    priceUpdatedAt = System.currentTimeMillis()
+    priceUpdatedAt = System.currentTimeMillis(),
+    tcgplayerProductId = tcgplayerProductId?.takeIf { it > 0L },
+    tcgMarketUsd = tcgMarketUsd?.takeIf { it > 0.0 },
+    preferredPriceSource = preferredPriceSource
 )
 
 fun BackupSealedItemDto.toSealedCollectionEntity(): SealedCollectionItemEntity = SealedCollectionItemEntity(
@@ -344,5 +361,6 @@ fun BackupSnapshotDto.toEntity(): PortfolioSnapshotEntity = PortfolioSnapshotEnt
     totalCardsCount = totalCardsCount,
     recordedAt = recordedAt,
     totalValueLowPln = totalValueLowPln,
-    totalValueLowEur = totalValueLowEur
+    totalValueLowEur = totalValueLowEur,
+    priceSource = priceSource.ifBlank { "CARDMARKET" }
 )

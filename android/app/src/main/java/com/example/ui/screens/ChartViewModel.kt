@@ -183,7 +183,7 @@ class ChartViewModel(
                 )
             }
         }
-        return combined.sortedByDescending { it.pricePln }.take(8)
+        return combined.sortedByDescending { it.pricePln }.take(10)
     }
 
     private fun filterByRange(points: List<ChartPoint>, range: ChartRange): List<ChartPoint> {

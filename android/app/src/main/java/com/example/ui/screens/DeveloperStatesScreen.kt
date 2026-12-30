@@ -194,6 +194,31 @@ fun DeveloperStatesScreen(
         }
     }
 
+    val exportCollectrDiagLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val report = com.example.data.remote.CollectrImportManager.formatLastDiagnosticReportTxt()
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(report.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                android.widget.Toast.makeText(
+                    context,
+                    "Zapisano diagnostykę Collectr (.txt).",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }.onFailure { err ->
+                android.widget.Toast.makeText(
+                    context,
+                    "Błąd zapisu diagnostyki: ${err.localizedMessage ?: "nieznany błąd"}",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
     var editingEntry by remember { mutableStateOf<PersistedStateEntry?>(null) }
     var showResetAllDialog by remember { mutableStateOf(false) }
     var showClearPriceHistoryDialog by remember { mutableStateOf(false) }
@@ -572,6 +597,47 @@ fun DeveloperStatesScreen(
                                             }
                                         }
                                     }
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 48.dp),
+                                    thickness = 0.5.dp,
+                                    color = DevStatesSeparator
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val dateStamp = java.time.LocalDate.now().toString()
+                                            exportCollectrDiagLauncher.launch("pokevault_collectr_diag_$dateStamp.txt")
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = com.example.ui.theme.VaultIcons.Download,
+                                        contentDescription = null,
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Diagnostyka Collectr (.txt)",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = "Eksportuj raport ostatniego importu z Collectr (wykryte, dopasowane, custom).",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = com.example.ui.theme.VaultIcons.Download,
+                                        contentDescription = null,
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                                 HorizontalDivider(
                                     modifier = Modifier.padding(start = 48.dp),

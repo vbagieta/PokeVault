@@ -101,6 +101,7 @@ class SettingsViewModel(
             com.example.data.remote.ModuleInstallQueueManager.state.collect { q ->
                 remoteSliceFlow.value = remoteSliceFlow.value.copy(
                     downloadingEraId = q.activeEraId,
+                    queuedEraIds = q.queuedEraIds,
                     downloadProgress = q.progress,
                     downloadStatusText = q.statusText,
                     error = q.lastError ?: remoteSliceFlow.value.error
@@ -191,7 +192,7 @@ class SettingsViewModel(
             isLoadingRemoteCatalog = remoteSlice.isLoading,
             remoteCatalogError = remoteSlice.error,
             downloadingEraId = remoteSlice.downloadingEraId,
-            queuedEraIds = com.example.data.remote.ModuleInstallQueueManager.state.value.queuedEraIds,
+            queuedEraIds = remoteSlice.queuedEraIds,
             downloadProgress = remoteSlice.downloadProgress,
             downloadStatusText = remoteSlice.downloadStatusText,
             developerModeEnabled = prefs.developerModeEnabled,

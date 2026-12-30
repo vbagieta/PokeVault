@@ -398,8 +398,14 @@ interface SnapshotDao {
     @Query("SELECT * FROM portfolio_snapshots ORDER BY dateKey ASC")
     fun observeAllSnapshots(): Flow<List<PortfolioSnapshotEntity>>
 
+    @Query("SELECT * FROM portfolio_snapshots WHERE priceSource = :priceSource ORDER BY dateKey ASC")
+    fun observeSnapshotsForSource(priceSource: String): Flow<List<PortfolioSnapshotEntity>>
+
     @Query("SELECT * FROM portfolio_snapshots ORDER BY dateKey ASC")
     suspend fun getAllSnapshotsOnce(): List<PortfolioSnapshotEntity>
+
+    @Query("SELECT * FROM portfolio_snapshots WHERE priceSource = :priceSource ORDER BY dateKey ASC")
+    suspend fun getSnapshotsForSourceOnce(priceSource: String): List<PortfolioSnapshotEntity>
 
     @Upsert
     suspend fun upsertSnapshot(snapshot: PortfolioSnapshotEntity)
@@ -425,6 +431,19 @@ interface ItemPriceSnapshotDao {
     )
     fun observePriceHistory(itemType: String, itemId: String): Flow<List<ItemPriceSnapshotEntity>>
 
+    @Query(
+        """
+        SELECT * FROM item_price_snapshots
+        WHERE itemType = :itemType AND itemId = :itemId AND priceSource = :priceSource
+        ORDER BY dateKey ASC
+        """
+    )
+    fun observePriceHistoryForSource(
+        itemType: String,
+        itemId: String,
+        priceSource: String
+    ): Flow<List<ItemPriceSnapshotEntity>>
+
     @Query("SELECT COUNT(*) || ':' || COALESCE(MAX(recordedAt), 0) FROM item_price_snapshots")
     fun observeSnapshotSignature(): Flow<String>
 
@@ -433,14 +452,26 @@ interface ItemPriceSnapshotDao {
 
     @Query(
         """
+        SELECT DISTINCT dateKey FROM item_price_snapshots
+        WHERE itemType = :itemType AND itemId IN (:itemIds) AND priceSource = :priceSource
+        """
+    )
+    suspend fun getExistingDatesForItemsOnce(
+        itemType: String,
+        itemIds: List<String>,
+        priceSource: String = "CARDMARKET"
+    ): List<String>
+
+    @Query(
+        """
         SELECT s.* FROM item_price_snapshots s
         INNER JOIN (
-            SELECT itemType, itemId, MIN(dateKey) AS minDate, MAX(dateKey) AS maxDate
+            SELECT itemType, itemId, priceSource, MIN(dateKey) AS minDate, MAX(dateKey) AS maxDate
             FROM item_price_snapshots
             WHERE dateKey >= :cutoffDateKey
-            GROUP BY itemType, itemId
+            GROUP BY itemType, itemId, priceSource
             HAVING minDate < maxDate
-        ) b ON s.itemType = b.itemType AND s.itemId = b.itemId
+        ) b ON s.itemType = b.itemType AND s.itemId = b.itemId AND s.priceSource = b.priceSource
            AND (s.dateKey = b.minDate OR s.dateKey = b.maxDate)
         ORDER BY s.dateKey DESC
         """

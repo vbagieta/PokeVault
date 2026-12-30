@@ -112,6 +112,7 @@ fun ItemPriceHistoryDropdown(
     manualPricePln: Double? = null,
     priceType: CardmarketPriceType = CardmarketPriceType.AVG,
     eurPlnRate: Double,
+    priceSource: String = "CARDMARKET",
     rememberExpandedKey: Any = itemId,
     modifier: Modifier = Modifier
 ) {
@@ -135,7 +136,7 @@ fun ItemPriceHistoryDropdown(
     }
 
     // Ensure opening a card/product with known price(s) updates today's snapshot without wiping Holo columns
-    LaunchedEffect(itemType, itemId, cleanAvg, cleanLow, cleanAvgHolo, cleanLowHolo, cleanManual, eurPlnRate) {
+    LaunchedEffect(itemType, itemId, priceSource, cleanAvg, cleanLow, cleanAvgHolo, cleanLowHolo, cleanManual, eurPlnRate) {
         val effective = cleanManual ?: cleanAvg ?: cleanLow ?: cleanAvgHolo ?: cleanLowHolo
         if (effective != null && effective > 0.0) {
             repository.recordItemPriceSnapshot(
@@ -147,13 +148,14 @@ fun ItemPriceHistoryDropdown(
                 lowPricePln = cleanLow,
                 avgHoloPricePln = cleanAvgHolo,
                 lowHoloPricePln = cleanLowHolo,
-                manualPricePln = cleanManual
+                manualPricePln = cleanManual,
+                priceSource = priceSource
             )
         }
     }
 
-    val realSnapshots by remember(repository, itemType, itemId) {
-        repository.observeItemPriceHistory(itemType, itemId)
+    val realSnapshots by remember(repository, itemType, itemId, priceSource) {
+        repository.observeItemPriceHistory(itemType, itemId, priceSource)
     }.collectAsState(initial = emptyList())
     val demoModeEnabled by remember(repository) {
         repository.observeDemoModeEnabled()

@@ -344,10 +344,100 @@ fun CardArtwork(
     }
 }
 
+private val sealedPlateColorCache = android.util.LruCache<String, Int>(120)
+private const val SEALED_PLATE_DEFAULT_WHITE = 0
+private const val SEALED_PLATE_TRANSPARENT = 1
+
+private fun detectSealedPlateColor(cacheKey: String, drawable: android.graphics.drawable.Drawable): Color? {
+    val cached = sealedPlateColorCache.get(cacheKey)
+    if (cached != null) {
+        return when (cached) {
+            SEALED_PLATE_DEFAULT_WHITE -> null
+            SEALED_PLATE_TRANSPARENT -> Color.Transparent
+            else -> Color(cached)
+        }
+    }
+    val detected = runCatching {
+        val sz = 16
+        val bmp = android.graphics.Bitmap.createBitmap(sz, sz, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = android.graphics.Canvas(bmp)
+            if (drawable is android.graphics.drawable.BitmapDrawable &&
+                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                drawable.bitmap?.config == android.graphics.Bitmap.Config.HARDWARE
+            ) {
+                val soft = drawable.bitmap.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                if (soft != null) {
+                    canvas.drawBitmap(soft, null, android.graphics.Rect(0, 0, sz, sz), null)
+                    soft.recycle()
+                }
+            } else {
+                val prev = android.graphics.Rect(drawable.bounds)
+                drawable.setBounds(0, 0, sz, sz)
+                drawable.draw(canvas)
+                drawable.bounds = prev
+            }
+            val pts = arrayOf(
+                0 to 0,
+                sz - 1 to 0,
+                0 to sz - 1,
+                sz - 1 to sz - 1
+            )
+            var opaque = 0
+            var darkCount = 0
+            var rSum = 0
+            var gSum = 0
+            var bSum = 0
+            for ((x, y) in pts) {
+                val px = bmp.getPixel(x, y)
+                if (android.graphics.Color.alpha(px) >= 60) {
+                    opaque++
+                    val r = android.graphics.Color.red(px)
+                    val g = android.graphics.Color.green(px)
+                    val b = android.graphics.Color.blue(px)
+                    val lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+                    if (lum < 0.35) darkCount++
+                    rSum += r
+                    gSum += g
+                    bSum += b
+                }
+            }
+            if (opaque < 2) {
+                SEALED_PLATE_DEFAULT_WHITE
+            } else {
+                val r = rSum / opaque
+                val g = gSum / opaque
+                val b = bSum / opaque
+                val lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+                if (lum < 0.35 || darkCount >= opaque - 1) {
+                    // Snap dark/black backgrounds to pure #000000 instead of tinted muddy brown/gray
+                    if (lum < 0.18) {
+                        android.graphics.Color.BLACK
+                    } else {
+                        android.graphics.Color.rgb(r, g, b)
+                    }
+                } else {
+                    SEALED_PLATE_DEFAULT_WHITE
+                }
+            }
+        } finally {
+            bmp.recycle()
+        }
+    }.getOrDefault(SEALED_PLATE_DEFAULT_WHITE)
+
+    sealedPlateColorCache.put(cacheKey, detected)
+    return when (detected) {
+        SEALED_PLATE_DEFAULT_WHITE -> null
+        SEALED_PLATE_TRANSPARENT -> Color.Transparent
+        else -> Color(detected)
+    }
+}
+
 @Composable
 fun SealedArtwork(
     sealed: SealedProductEntity,
     highRes: Boolean = false,
+    matchImageRatio: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
@@ -356,21 +446,42 @@ fun SealedArtwork(
     val context = LocalContext.current
     val hasImage = url != null
     var imageError by remember(url) { mutableStateOf(false) }
+    var naturalRatio by remember(url) { mutableStateOf<Float?>(null) }
+    var detectedPlateColor by remember(url) {
+        mutableStateOf(
+            url?.let { key ->
+                val c = sealedPlateColorCache.get(key)
+                when (c) {
+                    null, SEALED_PLATE_DEFAULT_WHITE -> null
+                    SEALED_PLATE_TRANSPARENT -> Color.Transparent
+                    else -> Color(c)
+                }
+            }
+        )
+    }
+    val effectiveRatio = if (matchImageRatio && hasImage && !imageError) {
+        naturalRatio?.coerceIn(0.45f, 2.4f) ?: 1f
+    } else {
+        1f
+    }
+    val isLightPlate = detectedPlateColor == null
 
-    // Studio Showcase Plate: white-background sealed product photos blend seamlessly into a
-    // clean rounded alabaster/white pedestal with subtle edge vignette instead of a harsh cutout box.
+    // Studio Showcase Plate: adapts plate background to the photo's detected edge color
+    // (dark/black for dark backgrounds, transparent for PNG cutouts, white for standard cutouts).
     Box(
         modifier = modifier
-            .aspectRatio(1f)
+            .aspectRatio(effectiveRatio)
             .clip(RoundedCornerShape(12.dp))
             .background(
-                if (hasImage && !imageError) {
-                    Brush.verticalGradient(
-                        listOf(Color(0xFFFFFFFF), Color(0xFFF6F7FA))
-                    )
-                } else {
-                    Brush.verticalGradient(
+                when {
+                    !hasImage || imageError -> Brush.verticalGradient(
                         listOf(VaultSurfaceElevated, ObsidianBg)
+                    )
+                    detectedPlateColor != null -> Brush.verticalGradient(
+                        listOf(detectedPlateColor!!, detectedPlateColor!!)
+                    )
+                    else -> Brush.verticalGradient(
+                        listOf(Color(0xFFFFFFFF), Color(0xFFF6F7FA))
                     )
                 }
             ),
@@ -403,12 +514,21 @@ fun SealedArtwork(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(9.dp),
-                onSuccess = { if (imageError) imageError = false },
+                    .padding(if (detectedPlateColor == Color.Transparent) 0.dp else 9.dp),
+                onSuccess = { state ->
+                    if (imageError) imageError = false
+                    val drawable = state.result.drawable
+                    val w = drawable.intrinsicWidth
+                    val h = drawable.intrinsicHeight
+                    if (w > 0 && h > 0) {
+                        naturalRatio = w.toFloat() / h.toFloat()
+                    }
+                    detectedPlateColor = detectSealedPlateColor(url, drawable)
+                },
                 onError = { imageError = true }
             )
-            // Subtle bottom edge vignette so the bright studio plate integrates smoothly with dark UI
-            if (!imageError) {
+            // Subtle bottom edge vignette only on white studio plates
+            if (!imageError && isLightPlate) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

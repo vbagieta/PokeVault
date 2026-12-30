@@ -6,11 +6,14 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +24,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,8 +34,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,11 +87,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
@@ -202,31 +214,32 @@ fun SetCardDetailSheet(
     }
 
     val predictiveBackProgress = remember { Animatable(0f) }
-    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).dp
 
-    ModalBottomSheet(
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = VaultSheetShape,
-        dragHandle = { VaultDragHandle() },
-        tonalElevation = 0.dp,
-        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
-        containerColor = VaultSurfaceElevated,
-        contentColor = TextPrimary,
-        modifier = Modifier.graphicsLayer {
-            translationY = predictiveBackProgress.value * size.height
-        }
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        )
     ) {
+        val dialogWindow = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        LaunchedEffect(dialogWindow) {
+            dialogWindow?.setDimAmount(0f)
+        }
         PredictiveBackHandler { progressFlow ->
             try {
                 progressFlow.collect { backEvent ->
-                    predictiveBackProgress.snapTo(backEvent.progress * 0.55f)
+                    predictiveBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
                 }
-                predictiveBackProgress.animateTo(1f, tween(130))
+                predictiveBackProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                )
                 onDismiss()
             } catch (_: CancellationException) {
-                predictiveBackProgress.animateTo(0f, tween(130))
+                predictiveBackProgress.animateTo(0f, tween(160))
             }
         }
         val sheetBackdrop = rememberLayerBackdrop()
@@ -242,168 +255,262 @@ fun SetCardDetailSheet(
             LocalScreenBackdrop provides sheetBackdropRef
         ) {
             val scrollState = rememberScrollState()
-            val sheetScope = rememberCoroutineScope()
-            var isQuickDismissing by remember { mutableStateOf(false) }
-            val scrollGuard = rememberBottomSheetScrollGuard(
-                scrollState = scrollState,
-                onQuickDismiss = {
-                    if (!isQuickDismissing) {
-                        isQuickDismissing = true
-                        sheetScope.launch {
-                            try {
-                                // Let M3 finish dispatching its synchronous onPostFling settle()
-                                // so it does not cancel sheetState.hide() and pop out abruptly.
-                                androidx.compose.runtime.withFrameNanos { }
-                                sheetState.hide()
-                                onDismiss()
-                            } catch (e: CancellationException) {
-                                isQuickDismissing = false
-                                throw e
-                            }
-                        }
-                    }
-                }
+            val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
+            val activeHiResUri = hiResState.cardFileUris[activeCard.cardId]
+            val isCustomCard = onEditCustom != null || activeCard.cardId.startsWith("custom_")
+            val previewImageUri = activeHiResUri
+                ?: if (isCustomCard) activeCard.imageUrl?.takeIf { it.isNotBlank() } else null
+            val glowSourceUri = activeHiResUri ?: activeCard.imageUrl
+            val extractedCardGlow = rememberArtworkGlowColor(
+                cacheKey = "card_glow_${activeCard.cardId}",
+                imageUri = glowSourceUri
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = maxSheetHeight)
-                    .onGloballyPositioned { sheetLayerCoords = it }
-                    .layerBackdrop(sheetBackdrop)
-                    .background(VaultSurfaceElevated)
-                    .nestedScroll(scrollGuard)
-                    .verticalScroll(scrollState)
-                    .padding(horizontal = 18.dp)
-                    .padding(top = 12.dp)
-                    .navigationBarsPadding()
-                    .padding(bottom = 22.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
-                val activeHiResUri = hiResState.cardFileUris[activeCard.cardId]
-                val isCustomCard = onEditCustom != null || activeCard.cardId.startsWith("custom_")
-                val previewImageUri = activeHiResUri
-                    ?: if (isCustomCard) activeCard.imageUrl?.takeIf { it.isNotBlank() } else null
-                var showFullscreenHiRes by remember(activeCard.cardId) { mutableStateOf(false) }
-                var showHiResTapTutorial by remember(card.cardId) { mutableStateOf(false) }
-                LaunchedEffect(activeHiResUri) {
-                    if (activeHiResUri != null) {
-                        val hintPrefs = context.getSharedPreferences("pokevault_hints", android.content.Context.MODE_PRIVATE)
-                        if (!hintPrefs.getBoolean("hires_tap_hint_shown", false)) {
-                            hintPrefs.edit().putBoolean("hires_tap_hint_shown", true).apply()
-                            showHiResTapTutorial = true
-                        }
-                    }
-                }
-                if (showHiResTapTutorial) {
-                    HiResTapHintDialog(onDismiss = { showHiResTapTutorial = false })
-                }
-                val cardTapInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                val cardLangBadge = activeCard.cardLanguage().shortBadge
-                Box(
-                    modifier = Modifier
-                        .width(114.dp)
-                        .then(
-                            if (previewImageUri != null) {
-                                Modifier.clickable(
-                                    interactionSource = cardTapInteraction,
-                                    indication = null
-                                ) { showFullscreenHiRes = true }
-                            } else {
-                                Modifier
-                            }
-                        )
-                ) {
-                    CardArtwork(
-                        card = activeCard,
-                        highRes = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (showFullscreenHiRes && previewImageUri != null) {
-                        val scope = rememberCoroutineScope()
-                        val rawRarity = activeCard.rarity.trim().lowercase()
-                        val showHoloShimmer = rawRarity !in setOf("common", "c", "uncommon", "u")
-                        FullscreenHiResImageDialog(
-                            imageUri = previewImageUri,
-                            contentDescription = activeCard.name,
-                            isSealed = false,
-                            isJapanese = activeCard.cardLanguage() == CardLanguage.JAPANESE,
-                            hasHoloEffect = showHoloShimmer,
-                            onDeleteHiRes = if (activeHiResUri != null) {
-                                {
-                                    showFullscreenHiRes = false
-                                    scope.launch {
-                                        com.example.data.remote.HiResImageManager.deleteItem(
-                                            context = context,
-                                            itemId = activeCard.cardId,
-                                            isSealed = false
-                                        )
-                                    }
-                                }
-                            } else {
-                                null
-                            },
-                            onDismiss = { showFullscreenHiRes = false }
-                        )
-                    }
-                    if (!cardLangBadge.isNullOrBlank()) {
-                        ArtworkPillBadge(
-                            text = cardLangBadge,
-                            backgroundColor = ObsidianBg.copy(alpha = 0.68f),
-                            contentColor = Color.White,
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(6.dp)
-                        )
-                    }
-                }
-
-                val hasDisplaySetName = activeCard.setName.isNotBlank() &&
-                    !activeCard.setName.equals("Custom", ignoreCase = true)
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 160.dp),
-                    verticalArrangement = Arrangement.Bottom
-                ) {
-                    Text(
-                        text = activeCard.name,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 19.sp,
-                            lineHeight = 22.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = TextPrimary,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(bottom = 10.dp)
-                    )
-
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = VaultSurface,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(0.dp)
-                        ) {
-                            CardMetaRow(label = "Numer", value = activeCard.displayNumber)
-                            HorizontalDivider(color = VaultSeparator, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 5.dp))
-                            CardMetaRow(label = "Rzadkość", value = normalizedRarity)
-                            if (hasDisplaySetName) {
-                                HorizontalDivider(color = VaultSeparator, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 5.dp))
-                                CardMetaRow(label = "Set", value = activeCard.setName, maxLines = Int.MAX_VALUE)
-                            }
-                        }
+            var dominantCardGlow by remember(activeCard.cardId) { mutableStateOf<Color?>(null) }
+            val glowColor by androidx.compose.animation.animateColorAsState(
+                targetValue = dominantCardGlow ?: extractedCardGlow,
+                animationSpec = tween(durationMillis = 320),
+                label = "card_hero_glow"
+            )
+            val heroView = androidx.compose.ui.platform.LocalView.current
+            val heroDensity = androidx.compose.ui.platform.LocalDensity.current
+            val collapseRangePx = with(heroDensity) { 360.dp.toPx() }
+            var showFullscreenHiRes by remember(activeCard.cardId) { mutableStateOf(false) }
+            var showHiResTapTutorial by remember(card.cardId) { mutableStateOf(false) }
+            // 0 = hidden, 1 = "Kliknij, aby edytować", 2 = "Przesuń, aby usunąć."
+            var editHintStage by remember(card.cardId) { mutableStateOf(0) }
+            var isFirstEntryFullyVisible by remember(card.cardId) { mutableStateOf(false) }
+            LaunchedEffect(activeHiResUri) {
+                if (activeHiResUri != null) {
+                    val hintPrefs = context.getSharedPreferences(com.example.data.local.VaultHintKeys.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                    if (!hintPrefs.getBoolean(com.example.data.local.VaultHintKeys.HIRES_TAP_HINT_SHOWN, false)) {
+                        hintPrefs.edit().putBoolean(com.example.data.local.VaultHintKeys.HIRES_TAP_HINT_SHOWN, true).apply()
+                        showHiResTapTutorial = true
                     }
                 }
             }
+            LaunchedEffect(showHiResTapTutorial) {
+                if (showHiResTapTutorial) {
+                    delay(5000L)
+                    showHiResTapTutorial = false
+                }
+            }
+            val hasOwnedEntries = ownedGroup != null && ownedGroup.entries.isNotEmpty()
+            LaunchedEffect(hasOwnedEntries, isFirstEntryFullyVisible) {
+                if (hasOwnedEntries && isFirstEntryFullyVisible) {
+                    val hintPrefs = context.getSharedPreferences(com.example.data.local.VaultHintKeys.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                    if (!hintPrefs.getBoolean(com.example.data.local.VaultHintKeys.EDIT_ENTRY_HINT_SHOWN, false)) {
+                        hintPrefs.edit()
+                            .putBoolean(com.example.data.local.VaultHintKeys.EDIT_ENTRY_HINT_SHOWN, true)
+                            .putBoolean(com.example.data.local.VaultHintKeys.SWIPE_DELETE_HINT_SHOWN, true)
+                            .apply()
+                        editHintStage = 1
+                    }
+                }
+            }
+            LaunchedEffect(editHintStage) {
+                when (editHintStage) {
+                    1 -> {
+                        delay(2800L)
+                        if (editHintStage == 1) editHintStage = 2
+                    }
+                    2 -> {
+                        delay(2800L)
+                        if (editHintStage == 2) editHintStage = 0
+                    }
+                }
+            }
+            val hintPulseAlpha = rememberHintPulseAlpha(active = showHiResTapTutorial || editHintStage > 0)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = predictiveBackProgress.value
+                        translationX = p * size.width
+                        shape = RoundedCornerShape((p * 24f).dp)
+                        clip = p > 0f
+                    }
+                    .onGloballyPositioned { sheetLayerCoords = it }
+                    .layerBackdrop(sheetBackdrop)
+                    .background(ObsidianBg)
+            ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 18.dp)
+                    .statusBarsPadding()
+                    .padding(top = 6.dp)
+                    .navigationBarsPadding()
+                    .padding(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Hero: centered enlarged card with dynamic color glow behind it
+                val cardTapInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                val cardLangTag = activeCard.cardLanguage().shortBadge.ifBlank { "EN" }
+                val hasDisplaySetName = activeCard.setName.isNotBlank() &&
+                    !activeCard.setName.equals("Custom", ignoreCase = true)
+                val setAndLangLine = if (hasDisplaySetName) {
+                    "${activeCard.setName} · $cardLangTag"
+                } else {
+                    cardLangTag
+                }
+                val cleanRarity = normalizedRarity.trim().takeIf {
+                    it.isNotEmpty() && !it.equals("Custom", ignoreCase = true) && !it.equals("Inne", ignoreCase = true) && !it.equals("Brak", ignoreCase = true)
+                }
+                val cleanNum = activeCard.displayNumber.trim().takeIf { it.isNotEmpty() && it != "—" }
+                val rarityAndNumLine = listOfNotNull(cleanRarity, cleanNum).joinToString(" · ")
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 6.dp)
+                            .graphicsLayer {
+                                val scrollPx = scrollState.value.toFloat()
+                                val collapse = (scrollPx / collapseRangePx).coerceIn(0f, 1f)
+                                val scale = (1f - collapse).coerceAtLeast(0f)
+                                scaleX = scale
+                                scaleY = scale
+                                translationY = scrollPx * 0.45f
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .then(
+                                        if (showHiResTapTutorial && activeHiResUri != null) {
+                                            Modifier
+                                                .border(
+                                                    width = 2.dp,
+                                                    color = Color.White.copy(alpha = hintPulseAlpha),
+                                                    shape = RoundedCornerShape(14.dp)
+                                                )
+                                                .padding(6.dp)
+                                        } else {
+                                            Modifier.padding(6.dp)
+                                        }
+                                    )
+                                    .width(196.dp)
+                                    .then(
+                                        if (previewImageUri != null) {
+                                            Modifier.clickable(
+                                                interactionSource = cardTapInteraction,
+                                                indication = null
+                                            ) {
+                                                showHiResTapTutorial = false
+                                                showFullscreenHiRes = true
+                                            }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            ) {
+                                CardArtwork(
+                                    card = activeCard,
+                                    highRes = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onDominantColor = { color ->
+                                        if (color != null) {
+                                            dominantCardGlow = color
+                                        }
+                                    }
+                                )
+                                if (showFullscreenHiRes && previewImageUri != null) {
+                                    val scope = rememberCoroutineScope()
+                                    val rawRarity = activeCard.rarity.trim().lowercase()
+                                    val showHoloShimmer = rawRarity !in setOf("common", "c", "uncommon", "u")
+                                    FullscreenHiResImageDialog(
+                                        imageUri = previewImageUri,
+                                        contentDescription = activeCard.name,
+                                        isSealed = false,
+                                        isJapanese = activeCard.cardLanguage() == CardLanguage.JAPANESE,
+                                        hasHoloEffect = showHoloShimmer,
+                                        onDeleteHiRes = if (activeHiResUri != null) {
+                                            {
+                                                showFullscreenHiRes = false
+                                                scope.launch {
+                                                    com.example.data.remote.HiResImageManager.deleteItem(
+                                                        context = context,
+                                                        itemId = activeCard.cardId,
+                                                        isSealed = false
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onDismiss = { showFullscreenHiRes = false }
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = showHiResTapTutorial && activeHiResUri != null,
+                                enter = expandVertically(tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeIn(tween(260)),
+                                exit = shrinkVertically(tween(380, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeOut(tween(300))
+                            ) {
+                                Text(
+                                    text = "Kliknij, aby powiększyć zdjęcie",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = Color.White.copy(alpha = hintPulseAlpha),
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .padding(top = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = activeCard.name,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 21.sp,
+                            lineHeight = 25.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = TextPrimary,
+                        textAlign = TextAlign.Start,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 20.dp)
+                    )
+                    Text(
+                        text = setAndLangLine,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = TextSecondary,
+                        textAlign = TextAlign.Start,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (rarityAndNumLine.isNotEmpty()) {
+                        Text(
+                            text = rarityAndNumLine,
+                            style = TabularNumberStyle.copy(
+                                fontSize = MaterialTheme.typography.bodySmall.fontSize,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = TextMuted,
+                            textAlign = TextAlign.Start,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
 
             if (orderedPrintVariants.size > 1 && editingEntry == null) {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -609,7 +716,7 @@ fun SetCardDetailSheet(
                                             .testTag("card_open_tcgplayer_button")
                                     ) {
                                         Text(
-                                            text = "Wyświetl na stronie",
+                                            text = "TCGplayer",
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                             color = Color.White,
                                             maxLines = 1,
@@ -638,7 +745,7 @@ fun SetCardDetailSheet(
                                             .testTag("card_open_cardmarket_button")
                                     ) {
                                         Text(
-                                            text = "Wyświetl na stronie",
+                                            text = "Cardmarket",
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                             color = Color.White,
                                             maxLines = 1,
@@ -757,6 +864,7 @@ fun SetCardDetailSheet(
                 manualPricePln = activeCard.manualPricePln?.takeIf { it > 0.0 },
                 priceType = priceType,
                 eurPlnRate = eurPlnRate,
+                priceSource = activePriceSource.name,
                 rememberExpandedKey = card.cardId
             )
 
@@ -1099,7 +1207,7 @@ fun SetCardDetailSheet(
                     color = TextPrimary
                 )
 
-                val cardPeekOffsetPx = rememberSwipeDeleteHintOffset(hasEntries = true)
+                val cardPeekOffsetPx = rememberSwipeDeleteHintOffset(trigger = editHintStage == 2)
                 ownedGroup.entries.forEachIndexed { entryIdx, detail ->
                     val entry = detail.item
                     val variant = runCatching { CardVariant.valueOf(entry.variant) }.getOrDefault(CardVariant.NORMAL)
@@ -1116,7 +1224,9 @@ fun SetCardDetailSheet(
                         append("${variant.labelPl} · ${entry.condition} · ×${Formatters.formatInt(entry.quantity)}")
                     }
                     val isBeingEdited = editingEntry?.id == entry.id
+                    val highlightEditEntry = entryIdx == 0 && editHintStage > 0
                     val enterEditMode: () -> Unit = {
+                        editHintStage = 0
                         editingEntry = entry
                         activeCardId = entry.cardId
                         selectedVariant = variant
@@ -1139,13 +1249,63 @@ fun SetCardDetailSheet(
                             }
                         }
                     )
+                    AnimatedVisibility(
+                        visible = highlightEditEntry,
+                        enter = expandVertically(tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeIn(tween(260)),
+                        exit = shrinkVertically(tween(380, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeOut(tween(300))
+                    ) {
+                        androidx.compose.animation.Crossfade(
+                            targetState = editHintStage,
+                            animationSpec = tween(320),
+                            label = "card_entry_hint_text"
+                        ) { stage ->
+                            Text(
+                                text = if (stage == 2) "Przesuń, aby usunąć." else "Kliknij, aby edytować",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = Color.White.copy(alpha = hintPulseAlpha),
+                                textAlign = TextAlign.Start,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 4.dp)
+                            )
+                        }
+                    }
                     SwipeToDismissBox(
                         state = dismissState,
                         enableDismissFromStartToEnd = false,
                         enableDismissFromEndToStart = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp)),
+                            .then(
+                                if (entryIdx == 0) {
+                                    Modifier.onGloballyPositioned { coords ->
+                                        val rect = coords.boundsInWindow()
+                                        val fullyVisible = rect.height > 0f &&
+                                            rect.top >= 0f &&
+                                            rect.bottom <= heroView.height.toFloat()
+                                        if (fullyVisible != isFirstEntryFullyVisible) {
+                                            isFirstEntryFullyVisible = fullyVisible
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clip(RoundedCornerShape(16.dp))
+                            .then(
+                                if (highlightEditEntry) {
+                                    Modifier.border(
+                                        width = 2.dp,
+                                        color = Color.White.copy(alpha = hintPulseAlpha),
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            ),
                         backgroundContent = {
                             Box(
                                 modifier = Modifier
@@ -1211,6 +1371,8 @@ fun SetCardDetailSheet(
                     )
                 }
             }
+            }
+            DetailBottomOledScrim(modifier = Modifier.align(Alignment.BottomCenter))
             }
         }
     }
@@ -1422,31 +1584,32 @@ fun SetSealedDetailSheet(
     var purchasePriceInput by remember(sealed.sealedId) { mutableStateOf("") }
 
     val predictiveBackProgress = remember { Animatable(0f) }
-    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).dp
 
-    ModalBottomSheet(
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = VaultSheetShape,
-        dragHandle = { VaultDragHandle() },
-        tonalElevation = 0.dp,
-        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
-        containerColor = VaultSurfaceElevated,
-        contentColor = TextPrimary,
-        modifier = Modifier.graphicsLayer {
-            translationY = predictiveBackProgress.value * size.height
-        }
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        )
     ) {
+        val dialogWindow = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        LaunchedEffect(dialogWindow) {
+            dialogWindow?.setDimAmount(0f)
+        }
         PredictiveBackHandler { progressFlow ->
             try {
                 progressFlow.collect { backEvent ->
-                    predictiveBackProgress.snapTo(backEvent.progress * 0.55f)
+                    predictiveBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
                 }
-                predictiveBackProgress.animateTo(1f, tween(130))
+                predictiveBackProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                )
                 onDismiss()
             } catch (_: CancellationException) {
-                predictiveBackProgress.animateTo(0f, tween(130))
+                predictiveBackProgress.animateTo(0f, tween(160))
             }
         }
         val sheetBackdrop = rememberLayerBackdrop()
@@ -1462,148 +1625,236 @@ fun SetSealedDetailSheet(
             LocalScreenBackdrop provides sheetBackdropRef
         ) {
             val scrollState = rememberScrollState()
-            val sheetScope = rememberCoroutineScope()
-            var isQuickDismissing by remember { mutableStateOf(false) }
-            val scrollGuard = rememberBottomSheetScrollGuard(
-                scrollState = scrollState,
-                onQuickDismiss = {
-                    if (!isQuickDismissing) {
-                        isQuickDismissing = true
-                        sheetScope.launch {
-                            try {
-                                // Let M3 finish dispatching its synchronous onPostFling settle()
-                                // so it does not cancel sheetState.hide() and pop out abruptly.
-                                androidx.compose.runtime.withFrameNanos { }
-                                sheetState.hide()
-                                onDismiss()
-                            } catch (e: CancellationException) {
-                                isQuickDismissing = false
-                                throw e
-                            }
-                        }
-                    }
-                }
+            val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
+            val activeHiResUri = hiResState.sealedFileUris[sealed.sealedId]
+            val isCustomSealed = onEditCustom != null || sealed.sealedId.startsWith("custom_")
+            val previewImageUri = activeHiResUri
+                ?: if (isCustomSealed) sealed.imageUrl?.takeIf { it.isNotBlank() } else null
+            val glowSourceUri = activeHiResUri ?: sealed.imageUrl
+            val glowColor = rememberArtworkGlowColor(
+                cacheKey = "sealed_glow_${sealed.sealedId}",
+                imageUri = glowSourceUri
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = maxSheetHeight)
-                    .onGloballyPositioned { sheetLayerCoords = it }
-                    .layerBackdrop(sheetBackdrop)
-                    .background(VaultSurfaceElevated)
-                    .nestedScroll(scrollGuard)
-                    .verticalScroll(scrollState)
-                    .padding(horizontal = 18.dp)
-                    .padding(top = 12.dp)
-                    .navigationBarsPadding()
-                    .padding(bottom = 22.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
-                val activeHiResUri = hiResState.sealedFileUris[sealed.sealedId]
-                val isCustomSealed = onEditCustom != null || sealed.sealedId.startsWith("custom_")
-                val previewImageUri = activeHiResUri
-                    ?: if (isCustomSealed) sealed.imageUrl?.takeIf { it.isNotBlank() } else null
-                var showFullscreenHiRes by remember(sealed.sealedId) { mutableStateOf(false) }
-                val sealedTapInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                val sealedLangBadge = sealed.cardLanguage().shortBadge
-                Box(
-                    modifier = Modifier
-                        .width(114.dp)
-                        .then(
-                            if (previewImageUri != null) {
-                                Modifier.clickable(
-                                    interactionSource = sealedTapInteraction,
-                                    indication = null
-                                ) { showFullscreenHiRes = true }
-                            } else {
-                                Modifier
-                            }
-                        )
-                ) {
-                    SealedArtwork(
-                        sealed = sealed,
-                        highRes = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (showFullscreenHiRes && previewImageUri != null) {
-                        val scope = rememberCoroutineScope()
-                        FullscreenHiResImageDialog(
-                            imageUri = previewImageUri,
-                            contentDescription = sealed.name,
-                            isSealed = true,
-                            hasHoloEffect = false,
-                            onDeleteHiRes = if (activeHiResUri != null) {
-                                {
-                                    showFullscreenHiRes = false
-                                    scope.launch {
-                                        com.example.data.remote.HiResImageManager.deleteItem(
-                                            context = context,
-                                            itemId = sealed.sealedId,
-                                            isSealed = true
-                                        )
-                                    }
-                                }
-                            } else {
-                                null
-                            },
-                            onDismiss = { showFullscreenHiRes = false }
-                        )
-                    }
-                    if (!sealedLangBadge.isNullOrBlank()) {
-                        ArtworkPillBadge(
-                            text = sealedLangBadge,
-                            backgroundColor = ObsidianBg.copy(alpha = 0.68f),
-                            contentColor = Color.White,
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(6.dp)
-                        )
-                    }
-                }
-
-                val hasDisplaySetName = sealed.setName.isNotBlank() &&
-                    !sealed.setName.equals("Custom", ignoreCase = true)
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 114.dp),
-                    verticalArrangement = Arrangement.Bottom
-                ) {
-                    Text(
-                        text = sealed.name,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 17.sp,
-                            lineHeight = 21.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = TextPrimary,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(bottom = 10.dp)
-                    )
-
-                    if (hasDisplaySetName) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = VaultSurface,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-                                verticalArrangement = Arrangement.spacedBy(0.dp)
-                            ) {
-                                CardMetaRow(label = "Set", value = sealed.setName, maxLines = Int.MAX_VALUE)
-                            }
-                        }
+            val sealedHeroView = androidx.compose.ui.platform.LocalView.current
+            val sealedHeroDensity = androidx.compose.ui.platform.LocalDensity.current
+            val sealedCollapseRangePx = with(sealedHeroDensity) { 360.dp.toPx() }
+            var showFullscreenHiRes by remember(sealed.sealedId) { mutableStateOf(false) }
+            var showSealedHiResTapTutorial by remember(sealed.sealedId) { mutableStateOf(false) }
+            // 0 = hidden, 1 = "Kliknij, aby edytować", 2 = "Przesuń, aby usunąć."
+            var sealedEditHintStage by remember(sealed.sealedId) { mutableStateOf(0) }
+            var isFirstSealedEntryFullyVisible by remember(sealed.sealedId) { mutableStateOf(false) }
+            LaunchedEffect(activeHiResUri) {
+                if (activeHiResUri != null) {
+                    val hintPrefs = context.getSharedPreferences(com.example.data.local.VaultHintKeys.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                    if (!hintPrefs.getBoolean(com.example.data.local.VaultHintKeys.HIRES_TAP_HINT_SHOWN, false)) {
+                        hintPrefs.edit().putBoolean(com.example.data.local.VaultHintKeys.HIRES_TAP_HINT_SHOWN, true).apply()
+                        showSealedHiResTapTutorial = true
                     }
                 }
             }
+            LaunchedEffect(showSealedHiResTapTutorial) {
+                if (showSealedHiResTapTutorial) {
+                    delay(5000L)
+                    showSealedHiResTapTutorial = false
+                }
+            }
+            val hasOwnedEntries = ownedGroup != null && ownedGroup.entries.isNotEmpty()
+            LaunchedEffect(hasOwnedEntries, isFirstSealedEntryFullyVisible) {
+                if (hasOwnedEntries && isFirstSealedEntryFullyVisible) {
+                    val hintPrefs = context.getSharedPreferences(com.example.data.local.VaultHintKeys.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                    if (!hintPrefs.getBoolean(com.example.data.local.VaultHintKeys.EDIT_ENTRY_HINT_SHOWN, false)) {
+                        hintPrefs.edit()
+                            .putBoolean(com.example.data.local.VaultHintKeys.EDIT_ENTRY_HINT_SHOWN, true)
+                            .putBoolean(com.example.data.local.VaultHintKeys.SWIPE_DELETE_HINT_SHOWN, true)
+                            .apply()
+                        sealedEditHintStage = 1
+                    }
+                }
+            }
+            LaunchedEffect(sealedEditHintStage) {
+                when (sealedEditHintStage) {
+                    1 -> {
+                        delay(2800L)
+                        if (sealedEditHintStage == 1) sealedEditHintStage = 2
+                    }
+                    2 -> {
+                        delay(2800L)
+                        if (sealedEditHintStage == 2) sealedEditHintStage = 0
+                    }
+                }
+            }
+            val sealedHintPulseAlpha = rememberHintPulseAlpha(active = showSealedHiResTapTutorial || sealedEditHintStage > 0)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = predictiveBackProgress.value
+                        translationX = p * size.width
+                        shape = RoundedCornerShape((p * 24f).dp)
+                        clip = p > 0f
+                    }
+                    .onGloballyPositioned { sheetLayerCoords = it }
+                    .layerBackdrop(sheetBackdrop)
+                    .background(ObsidianBg)
+            ) {
+            androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val minSheetHeight = maxHeight
+            val minScrollThresholdPx = with(sealedHeroDensity) { 2.dp.toPx().toInt() }
+            val isSealedScrollable = scrollState.maxValue > minScrollThresholdPx
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState)
+                    .heightIn(min = minSheetHeight)
+                    .padding(horizontal = 18.dp)
+                    .statusBarsPadding()
+                    .padding(top = 6.dp)
+                    .navigationBarsPadding()
+                    .padding(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                val sealedTapInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                val sealedLangTag = sealed.cardLanguage().shortBadge.ifBlank { "EN" }
+                val hasDisplaySetName = sealed.setName.isNotBlank() &&
+                    !sealed.setName.equals("Custom", ignoreCase = true)
+                val setAndLangLine = if (hasDisplaySetName) {
+                    "${sealed.setName} · $sealedLangTag"
+                } else {
+                    sealedLangTag
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 6.dp)
+                            .graphicsLayer {
+                                val scrollPx = scrollState.value.toFloat()
+                                val collapse = (scrollPx / sealedCollapseRangePx).coerceIn(0f, 1f)
+                                val scale = (1f - collapse).coerceAtLeast(0f)
+                                scaleX = scale
+                                scaleY = scale
+                                translationY = scrollPx * 0.45f
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .then(
+                                        if (showSealedHiResTapTutorial && activeHiResUri != null) {
+                                            Modifier
+                                                .border(
+                                                    width = 2.dp,
+                                                    color = Color.White.copy(alpha = sealedHintPulseAlpha),
+                                                    shape = RoundedCornerShape(14.dp)
+                                                )
+                                                .padding(6.dp)
+                                        } else {
+                                            Modifier.padding(6.dp)
+                                        }
+                                    )
+                                    .heightIn(max = 274.dp)
+                                    .widthIn(max = 240.dp)
+                                    .then(
+                                        if (previewImageUri != null) {
+                                            Modifier.clickable(
+                                                interactionSource = sealedTapInteraction,
+                                                indication = null
+                                            ) {
+                                                showSealedHiResTapTutorial = false
+                                                showFullscreenHiRes = true
+                                            }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            ) {
+                                SealedArtwork(
+                                    sealed = sealed,
+                                    highRes = true,
+                                    matchImageRatio = true,
+                                    modifier = Modifier
+                                )
+                                if (showFullscreenHiRes && previewImageUri != null) {
+                                    val scope = rememberCoroutineScope()
+                                    FullscreenHiResImageDialog(
+                                        imageUri = previewImageUri,
+                                        contentDescription = sealed.name,
+                                        isSealed = true,
+                                        hasHoloEffect = false,
+                                        onDeleteHiRes = if (activeHiResUri != null) {
+                                            {
+                                                showFullscreenHiRes = false
+                                                scope.launch {
+                                                    com.example.data.remote.HiResImageManager.deleteItem(
+                                                        context = context,
+                                                        itemId = sealed.sealedId,
+                                                        isSealed = true
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onDismiss = { showFullscreenHiRes = false }
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = showSealedHiResTapTutorial && activeHiResUri != null,
+                                enter = expandVertically(tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeIn(tween(260)),
+                                exit = shrinkVertically(tween(380, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeOut(tween(300))
+                            ) {
+                                Text(
+                                    text = "Kliknij, aby powiększyć zdjęcie",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = Color.White.copy(alpha = sealedHintPulseAlpha),
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .padding(top = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = sealed.name,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 20.sp,
+                            lineHeight = 24.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = TextPrimary,
+                        textAlign = TextAlign.Start,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 20.dp)
+                    )
+                    Text(
+                        text = setAndLangLine,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = TextSecondary,
+                        textAlign = TextAlign.Start,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
             // Pricing Card (Cardmarket / TCGplayer + per-item selector + Manual Price Override)
             val sealedCtx = LocalContext.current
@@ -1778,7 +2029,7 @@ fun SetSealedDetailSheet(
                                             .testTag("sealed_open_tcgplayer_button")
                                     ) {
                                         Text(
-                                            text = "Wyświetl na stronie",
+                                            text = "TCGplayer",
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                             color = Color.White,
                                             maxLines = 1,
@@ -1807,7 +2058,7 @@ fun SetSealedDetailSheet(
                                             .testTag("sealed_open_cardmarket_button")
                                     ) {
                                         Text(
-                                            text = "Wyświetl na stronie",
+                                            text = "Cardmarket",
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                             color = Color.White,
                                             maxLines = 1,
@@ -1900,7 +2151,8 @@ fun SetSealedDetailSheet(
                 marketLowPricePln = sealedMarketLowPln,
                 manualPricePln = sealed.manualPricePln?.takeIf { it > 0.0 },
                 priceType = priceType,
-                eurPlnRate = eurPlnRate
+                eurPlnRate = eurPlnRate,
+                priceSource = sealedActiveSource.name
             )
 
             // Inline Add / Edit Sealed Form
@@ -2086,10 +2338,12 @@ fun SetSealedDetailSheet(
                     color = TextPrimary
                 )
 
-                val sealedPeekOffsetPx = rememberSwipeDeleteHintOffset(hasEntries = true)
+                val sealedPeekOffsetPx = rememberSwipeDeleteHintOffset(trigger = sealedEditHintStage == 2)
                 ownedGroup.entries.forEachIndexed { entryIdx, entry ->
                     val isBeingEdited = editingEntry?.id == entry.id
+                    val highlightSealedEditEntry = entryIdx == 0 && sealedEditHintStage > 0
                     val enterEditMode: () -> Unit = {
+                        sealedEditHintStage = 0
                         editingEntry = entry
                         selectedCondition = runCatching { CardCondition.valueOf(entry.condition) }
                             .getOrDefault(CardCondition.NM)
@@ -2110,13 +2364,63 @@ fun SetSealedDetailSheet(
                             }
                         }
                     )
+                    AnimatedVisibility(
+                        visible = highlightSealedEditEntry,
+                        enter = expandVertically(tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeIn(tween(260)),
+                        exit = shrinkVertically(tween(380, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeOut(tween(300))
+                    ) {
+                        androidx.compose.animation.Crossfade(
+                            targetState = sealedEditHintStage,
+                            animationSpec = tween(320),
+                            label = "sealed_entry_hint_text"
+                        ) { stage ->
+                            Text(
+                                text = if (stage == 2) "Przesuń, aby usunąć." else "Kliknij, aby edytować",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = Color.White.copy(alpha = sealedHintPulseAlpha),
+                                textAlign = TextAlign.Start,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 4.dp)
+                            )
+                        }
+                    }
                     SwipeToDismissBox(
                         state = dismissState,
                         enableDismissFromStartToEnd = false,
                         enableDismissFromEndToStart = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp)),
+                            .then(
+                                if (entryIdx == 0) {
+                                    Modifier.onGloballyPositioned { coords ->
+                                        val rect = coords.boundsInWindow()
+                                        val fullyVisible = rect.height > 0f &&
+                                            rect.top >= 0f &&
+                                            rect.bottom <= sealedHeroView.height.toFloat()
+                                        if (fullyVisible != isFirstSealedEntryFullyVisible) {
+                                            isFirstSealedEntryFullyVisible = fullyVisible
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clip(RoundedCornerShape(16.dp))
+                            .then(
+                                if (highlightSealedEditEntry) {
+                                    Modifier.border(
+                                        width = 2.dp,
+                                        color = Color.White.copy(alpha = sealedHintPulseAlpha),
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            ),
                         backgroundContent = {
                             Box(
                                 modifier = Modifier
@@ -2181,6 +2485,19 @@ fun SetSealedDetailSheet(
                         }
                     )
                 }
+                if (isSealedScrollable) {
+                    Spacer(modifier = Modifier.height(48.dp))
+                }
+            }
+            }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = scrollState.maxValue > 0,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
+                DetailBottomOledScrim()
             }
             }
         }
@@ -2238,22 +2555,25 @@ fun SetSealedDetailSheet(
 }
 
 @Composable
-private fun rememberSwipeDeleteHintOffset(hasEntries: Boolean): Float {
-    val context = LocalContext.current
+private fun rememberSwipeDeleteHintOffset(trigger: Boolean): Float {
     val density = androidx.compose.ui.platform.LocalDensity.current
     val offsetAnim = remember { Animatable(0f) }
 
-    LaunchedEffect(hasEntries) {
-        if (!hasEntries) return@LaunchedEffect
-        val prefs = context.getSharedPreferences(
-            com.example.data.local.VaultHintKeys.PREFS_NAME,
-            android.content.Context.MODE_PRIVATE
-        )
-        if (prefs.getBoolean(com.example.data.local.VaultHintKeys.SWIPE_DELETE_HINT_SHOWN, false)) return@LaunchedEffect
-        prefs.edit().putBoolean(com.example.data.local.VaultHintKeys.SWIPE_DELETE_HINT_SHOWN, true).apply()
-
-        val targetPx = -with(density) { 78.dp.toPx() }
-        kotlinx.coroutines.delay(450L)
+    LaunchedEffect(trigger) {
+        if (!trigger) {
+            if (offsetAnim.value != 0f) {
+                offsetAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = 0.82f,
+                        stiffness = 340f
+                    )
+                )
+            }
+            return@LaunchedEffect
+        }
+        val targetPx = -with(density) { 82.dp.toPx() }
+        kotlinx.coroutines.delay(250L)
         offsetAnim.animateTo(
             targetValue = targetPx,
             animationSpec = tween(
@@ -2261,7 +2581,7 @@ private fun rememberSwipeDeleteHintOffset(hasEntries: Boolean): Float {
                 easing = androidx.compose.animation.core.FastOutSlowInEasing
             )
         )
-        kotlinx.coroutines.delay(550L)
+        kotlinx.coroutines.delay(700L)
         offsetAnim.animateTo(
             targetValue = 0f,
             animationSpec = androidx.compose.animation.core.spring(
@@ -2878,6 +3198,172 @@ private fun HiResTapHintDialog(
                 }
                 Text(
                     text = "Kliknij na kartę, aby powiększyć.",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = TextPrimary,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailBottomOledScrim(modifier: Modifier = Modifier) {
+    val navBarHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    if (navBarHeight > 0.dp) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(navBarHeight + 96.dp)
+                .background(
+                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0.00f to Color.Transparent,
+                        0.18f to Color.Black.copy(alpha = 0.05f),
+                        0.36f to Color.Black.copy(alpha = 0.16f),
+                        0.54f to Color.Black.copy(alpha = 0.36f),
+                        0.72f to Color.Black.copy(alpha = 0.64f),
+                        0.86f to Color.Black.copy(alpha = 0.88f),
+                        1.00f to Color.Black
+                    )
+                )
+        )
+    }
+}
+
+@Composable
+private fun rememberHintPulseAlpha(active: Boolean): Float {
+    val alpha = remember { Animatable(0f) }
+    LaunchedEffect(active) {
+        if (!active) {
+            alpha.animateTo(0f, tween(200))
+        } else {
+            alpha.animateTo(1f, tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            while (true) {
+                alpha.animateTo(0.42f, tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                alpha.animateTo(1f, tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            }
+        }
+    }
+    return alpha.value
+}
+
+@Composable
+private fun rememberArtworkGlowColor(
+    cacheKey: String,
+    imageUri: String?
+): Color {
+    val context = LocalContext.current
+    var extracted by remember(cacheKey, imageUri) {
+        mutableStateOf(
+            com.example.ui.util.SetImageColorExtractor.getCachedColor(cacheKey) ?: Color(0xFF4A5568)
+        )
+    }
+    LaunchedEffect(cacheKey, imageUri) {
+        if (imageUri.isNullOrBlank()) return@LaunchedEffect
+        val cached = com.example.ui.util.SetImageColorExtractor.getCachedColor(cacheKey)
+        if (cached != null) {
+            extracted = cached
+            return@LaunchedEffect
+        }
+        val req = coil.request.ImageRequest.Builder(context)
+            .data(imageUri)
+            .size(96, 96)
+            .allowHardware(false)
+            .build()
+        val result = runCatching { coil.Coil.imageLoader(context).execute(req) }.getOrNull()
+        val drawable = (result as? coil.request.SuccessResult)?.drawable
+        if (drawable != null) {
+            com.example.ui.util.SetImageColorExtractor.extractDominantAccentColor(cacheKey, drawable)?.let {
+                extracted = it
+            }
+        }
+    }
+    val animated by androidx.compose.animation.animateColorAsState(
+        targetValue = extracted,
+        animationSpec = tween(durationMillis = 360),
+        label = "detail_artwork_glow"
+    )
+    return animated
+}
+
+@Composable
+private fun EditEntryTapHintDialog(
+    onDismiss: () -> Unit
+) {
+    val pulseAnim = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        try {
+            repeat(2) {
+                pulseAnim.animateTo(1f, tween(420, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                delay(160L)
+                pulseAnim.animateTo(0f, tween(360, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                delay(220L)
+            }
+            delay(320L)
+        } finally {
+            onDismiss()
+        }
+    }
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+    ) {
+        val p = pulseAnim.value
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color(0xFF141416).copy(alpha = 0.94f),
+            shadowElevation = 16.dp,
+            modifier = Modifier.clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 26.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                androidx.compose.foundation.Canvas(
+                    modifier = Modifier.size(width = 148.dp, height = 64.dp)
+                ) {
+                    val pressScale = 1f - 0.04f * p
+                    val pillW = 128.dp.toPx() * pressScale
+                    val pillH = 38.dp.toPx() * pressScale
+                    val left = (size.width - pillW) / 2f
+                    val top = (size.height - pillH) / 2f
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.12f + 0.12f * p),
+                        topLeft = androidx.compose.ui.geometry.Offset(left, top),
+                        size = androidx.compose.ui.geometry.Size(pillW, pillH),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx(), 12.dp.toPx())
+                    )
+                    drawRoundRect(
+                        color = CyanAccent.copy(alpha = 0.35f + 0.50f * p),
+                        topLeft = androidx.compose.ui.geometry.Offset(left, top),
+                        size = androidx.compose.ui.geometry.Size(pillW, pillH),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx(), 12.dp.toPx()),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx())
+                    )
+                    val tapCenter = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
+                    drawCircle(
+                        color = Color.White.copy(alpha = (1f - p) * 0.42f),
+                        radius = (7f + 16f * p).dp.toPx(),
+                        center = tapCenter,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.94f),
+                        radius = (6.5f - 1.8f * p).dp.toPx(),
+                        center = tapCenter
+                    )
+                }
+                Text(
+                    text = "Kliknij na egzemplarz, aby edytować.",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = TextPrimary,
                     textAlign = TextAlign.Center

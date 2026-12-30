@@ -287,14 +287,6 @@ fun SettingsScreen(
         }
     }
 
-    val collectrDiagExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/plain")
-    ) { uri ->
-        if (uri != null) {
-            viewModel.exportCollectrDiagnosticsTxt(context, uri)
-        }
-    }
-
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -499,7 +491,7 @@ fun SettingsScreen(
                     SettingsRow(
                         icon = Icons.Filled.Refresh,
                         title = "Wycena",
-                        subtitle = "Źródło i rodzaj ceny rynkowej.",
+                        subtitle = "Źródło ceny rynkowej.",
                         trailing = {
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = TextMuted, modifier = Modifier.size(20.dp))
                         }
@@ -789,7 +781,7 @@ fun SettingsScreen(
                     SettingsRow(
                         icon = Icons.Filled.Refresh,
                         title = "Wycena",
-                        subtitle = "Źródło i rodzaj ceny rynkowej.",
+                        subtitle = "Źródło ceny rynkowej.",
                         onClick = { activeSubPage = SettingsSubPage.PRICING },
                         trailing = {
                             Icon(
@@ -1119,7 +1111,7 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = "Źródło i rodzaj ceny rynkowej",
+                            text = "Źródło ceny rynkowej",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = TextPrimary
                         )
@@ -1161,14 +1153,6 @@ fun SettingsScreen(
                         selectedIndex = sources.indexOf(state.priceSourceMode).coerceAtLeast(0),
                         onSelect = { idx -> viewModel.setPriceSourceMode(sources[idx]) },
                         optionTestTags = sources.map { "settings_price_source_${it.name.lowercase()}" },
-                        height = 38.dp
-                    )
-
-                    LiquidSegmentedControl(
-                        options = CardmarketPriceType.entries.map { it.label },
-                        selectedIndex = CardmarketPriceType.entries.indexOf(state.priceMetricMode).coerceAtLeast(0),
-                        onSelect = { idx -> viewModel.setPriceMetricMode(CardmarketPriceType.entries[idx]) },
-                        optionTestTags = CardmarketPriceType.entries.map { "settings_price_mode_${it.name.lowercase()}" },
                         height = 38.dp
                     )
 
@@ -1625,29 +1609,6 @@ fun SettingsScreen(
                         }
                     },
                     modifier = Modifier.testTag("settings_collectr_import_row")
-                )
-
-                SettingsDivider()
-
-                SettingsRow(
-                    icon = Icons.AutoMirrored.Filled.List,
-                    title = "Diagnostyka Collectr (.txt)",
-                    subtitle = "Eksportuj raport ostatniego importu z Collectr.",
-                    onClick = {
-                        if (!state.isBusy) {
-                            val dateStamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
-                            collectrDiagExportLauncher.launch("pokevault_collectr_diag_$dateStamp.txt")
-                        }
-                    },
-                    trailing = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = TextMuted,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    },
-                    modifier = Modifier.testTag("settings_export_collectr_diag_row")
                 )
             }
 

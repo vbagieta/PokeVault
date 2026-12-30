@@ -45,7 +45,10 @@ data class CollectrScrapedProduct(
     val subType: String,
     val gradeCompany: String?,
     val isOwned: Boolean,
-    val isWatchlist: Boolean
+    val isWatchlist: Boolean,
+    val webSlugCategory: String = "",
+    val imageUrl: String = "",
+    val marketPriceUsd: Double? = null
 )
 
 sealed class CollectrMatchDecision {
@@ -58,6 +61,21 @@ sealed class CollectrMatchDecision {
 
     data class MatchedSealed(
         val sealed: SealedProductEntity,
+        val condition: CardCondition,
+        val quantity: Int
+    ) : CollectrMatchDecision()
+
+    data class CreateCustomCard(
+        val source: CollectrScrapedProduct,
+        val language: String,
+        val variant: CardVariant,
+        val condition: CardCondition,
+        val quantity: Int
+    ) : CollectrMatchDecision()
+
+    data class CreateCustomSealed(
+        val source: CollectrScrapedProduct,
+        val language: String,
         val condition: CardCondition,
         val quantity: Int
     ) : CollectrMatchDecision()
@@ -104,8 +122,40 @@ data class CollectrImportUiState(
  */
 object CollectrStrictMatcher {
 
-    private val JP_TAG_REGEX = Regex("""\s*\(JP\)\s*""", RegexOption.IGNORE_CASE)
+    private val JP_TAG_REGEX = Regex("""\s*\((?:JP|JPN)\)\s*""", RegexOption.IGNORE_CASE)
+    private val NON_SUPPORTED_LANG_TAG_REGEX = Regex(
+        """\((CN|CHS|CHT|ZH|KR|KOR|DE|FR|ES|IT|PT|PL|NL|ID|TH)\)|(?:\b(Chinese|Korean|German|French|Spanish|Italian|Portuguese|Polish|Indonesian|Thai)\b)""",
+        RegexOption.IGNORE_CASE
+    )
     private val NON_ALNUM_SPACE_REGEX = Regex("""[^a-z0-9]+""")
+
+    /**
+     * Strictly resolves Collectr item language:
+     * - Returns "ja" for Japanese items (category 85, (JP) tag, or Japanese group name),
+     * - Returns null for unsupported languages (CN/KR/DE/FR/ES/IT/PT/PL/etc.) so they are NEVER
+     *   cross-language matched to an EN/JP catalog card,
+     * - Returns "en" otherwise.
+     */
+    private fun detectStrictLanguage(item: CollectrScrapedProduct): String? {
+        val nameAndGroup = "${item.productName} ${item.groupName}"
+        if (NON_SUPPORTED_LANG_TAG_REGEX.containsMatchIn(nameAndGroup)) {
+            return null
+        }
+        val isJp = item.webSlugCategory.trim() == "85" ||
+            JP_TAG_REGEX.containsMatchIn(item.productName) ||
+            item.groupName.contains("Japanese", ignoreCase = true) ||
+            item.groupName.contains("(JP)", ignoreCase = true)
+        return if (isJp) "ja" else "en"
+    }
+
+    private fun catalogLangMatches(catalogLang: String, targetLang: String): Boolean {
+        val c = catalogLang.trim().lowercase()
+        return when (targetLang) {
+            "ja" -> c == "ja" || c == "jp"
+            "en" -> c == "en" || c.isEmpty()
+            else -> c == targetLang
+        }
+    }
 
     fun normalizeShowcaseUrl(rawInput: String): String? {
         val trimmed = rawInput.trim()
@@ -164,6 +214,49 @@ object CollectrStrictMatcher {
         }
     }
 
+    private fun detectCustomLanguage(item: CollectrScrapedProduct): String {
+        val nameAndGroup = "${item.productName} ${item.groupName}"
+        return when {
+            Regex("""\((CN|CHS|CHT|ZH)\)|\bChinese\b""", RegexOption.IGNORE_CASE).containsMatchIn(nameAndGroup) -> "zh"
+            item.webSlugCategory.trim() == "85" ||
+                JP_TAG_REGEX.containsMatchIn(item.productName) ||
+                item.groupName.contains("Japanese", ignoreCase = true) ||
+                item.groupName.contains("(JP)", ignoreCase = true) -> "ja"
+            else -> "en"
+        }
+    }
+
+    private fun inferVariantForCustom(subType: String): CardVariant {
+        val raw = subType.trim().lowercase()
+        return when {
+            raw.contains("1st edition") -> CardVariant.FIRST_EDITION
+            raw.contains("reverse") -> CardVariant.REVERSE_HOLO
+            raw.contains("holo") || raw.contains("foil") -> CardVariant.HOLO
+            else -> CardVariant.NORMAL
+        }
+    }
+
+    private fun buildCustomFallback(item: CollectrScrapedProduct): CollectrMatchDecision {
+        val lang = detectCustomLanguage(item)
+        val condition = parseStrictCondition(item.condition) ?: CardCondition.NM
+        return if (!item.isCard) {
+            CollectrMatchDecision.CreateCustomSealed(
+                source = item,
+                language = lang,
+                condition = condition,
+                quantity = item.quantity
+            )
+        } else {
+            CollectrMatchDecision.CreateCustomCard(
+                source = item,
+                language = lang,
+                variant = inferVariantForCustom(item.subType),
+                condition = condition,
+                quantity = item.quantity
+            )
+        }
+    }
+
     private fun matchSingle(
         item: CollectrScrapedProduct,
         cardsByTcgId: Map<Long, List<CardCatalogEntity>>,
@@ -186,9 +279,14 @@ object CollectrStrictMatcher {
             return CollectrMatchDecision.Skipped(label, "Karta oceniona (${item.gradeCompany})")
         }
 
+        val strictLang = detectStrictLanguage(item)
+            ?: return buildCustomFallback(item)
+
         if (!item.isCard) {
             val condition = parseStrictCondition(item.condition) ?: CardCondition.NM
-            val byTcg = item.productId?.takeIf { it > 0L }?.let { sealedByTcgId[it] }.orEmpty()
+            val rawSealedByTcg = item.productId?.takeIf { it > 0L }?.let { sealedByTcgId[it] }.orEmpty()
+            val byTcg = rawSealedByTcg.filter { catalogLangMatches(it.language, strictLang) }
+                .ifEmpty { if (strictLang == "en") rawSealedByTcg else emptyList() }
             if (byTcg.size == 1) {
                 return CollectrMatchDecision.MatchedSealed(
                     sealed = byTcg.first(),
@@ -202,6 +300,7 @@ object CollectrStrictMatcher {
 
             val normKey = "${normalizeText(item.groupName)}|${normalizeText(item.productName)}"
             val byName = sealedByNormKey[normKey].orEmpty()
+                .filter { catalogLangMatches(it.language, strictLang) }
             if (byName.size == 1) {
                 return CollectrMatchDecision.MatchedSealed(
                     sealed = byName.first(),
@@ -209,14 +308,16 @@ object CollectrStrictMatcher {
                     quantity = item.quantity
                 )
             }
-            return CollectrMatchDecision.Skipped(label, "Nie znaleziono w modułach")
+            return buildCustomFallback(item)
         }
 
         val condition = parseStrictCondition(item.condition)
             ?: return CollectrMatchDecision.Skipped(label, "Nieobsługiwany stan (${item.condition})")
 
-        // 1. Primary 100% match by exact TCGplayer productId
-        val tcgCandidates = item.productId?.takeIf { it > 0L }?.let { cardsByTcgId[it] }.orEmpty()
+        // 1. Primary 100% match by exact TCGplayer productId (language comes from the matched catalog card/set)
+        val rawTcgCandidates = item.productId?.takeIf { it > 0L }?.let { cardsByTcgId[it] }.orEmpty()
+        val tcgCandidates = rawTcgCandidates.filter { catalogLangMatches(it.language, strictLang) }
+            .ifEmpty { if (strictLang == "en") rawTcgCandidates else emptyList() }
         if (tcgCandidates.isNotEmpty()) {
             val picked = disambiguateCardCandidates(tcgCandidates, item.subType)
                 ?: return CollectrMatchDecision.Skipped(label, "Niejednoznaczny wariant (${item.subType})")
@@ -233,12 +334,9 @@ object CollectrStrictMatcher {
         // 2. Secondary 100% strict fallback (e.g. Collectr JP IDs >= 10,000,000 or legacy modules)
         val normNum = normalizeCardNumber(item.cardNumber)
         if (normNum.isEmpty()) {
-            return CollectrMatchDecision.Skipped(label, "Nie znaleziono w modułach")
+            return buildCustomFallback(item)
         }
-        val isJp = JP_TAG_REGEX.containsMatchIn(item.productName) ||
-            item.groupName.contains("Japanese", ignoreCase = true) ||
-            item.groupName.contains("(JP)", ignoreCase = true)
-        val lang = if (isJp) "ja" else "en"
+        val lang = strictLang
 
         val pool = if (normNum.contains('/')) {
             cardsByLangAndNum["$lang|$normNum"].orEmpty()
@@ -247,7 +345,7 @@ object CollectrStrictMatcher {
                 .ifEmpty { cardsByLangAndLocal["$lang|$normNum"].orEmpty() }
         }
         if (pool.isEmpty()) {
-            return CollectrMatchDecision.Skipped(label, "Nie znaleziono w modułach")
+            return buildCustomFallback(item)
         }
 
         val cleanCollectrName = normalizeCardName(item.productName, item.cardNumber)
@@ -265,10 +363,11 @@ object CollectrStrictMatcher {
         }
 
         if (narrowed.size != 1) {
-            return CollectrMatchDecision.Skipped(
-                label,
-                if (narrowed.isEmpty()) "Nie znaleziono w modułach" else "Niejednoznaczne dopasowanie"
-            )
+            return if (narrowed.isEmpty()) {
+                buildCustomFallback(item)
+            } else {
+                CollectrMatchDecision.Skipped(label, "Niejednoznaczne dopasowanie")
+            }
         }
 
         val matchedCard = narrowed.first()
@@ -368,7 +467,7 @@ object CollectrStrictMatcher {
         return normalizeText(s)
     }
 
-    private fun normalizeSetName(rawSet: String): String {
+    internal fun normalizeSetName(rawSet: String): String {
         val afterColon = rawSet.substringAfter(':', rawSet)
         return normalizeText(afterColon.replace(JP_TAG_REGEX, " "))
     }
@@ -507,6 +606,8 @@ object CollectrStrictMatcher {
                 gradeId
             ).joinToString("|")
 
+            val rawImgUrl = o.optString("image_url", "").trim().replace("\\u0026", "&")
+            val rawMarketPrice = o.optString("market_price", "").trim().toDoubleOrNull()?.takeIf { it > 0.0 }
             list.add(
                 CollectrScrapedProduct(
                     uniqueKey = uniqueKey,
@@ -522,7 +623,10 @@ object CollectrStrictMatcher {
                     subType = sub,
                     gradeCompany = gradeComp,
                     isOwned = isOwned,
-                    isWatchlist = watchlist
+                    isWatchlist = watchlist,
+                    webSlugCategory = o.optString("web_slug_category", "").trim(),
+                    imageUrl = rawImgUrl,
+                    marketPriceUsd = rawMarketPrice
                 )
             )
         }
@@ -630,15 +734,16 @@ object CollectrImportManager {
                     return@launch
                 }
 
+                val totalScrapedQty = scrapedItems.sumOf { it.quantity.coerceAtLeast(1) }
                 _state.value = _state.value.copy(
-                    statusText = "Dopasowywanie ${scrapedItems.size} pozycji do katalogu…"
+                    statusText = "Dopasowywanie $totalScrapedQty pozycji do katalogu…"
                 )
                 VaultNotifications.postCollectrProgressSilent(
                     appCtx,
-                    "Dopasowywanie ${scrapedItems.size} pozycji…"
+                    "Dopasowywanie $totalScrapedQty pozycji…"
                 )
 
-                val summary = repository.importScrapedCollectrItems(scrapedItems)
+                val summary = repository.importScrapedCollectrItems(appCtx, scrapedItems)
                 VaultNotifications.cancelCollectrProgress(appCtx)
 
                 val skippedLines = summary.skippedItems.map { "${it.displayLabel} — ${it.reason}" }
@@ -764,7 +869,8 @@ object CollectrImportManager {
                     }
                     if (addedNew) {
                         lastItemAddedAtMs.set(SystemClock.elapsedRealtime())
-                        onProgress("Pobrano z Collectr: ${collectedByKey.size} pozycji…")
+                        val totalQty = collectedByKey.values.sumOf { it.quantity.coerceAtLeast(1) }
+                        onProgress("Pobrano z Collectr: $totalQty pozycji…")
                     }
                     if (url.contains("/data/showcase/") && parsed.size < 30) {
                         sawShortApiPage.add(true)
@@ -786,7 +892,8 @@ object CollectrImportManager {
                     }
                     if (addedNew) {
                         lastItemAddedAtMs.set(SystemClock.elapsedRealtime())
-                        onProgress("Pobrano z Collectr: ${collectedByKey.size} pozycji…")
+                        val totalQty = collectedByKey.values.sumOf { it.quantity.coerceAtLeast(1) }
+                        onProgress("Pobrano z Collectr: $totalQty pozycji…")
                     }
                 }
             }

@@ -256,26 +256,18 @@ class CardmarketPriceGuideClient(
         ): CardmarketPriceEntry? {
             var idProduct: Long = -1L
             var avg: Double? = null
-            var low: Double? = null
-            var trend: Double? = null
             var avg7: Double? = null
             var avg30: Double? = null
             var avgHolo: Double? = null
-            var lowHolo: Double? = null
-            var trendHolo: Double? = null
 
             reader.beginObject()
             while (reader.hasNext()) {
                 when (reader.nextName()) {
                     "idProduct" -> idProduct = readNullableLong(reader) ?: -1L
                     "avg" -> avg = readNullableDouble(reader)
-                    "low" -> low = readNullableDouble(reader)
-                    "trend" -> trend = readNullableDouble(reader)
                     "avg7" -> avg7 = readNullableDouble(reader)
                     "avg30" -> avg30 = readNullableDouble(reader)
                     "avg-holo" -> avgHolo = readNullableDouble(reader)
-                    "low-holo" -> lowHolo = readNullableDouble(reader)
-                    "trend-holo" -> trendHolo = readNullableDouble(reader)
                     else -> reader.skipValue()
                 }
             }
@@ -283,21 +275,17 @@ class CardmarketPriceGuideClient(
 
             if (idProduct <= 0L || idProduct !in targetProductIds) return null
 
-            val resolvedTrend = trend?.takeIf { it > 0.0 } ?: avg?.takeIf { it > 0.0 }
-            val resolvedTrendHolo = trendHolo?.takeIf { it > 0.0 } ?: avgHolo?.takeIf { it > 0.0 }
-            val resolvedAvg7 = avg?.takeIf { it > 0.0 } ?: avg7?.takeIf { it > 0.0 } ?: avg30?.takeIf { it > 0.0 }
-            val resolvedAvgHolo = avgHolo?.takeIf { it > 0.0 } ?: trendHolo?.takeIf { it > 0.0 }
-            val resolvedLow = low?.takeIf { it > 0.0 }
-            val resolvedLowHolo = lowHolo?.takeIf { it > 0.0 }
+            val resolvedAvg = avg?.takeIf { it > 0.0 } ?: avg7?.takeIf { it > 0.0 } ?: avg30?.takeIf { it > 0.0 }
+            val resolvedAvgHolo = avgHolo?.takeIf { it > 0.0 }
 
             return CardmarketPriceEntry(
                 idProduct = idProduct,
-                trendEur = resolvedTrend,
-                trendHoloEur = resolvedTrendHolo,
-                avg7Eur = resolvedAvg7,
+                trendEur = null,
+                trendHoloEur = null,
+                avg7Eur = resolvedAvg,
                 avgHoloEur = resolvedAvgHolo,
-                lowEur = resolvedLow,
-                lowHoloEur = resolvedLowHolo
+                lowEur = null,
+                lowHoloEur = null
             )
         }
 

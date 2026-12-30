@@ -623,7 +623,6 @@ fun CollectionScreen(
             onEditCustom = if (selectedGroup.card.cardId.startsWith("custom_")) {
                 {
                     editingCustomCard = selectedGroup.card
-                    viewModel.selectCard(null)
                 }
             } else {
                 null
@@ -652,7 +651,6 @@ fun CollectionScreen(
             onEditCustom = if (selectedSealedGroup.sealed.sealedId.startsWith("custom_sealed_")) {
                 {
                     editingCustomSealed = selectedSealedGroup.sealed
-                    viewModel.selectSealed(null)
                 }
             } else {
                 null
@@ -662,6 +660,24 @@ fun CollectionScreen(
     }
 
     if (isCustomItemEditorOpen) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = {
+                editorBackProgress = 0f
+                showAddCustomCardSheet = false
+                editingCustomCard = null
+                editingCustomSealed = null
+            },
+            properties = androidx.compose.ui.window.DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false
+            )
+        ) {
+            val editorWindow = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            androidx.compose.runtime.LaunchedEffect(editorWindow) {
+                editorWindow?.setDimAmount(0f)
+            }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -758,6 +774,7 @@ fun CollectionScreen(
                 }
             }
         )
+        }
     }
     }
 }

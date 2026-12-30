@@ -282,13 +282,18 @@ fun ChartScreen(
                     color = TextPrimary,
                     modifier = Modifier.padding(horizontal = 2.dp)
                 )
+                val rows = remember(state.topExpensiveItems) {
+                    state.topExpensiveItems.chunked(2)
+                }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    state.topExpensiveItems.chunked(2).forEach { rowItems ->
+                    rows.forEach { rowItems ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(androidx.compose.foundation.layout.IntrinsicSize.Max),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             rowItems.forEach { topItem ->
@@ -300,7 +305,9 @@ fun ChartScreen(
                                             topItem.sealed != null -> onOpenSealed(topItem.sealed.sealedId)
                                         }
                                     },
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
                                 )
                             }
                             if (rowItems.size == 1) {

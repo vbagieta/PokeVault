@@ -72,6 +72,12 @@ object VaultHintKeys {
         description = "Czy wyświetlono już animację podpowiedzi kliknięcia grafiki hi-res, aby otworzyć podgląd pełnoekranowy."
     )
 
+    val EDIT_ENTRY_HINT_SHOWN = regBoolean(
+        key = "edit_entry_hint_shown",
+        default = false,
+        description = "Czy wyświetlono już animację podpowiedzi kliknięcia na egzemplarz, aby go edytować."
+    )
+
     val NOTIFICATION_SETUP_BANNER_DISMISSED = regBoolean(
         key = "notification_setup_banner_dismissed",
         default = false,
@@ -627,9 +633,7 @@ class VaultPreferences(private val context: Context) {
             gyroCardTiltEnabled = prefs[Keys.GYRO_CARD_TILT_ENABLED] ?: false,
             priceUpdateNotificationEnabled = prefs[Keys.PRICE_UPDATE_NOTIFICATION_ENABLED] ?: false,
             customSets = parseCustomSets(prefs[Keys.CUSTOM_SETS]),
-            priceMetricMode = (prefs[Keys.PRICE_METRIC_MODE] ?: "AVG").let {
-                if (it.equals("TREND", ignoreCase = true) || it.isBlank()) "AVG" else it
-            },
+            priceMetricMode = "AVG",
             priceSourceMode = (prefs[Keys.PRICE_SOURCE_MODE] ?: "CARDMARKET").let {
                 if (it.equals("TCGPLAYER", ignoreCase = true)) "TCGPLAYER" else "CARDMARKET"
             },
@@ -884,9 +888,7 @@ class VaultPreferences(private val context: Context) {
 
     suspend fun setPriceMetricMode(modeName: String) {
         context.vaultDataStore.edit { prefs ->
-            prefs[Keys.PRICE_METRIC_MODE] = modeName.trim().let {
-                if (it.isEmpty() || it.equals("TREND", ignoreCase = true)) "AVG" else it
-            }
+            prefs[Keys.PRICE_METRIC_MODE] = "AVG"
         }
     }
 

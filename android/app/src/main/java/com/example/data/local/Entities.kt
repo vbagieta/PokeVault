@@ -94,9 +94,12 @@ data class CollectionItemEntity(
     val addedAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "portfolio_snapshots")
+@Entity(
+    tableName = "portfolio_snapshots",
+    primaryKeys = ["dateKey", "priceSource"]
+)
 data class PortfolioSnapshotEntity(
-    @PrimaryKey val dateKey: String,
+    val dateKey: String,
     val totalValuePln: Double,
     val totalValueEur: Double,
     val totalCostPln: Double,
@@ -104,12 +107,13 @@ data class PortfolioSnapshotEntity(
     val totalCardsCount: Int,
     val recordedAt: Long = System.currentTimeMillis(),
     val totalValueLowPln: Double? = null,
-    val totalValueLowEur: Double? = null
+    val totalValueLowEur: Double? = null,
+    val priceSource: String = "CARDMARKET"
 )
 
 @Entity(
     tableName = "item_price_snapshots",
-    primaryKeys = ["itemType", "itemId", "dateKey"],
+    primaryKeys = ["itemType", "itemId", "dateKey", "priceSource"],
     indices = [
         Index(value = ["itemType", "itemId"]),
         Index(value = ["dateKey"])
@@ -126,7 +130,8 @@ data class ItemPriceSnapshotEntity(
     val lowPricePln: Double? = null,
     val avgHoloPricePln: Double? = null,
     val lowHoloPricePln: Double? = null,
-    val manualPricePln: Double? = null
+    val manualPricePln: Double? = null,
+    val priceSource: String = "CARDMARKET"
 )
 
 data class CollectionItemWithCard(

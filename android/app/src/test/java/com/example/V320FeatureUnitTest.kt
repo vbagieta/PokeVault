@@ -257,6 +257,73 @@ class V320FeatureUnitTest {
         assertTrue(results[2] is CollectrMatchDecision.Skipped)
         assertTrue((results[2] as CollectrMatchDecision.Skipped).reason.contains("PSA"))
 
-        assertTrue(results[3] is CollectrMatchDecision.Skipped)
+        assertTrue(results[3] is CollectrMatchDecision.CreateCustomCard)
+    }
+
+    @Test
+    fun collectrStrictMatcher_neverCrossMatchesDifferentLanguages() {
+        val enCard = sampleCard(cardId = "sv01-001", tcgId = 665900L, name = "Pikachu", language = "en")
+        val jpCard = sampleCard(cardId = "ja:sv01-001", tcgId = 665900L, name = "Pikachu", language = "ja")
+
+        val jpScraped = CollectrScrapedProduct(
+            uniqueKey = "jp1",
+            productId = 665900L,
+            categoryName = "Pokemon",
+            groupName = "Scarlet & Violet",
+            productName = "Pikachu (JP)",
+            cardNumber = "001/198",
+            rarity = "Illustration Rare",
+            quantity = 1,
+            isCard = true,
+            condition = "NM",
+            subType = "Holofoil",
+            gradeCompany = null,
+            isOwned = true,
+            isWatchlist = true,
+            webSlugCategory = "85"
+        )
+        val cnScraped = jpScraped.copy(
+            uniqueKey = "cn1",
+            productName = "Umbreon EX (CN)",
+            webSlugCategory = "3"
+        )
+
+        // With only EN card in catalog, JP/CN items must NOT cross-match EN card (they become custom cards instead)
+        val onlyEnRes = CollectrStrictMatcher.matchAll(listOf(jpScraped, cnScraped), listOf(enCard), emptyList())
+        assertTrue(onlyEnRes[0] is CollectrMatchDecision.CreateCustomCard)
+        assertEquals("ja", (onlyEnRes[0] as CollectrMatchDecision.CreateCustomCard).language)
+        assertTrue(onlyEnRes[1] is CollectrMatchDecision.CreateCustomCard)
+        assertEquals("zh", (onlyEnRes[1] as CollectrMatchDecision.CreateCustomCard).language)
+
+        // With both EN and JP cards in catalog, JP item matches ONLY JP card (even when watchlist = true)
+        val bothRes = CollectrStrictMatcher.matchAll(listOf(jpScraped), listOf(enCard, jpCard), emptyList())
+        val matched = bothRes[0] as CollectrMatchDecision.MatchedCard
+        assertEquals("ja:sv01-001", matched.card.cardId)
+    }
+
+    @Test
+    fun cardmarketHistoryClient_parsesGzipDayJsonStream() {
+        val sampleJson = """
+            {
+              "date": "2026-12-30",
+              "currency": "EUR",
+              "fields": ["avg", "avg7", "avg30", "avg-holo"],
+              "count": 2,
+              "prices": {
+                "273532": [0.12, 0.09, 0.14, 1.0],
+                "999999": [5.0, 4.5, 4.0, null]
+              }
+            }
+        """.trimIndent()
+        val parsed = com.example.data.remote.CardmarketHistoryClient.parseDayJsonStream(
+            fallbackDate = "2026-12-30",
+            inputStream = sampleJson.byteInputStream(Charsets.UTF_8),
+            targetProductIds = setOf(273532L)
+        )
+        assertEquals("2026-12-30", parsed.date)
+        assertEquals(1, parsed.pricesByProductId.size)
+        val entry = parsed.pricesByProductId[273532L]!!
+        assertEquals(0.12, entry.avgEur!!, 0.0001)
+        assertEquals(1.0, entry.avgHoloEur!!, 0.0001)
     }
 }

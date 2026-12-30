@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SealedCollectionItemEntity::class,
         ItemPriceSnapshotEntity::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = false
 )
 abstract class PokeVaultDatabase : RoomDatabase() {
@@ -206,6 +206,76 @@ abstract class PokeVaultDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS portfolio_snapshots_new (
+                        dateKey TEXT NOT NULL,
+                        totalValuePln REAL NOT NULL,
+                        totalValueEur REAL NOT NULL,
+                        totalCostPln REAL NOT NULL,
+                        eurPlnRate REAL NOT NULL,
+                        totalCardsCount INTEGER NOT NULL,
+                        recordedAt INTEGER NOT NULL,
+                        totalValueLowPln REAL,
+                        totalValueLowEur REAL,
+                        priceSource TEXT NOT NULL DEFAULT 'CARDMARKET',
+                        PRIMARY KEY(dateKey, priceSource)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO portfolio_snapshots_new (
+                        dateKey, totalValuePln, totalValueEur, totalCostPln, eurPlnRate,
+                        totalCardsCount, recordedAt, totalValueLowPln, totalValueLowEur, priceSource
+                    )
+                    SELECT dateKey, totalValuePln, totalValueEur, totalCostPln, eurPlnRate,
+                           totalCardsCount, recordedAt, totalValueLowPln, totalValueLowEur, 'CARDMARKET'
+                    FROM portfolio_snapshots
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE portfolio_snapshots")
+                db.execSQL("ALTER TABLE portfolio_snapshots_new RENAME TO portfolio_snapshots")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS item_price_snapshots_new (
+                        itemType TEXT NOT NULL,
+                        itemId TEXT NOT NULL,
+                        dateKey TEXT NOT NULL,
+                        pricePln REAL NOT NULL,
+                        eurPlnRate REAL NOT NULL,
+                        recordedAt INTEGER NOT NULL,
+                        avgPricePln REAL,
+                        lowPricePln REAL,
+                        avgHoloPricePln REAL,
+                        lowHoloPricePln REAL,
+                        manualPricePln REAL,
+                        priceSource TEXT NOT NULL DEFAULT 'CARDMARKET',
+                        PRIMARY KEY(itemType, itemId, dateKey, priceSource)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO item_price_snapshots_new (
+                        itemType, itemId, dateKey, pricePln, eurPlnRate, recordedAt,
+                        avgPricePln, lowPricePln, avgHoloPricePln, lowHoloPricePln, manualPricePln, priceSource
+                    )
+                    SELECT itemType, itemId, dateKey, pricePln, eurPlnRate, recordedAt,
+                           avgPricePln, lowPricePln, avgHoloPricePln, lowHoloPricePln, manualPricePln, 'CARDMARKET'
+                    FROM item_price_snapshots
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE item_price_snapshots")
+                db.execSQL("ALTER TABLE item_price_snapshots_new RENAME TO item_price_snapshots")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_item_price_snapshots_itemType_itemId ON item_price_snapshots(itemType, itemId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_item_price_snapshots_dateKey ON item_price_snapshots(dateKey)")
+            }
+        }
+
         fun getInstance(context: Context): PokeVaultDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -228,7 +298,8 @@ abstract class PokeVaultDatabase : RoomDatabase() {
                         MIGRATION_12_13,
                         MIGRATION_13_14,
                         MIGRATION_14_15,
-                        MIGRATION_15_16
+                        MIGRATION_15_16,
+                        MIGRATION_16_17
                     )
                     .build()
                     .also { INSTANCE = it }
