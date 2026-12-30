@@ -172,7 +172,7 @@ object CollectrStrictMatcher {
         cardsByLangAndLocal: Map<String, List<CardCatalogEntity>>,
         sealedByNormKey: Map<String, List<SealedProductEntity>>
     ): CollectrMatchDecision {
-        if (item.isWatchlist || !item.isOwned || item.quantity <= 0) {
+        if (!item.isOwned || item.quantity <= 0) {
             return CollectrMatchDecision.IgnoredNotOwned
         }
 

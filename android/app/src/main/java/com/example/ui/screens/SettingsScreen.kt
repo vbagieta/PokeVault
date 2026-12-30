@@ -432,20 +432,40 @@ fun SettingsScreen(
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "Skonfiguruj wysyłane powiadomienia w ustawieniach powiadomień",
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontFamily = com.example.ui.theme.InterFamily
-                                    ),
-                                    color = TextPrimary
-                                )
-                                Text(
-                                    text = "Dostosuj kategorie powiadomień (aktualizacje kolekcji, moduły, błędy) w ustawieniach systemu.",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = com.example.ui.theme.InterFamily),
-                                    color = TextMuted
-                                )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Skonfiguruj wysyłane powiadomienia w ustawieniach powiadomień",
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFamily = com.example.ui.theme.InterFamily
+                                        ),
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "Dostosuj kategorie powiadomień (aktualizacje kolekcji, moduły, błędy) w ustawieniach systemu.",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = com.example.ui.theme.InterFamily),
+                                        color = TextMuted
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {},
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Clear,
+                                        contentDescription = null,
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                             LiquidGlassWhiteButton(
                                 onClick = {},
@@ -518,6 +538,19 @@ fun SettingsScreen(
                     }
                 }
             }
+            Text(
+                text = "PokéVault ${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                color = TextMuted,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .graphicsLayer {
+                        translationX = -((1f - sp) * 28.dp.toPx())
+                        alpha = 0.65f + (0.35f * sp)
+                    }
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            )
         }
         Column(
             modifier = Modifier
