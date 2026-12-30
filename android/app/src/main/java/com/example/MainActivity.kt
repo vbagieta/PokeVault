@@ -433,7 +433,7 @@ private fun PokeVaultUnlockedContent(
                     isScreenVisible = pagerState.currentPage == 0 && !isSettingsOpen && !isDeveloperStatesOpen && !isCustomItemEditorOpen,
                     onScrollCollapsedChanged = { collapsed ->
                         if (pagerState.currentPage == 0) {
-                            isBarCollapsed = collapsed
+                            isBarCollapsed = if (collectionSearchQuery.isNotBlank()) false else collapsed
                         }
                     },
                     onNavigateToSearch = { selectTab(1) },
@@ -451,7 +451,7 @@ private fun PokeVaultUnlockedContent(
                     externalSearchQuery = setsSearchQuery,
                     onScrollCollapsedChanged = { collapsed ->
                         if (pagerState.currentPage == 1) {
-                            isBarCollapsed = collapsed
+                            isBarCollapsed = if (setsSearchQuery.isNotBlank()) false else collapsed
                         }
                     },
                     onSetDetailOpenChanged = { open -> isSetDetailOpen = open },
@@ -578,7 +578,7 @@ private fun PokeVaultUnlockedContent(
                 onDragActiveChanged = { dragging ->
                     isNavbarDragging = dragging
                 },
-                isCollapsed = isBarCollapsed,
+                isCollapsed = isBarCollapsed && activeSearchQuery.isBlank(),
                 onExpandFromCollapse = { isBarCollapsed = false },
                 isSearchOpen = isSearchOpen,
                 allowSearchFocus = (currentPage == 0 || currentPage == 1) && !isFullScreenOverlayOpen,

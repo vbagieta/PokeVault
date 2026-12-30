@@ -562,7 +562,8 @@ fun SettingsScreen(
                 }
                 .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp)
-                .padding(top = 0.dp, bottom = if (activeSubPage == null) 72.dp else 24.dp)
+                .navigationBarsPadding()
+                .padding(top = 0.dp, bottom = 84.dp)
         ) {
             FloatingLiquidHeader(
                 backdrop = null,
@@ -1653,6 +1654,7 @@ fun SettingsScreen(
                 }
             }
         }
+        com.example.ui.components.VaultEdgeOledScrims()
         if (activeSubPage == null) {
             Text(
                 text = "PokéVault ${BuildConfig.VERSION_NAME}",

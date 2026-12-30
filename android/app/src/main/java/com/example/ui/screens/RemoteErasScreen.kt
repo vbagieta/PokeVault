@@ -198,7 +198,7 @@ fun RemoteErasScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = 0.dp,
-                bottom = 32.dp
+                bottom = 84.dp
             )
         ) {
             // Scrollable iOS-style header with Liquid Glass refresh icon
@@ -346,6 +346,7 @@ fun RemoteErasScreen(
                 Spacer(modifier = Modifier.navigationBarsPadding())
             }
         }
+        com.example.ui.components.VaultEdgeOledScrims()
     }
 
     val pendingDeleteEra = eraToDelete

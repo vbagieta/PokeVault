@@ -11,6 +11,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.union
@@ -465,9 +468,19 @@ fun SealedArtwork(
         1f
     }
     val isLightPlate = detectedPlateColor == null
+    val isSystemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val whiteBoxColor = if (isSystemDark) Color(0xFFE8E8ED) else Color.White
+    val whiteBoxImageFilter = if (isLightPlate && isSystemDark) {
+        androidx.compose.ui.graphics.ColorFilter.tint(
+            color = whiteBoxColor,
+            blendMode = androidx.compose.ui.graphics.BlendMode.Modulate
+        )
+    } else {
+        null
+    }
 
     // Studio Showcase Plate: adapts plate background to the photo's detected edge color
-    // (dark/black for dark backgrounds, transparent for PNG cutouts, white for standard cutouts).
+    // (dark/black for dark backgrounds, dimmed off-white + BlendMode.Modulate in dark mode for white boxes).
     Box(
         modifier = modifier
             .aspectRatio(effectiveRatio)
@@ -481,7 +494,7 @@ fun SealedArtwork(
                         listOf(detectedPlateColor!!, detectedPlateColor!!)
                     )
                     else -> Brush.verticalGradient(
-                        listOf(Color(0xFFFFFFFF), Color(0xFFF6F7FA))
+                        listOf(whiteBoxColor, whiteBoxColor)
                     )
                 }
             ),
@@ -512,6 +525,7 @@ fun SealedArtwork(
                 model = request,
                 contentDescription = sealed.name,
                 contentScale = ContentScale.Fit,
+                colorFilter = whiteBoxImageFilter,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(if (detectedPlateColor == Color.Transparent) 0.dp else 9.dp),
@@ -544,6 +558,56 @@ fun SealedArtwork(
             }
         } else {
             SealedFallbackPlaceholder(sealed = sealed)
+        }
+    }
+}
+
+@Composable
+fun VaultEdgeOledScrims(
+    modifier: Modifier = Modifier
+) {
+    val statusBarHeight = androidx.compose.foundation.layout.WindowInsets.statusBars
+        .asPaddingValues()
+        .calculateTopPadding()
+    val navBarHeight = androidx.compose.foundation.layout.WindowInsets.navigationBars
+        .asPaddingValues()
+        .calculateBottomPadding()
+    Box(modifier = modifier.fillMaxSize()) {
+        if (statusBarHeight > 0.dp) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(statusBarHeight + 48.dp)
+                    .background(
+                        brush = Brush.verticalGradient(
+                            0.00f to Color.Black,
+                            0.30f to Color.Black.copy(alpha = 0.88f),
+                            0.55f to Color.Black.copy(alpha = 0.52f),
+                            0.78f to Color.Black.copy(alpha = 0.18f),
+                            0.92f to Color.Black.copy(alpha = 0.04f),
+                            1.00f to Color.Transparent
+                        )
+                    )
+            )
+        }
+        if (navBarHeight > 0.dp) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(navBarHeight + 52.dp)
+                    .background(
+                        brush = Brush.verticalGradient(
+                            0.00f to Color.Transparent,
+                            0.08f to Color.Black.copy(alpha = 0.04f),
+                            0.22f to Color.Black.copy(alpha = 0.18f),
+                            0.45f to Color.Black.copy(alpha = 0.52f),
+                            0.70f to Color.Black.copy(alpha = 0.88f),
+                            1.00f to Color.Black
+                        )
+                    )
+            )
         }
     }
 }

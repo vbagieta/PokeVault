@@ -3,13 +3,18 @@ package com.example.ui.components
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
@@ -27,6 +32,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -276,8 +282,7 @@ fun SetCardDetailSheet(
             val collapseRangePx = with(heroDensity) { 360.dp.toPx() }
             var showFullscreenHiRes by remember(activeCard.cardId) { mutableStateOf(false) }
             var showHiResTapTutorial by remember(card.cardId) { mutableStateOf(false) }
-            // 0 = hidden, 1 = "Kliknij, aby edytować", 2 = "Przesuń, aby usunąć."
-            var editHintStage by remember(card.cardId) { mutableStateOf(0) }
+            var entryHintStep by remember(card.cardId) { mutableStateOf(InstanceHintStep.Hidden) }
             var isFirstEntryFullyVisible by remember(card.cardId) { mutableStateOf(false) }
             LaunchedEffect(activeHiResUri) {
                 if (activeHiResUri != null) {
@@ -290,7 +295,7 @@ fun SetCardDetailSheet(
             }
             LaunchedEffect(showHiResTapTutorial) {
                 if (showHiResTapTutorial) {
-                    delay(5000L)
+                    delay(2700L)
                     showHiResTapTutorial = false
                 }
             }
@@ -303,23 +308,42 @@ fun SetCardDetailSheet(
                             .putBoolean(com.example.data.local.VaultHintKeys.EDIT_ENTRY_HINT_SHOWN, true)
                             .putBoolean(com.example.data.local.VaultHintKeys.SWIPE_DELETE_HINT_SHOWN, true)
                             .apply()
-                        editHintStage = 1
+                        entryHintStep = InstanceHintStep.TapToEdit
                     }
                 }
             }
-            LaunchedEffect(editHintStage) {
-                when (editHintStage) {
-                    1 -> {
-                        delay(2800L)
-                        if (editHintStage == 1) editHintStage = 2
+            LaunchedEffect(entryHintStep) {
+                when (entryHintStep) {
+                    InstanceHintStep.TapToEdit -> {
+                        delay(2500L)
+                        if (entryHintStep == InstanceHintStep.TapToEdit) entryHintStep = InstanceHintStep.SwipeToDelete
                     }
-                    2 -> {
-                        delay(2800L)
-                        if (editHintStage == 2) editHintStage = 0
+                    InstanceHintStep.SwipeToDelete -> {
+                        delay(2400L)
+                        if (entryHintStep == InstanceHintStep.SwipeToDelete) entryHintStep = InstanceHintStep.Hidden
                     }
+                    InstanceHintStep.Hidden -> Unit
                 }
             }
-            val hintPulseAlpha = rememberHintPulseAlpha(active = showHiResTapTutorial || editHintStage > 0)
+            // Cancel hints immediately when user starts scrolling
+            LaunchedEffect(scrollState.isScrollInProgress) {
+                if (scrollState.isScrollInProgress) {
+                    if (showHiResTapTutorial) showHiResTapTutorial = false
+                    if (entryHintStep != InstanceHintStep.Hidden) entryHintStep = InstanceHintStep.Hidden
+                }
+            }
+            val cardHintPulse = rememberHintPulseAlpha(active = showHiResTapTutorial && activeHiResUri != null)
+            val cardHintBorderAlpha by animateFloatAsState(
+                targetValue = if (showHiResTapTutorial && activeHiResUri != null) cardHintPulse else 0f,
+                animationSpec = tween(durationMillis = 250),
+                label = "cardHintBorderAlpha"
+            )
+            val entryHintPulse = rememberHintPulseAlpha(active = entryHintStep != InstanceHintStep.Hidden)
+            val entryHintBorderAlpha by animateFloatAsState(
+                targetValue = if (entryHintStep != InstanceHintStep.Hidden) entryHintPulse else 0f,
+                animationSpec = tween(durationMillis = 250),
+                label = "entryHintBorderAlpha"
+            )
 
             Box(
                 modifier = Modifier
@@ -385,19 +409,12 @@ fun SetCardDetailSheet(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .then(
-                                        if (showHiResTapTutorial && activeHiResUri != null) {
-                                            Modifier
-                                                .border(
-                                                    width = 2.dp,
-                                                    color = Color.White.copy(alpha = hintPulseAlpha),
-                                                    shape = RoundedCornerShape(14.dp)
-                                                )
-                                                .padding(6.dp)
-                                        } else {
-                                            Modifier.padding(6.dp)
-                                        }
+                                    .border(
+                                        width = 1.25.dp,
+                                        color = Color.White.copy(alpha = cardHintBorderAlpha),
+                                        shape = RoundedCornerShape(14.dp)
                                     )
+                                    .padding(6.dp)
                                     .width(196.dp)
                                     .then(
                                         if (previewImageUri != null) {
@@ -454,16 +471,16 @@ fun SetCardDetailSheet(
 
                             AnimatedVisibility(
                                 visible = showHiResTapTutorial && activeHiResUri != null,
-                                enter = expandVertically(tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeIn(tween(260)),
-                                exit = shrinkVertically(tween(380, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeOut(tween(300))
+                                enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
+                                exit = shrinkVertically(tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
                             ) {
                                 Text(
-                                    text = "Kliknij, aby powiększyć zdjęcie",
+                                    text = "Dotknij, aby powiększyć kartę",
                                     style = MaterialTheme.typography.titleSmall.copy(
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    color = Color.White.copy(alpha = hintPulseAlpha),
+                                    color = Color.White.copy(alpha = cardHintBorderAlpha.coerceAtLeast(0.35f)),
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier
                                         .padding(top = 6.dp)
@@ -1207,7 +1224,7 @@ fun SetCardDetailSheet(
                     color = TextPrimary
                 )
 
-                val cardPeekOffsetPx = rememberSwipeDeleteHintOffset(trigger = editHintStage == 2)
+                val cardPeekOffsetPx = rememberSwipeDeleteHintOffset(trigger = entryHintStep == InstanceHintStep.SwipeToDelete)
                 ownedGroup.entries.forEachIndexed { entryIdx, detail ->
                     val entry = detail.item
                     val variant = runCatching { CardVariant.valueOf(entry.variant) }.getOrDefault(CardVariant.NORMAL)
@@ -1224,9 +1241,9 @@ fun SetCardDetailSheet(
                         append("${variant.labelPl} · ${entry.condition} · ×${Formatters.formatInt(entry.quantity)}")
                     }
                     val isBeingEdited = editingEntry?.id == entry.id
-                    val highlightEditEntry = entryIdx == 0 && editHintStage > 0
+                    val highlightEditEntry = entryIdx == 0 && entryHintStep != InstanceHintStep.Hidden
                     val enterEditMode: () -> Unit = {
-                        editHintStage = 0
+                        entryHintStep = InstanceHintStep.Hidden
                         editingEntry = entry
                         activeCardId = entry.cardId
                         selectedVariant = variant
@@ -1249,28 +1266,45 @@ fun SetCardDetailSheet(
                             }
                         }
                     )
-                    AnimatedVisibility(
-                        visible = highlightEditEntry,
-                        enter = expandVertically(tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeIn(tween(260)),
-                        exit = shrinkVertically(tween(380, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeOut(tween(300))
-                    ) {
-                        androidx.compose.animation.Crossfade(
-                            targetState = editHintStage,
-                            animationSpec = tween(320),
-                            label = "card_entry_hint_text"
-                        ) { stage ->
-                            Text(
-                                text = if (stage == 2) "Przesuń, aby usunąć." else "Kliknij, aby edytować",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = Color.White.copy(alpha = hintPulseAlpha),
-                                textAlign = TextAlign.Start,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 4.dp)
-                            )
+                    if (entryIdx == 0) {
+                        AnimatedVisibility(
+                            visible = entryHintStep != InstanceHintStep.Hidden,
+                            enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
+                            exit = shrinkVertically(tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
+                        ) {
+                            AnimatedContent(
+                                targetState = entryHintStep,
+                                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                                label = "card_entry_hint_text"
+                            ) { step ->
+                                when (step) {
+                                    InstanceHintStep.TapToEdit -> Text(
+                                        text = "Dotknij, aby edytować",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = Color.White.copy(alpha = entryHintBorderAlpha.coerceAtLeast(0.35f)),
+                                        textAlign = TextAlign.Start,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 4.dp)
+                                    )
+                                    InstanceHintStep.SwipeToDelete -> Text(
+                                        text = "Przesuń, aby usunąć",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = Color.White.copy(alpha = entryHintBorderAlpha.coerceAtLeast(0.35f)),
+                                        textAlign = TextAlign.Start,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 4.dp)
+                                    )
+                                    InstanceHintStep.Hidden -> Spacer(modifier = Modifier.height(0.dp))
+                                }
+                            }
                         }
                     }
                     SwipeToDismissBox(
@@ -1294,28 +1328,18 @@ fun SetCardDetailSheet(
                                     Modifier
                                 }
                             )
-                            .clip(RoundedCornerShape(16.dp))
-                            .then(
-                                if (highlightEditEntry) {
-                                    Modifier.border(
-                                        width = 2.dp,
-                                        color = Color.White.copy(alpha = hintPulseAlpha),
-                                        shape = RoundedCornerShape(16.dp)
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            ),
+                            .clip(RoundedCornerShape(16.dp)),
                         backgroundContent = {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .fillMaxHeight()
+                                    .clip(RoundedCornerShape(16.dp))
                                     .background(
                                         if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) {
-                                            LossCoral.copy(alpha = 0.24f)
+                                            Color(0xFF4A191C)
                                         } else {
-                                            LossCoral.copy(alpha = 0.12f)
+                                            Color(0xFF331417)
                                         }
                                     )
                                     .padding(horizontal = 18.dp),
@@ -1339,6 +1363,11 @@ fun SetCardDetailSheet(
                                             translationX = cardPeekOffsetPx
                                         }
                                     }
+                                    .border(
+                                        width = 1.25.dp,
+                                        color = Color.White.copy(alpha = if (entryIdx == 0) entryHintBorderAlpha else 0f),
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
                                     .clip(RoundedCornerShape(16.dp))
                                     .clickable(onClick = enterEditMode)
                                     .testTag("edit_entry_${entry.id}")
@@ -1370,8 +1399,10 @@ fun SetCardDetailSheet(
                         }
                     )
                 }
+                Spacer(modifier = Modifier.height(76.dp))
             }
             }
+            DetailTopOledScrim(modifier = Modifier.align(Alignment.TopCenter))
             DetailBottomOledScrim(modifier = Modifier.align(Alignment.BottomCenter))
             }
         }
@@ -1640,8 +1671,7 @@ fun SetSealedDetailSheet(
             val sealedCollapseRangePx = with(sealedHeroDensity) { 360.dp.toPx() }
             var showFullscreenHiRes by remember(sealed.sealedId) { mutableStateOf(false) }
             var showSealedHiResTapTutorial by remember(sealed.sealedId) { mutableStateOf(false) }
-            // 0 = hidden, 1 = "Kliknij, aby edytować", 2 = "Przesuń, aby usunąć."
-            var sealedEditHintStage by remember(sealed.sealedId) { mutableStateOf(0) }
+            var sealedEntryHintStep by remember(sealed.sealedId) { mutableStateOf(InstanceHintStep.Hidden) }
             var isFirstSealedEntryFullyVisible by remember(sealed.sealedId) { mutableStateOf(false) }
             LaunchedEffect(activeHiResUri) {
                 if (activeHiResUri != null) {
@@ -1654,7 +1684,7 @@ fun SetSealedDetailSheet(
             }
             LaunchedEffect(showSealedHiResTapTutorial) {
                 if (showSealedHiResTapTutorial) {
-                    delay(5000L)
+                    delay(2700L)
                     showSealedHiResTapTutorial = false
                 }
             }
@@ -1667,23 +1697,41 @@ fun SetSealedDetailSheet(
                             .putBoolean(com.example.data.local.VaultHintKeys.EDIT_ENTRY_HINT_SHOWN, true)
                             .putBoolean(com.example.data.local.VaultHintKeys.SWIPE_DELETE_HINT_SHOWN, true)
                             .apply()
-                        sealedEditHintStage = 1
+                        sealedEntryHintStep = InstanceHintStep.TapToEdit
                     }
                 }
             }
-            LaunchedEffect(sealedEditHintStage) {
-                when (sealedEditHintStage) {
-                    1 -> {
-                        delay(2800L)
-                        if (sealedEditHintStage == 1) sealedEditHintStage = 2
+            LaunchedEffect(sealedEntryHintStep) {
+                when (sealedEntryHintStep) {
+                    InstanceHintStep.TapToEdit -> {
+                        delay(2500L)
+                        if (sealedEntryHintStep == InstanceHintStep.TapToEdit) sealedEntryHintStep = InstanceHintStep.SwipeToDelete
                     }
-                    2 -> {
-                        delay(2800L)
-                        if (sealedEditHintStage == 2) sealedEditHintStage = 0
+                    InstanceHintStep.SwipeToDelete -> {
+                        delay(2400L)
+                        if (sealedEntryHintStep == InstanceHintStep.SwipeToDelete) sealedEntryHintStep = InstanceHintStep.Hidden
                     }
+                    InstanceHintStep.Hidden -> Unit
                 }
             }
-            val sealedHintPulseAlpha = rememberHintPulseAlpha(active = showSealedHiResTapTutorial || sealedEditHintStage > 0)
+            LaunchedEffect(scrollState.isScrollInProgress) {
+                if (scrollState.isScrollInProgress) {
+                    if (showSealedHiResTapTutorial) showSealedHiResTapTutorial = false
+                    if (sealedEntryHintStep != InstanceHintStep.Hidden) sealedEntryHintStep = InstanceHintStep.Hidden
+                }
+            }
+            val sealedCardHintPulse = rememberHintPulseAlpha(active = showSealedHiResTapTutorial && activeHiResUri != null)
+            val sealedCardHintBorderAlpha by animateFloatAsState(
+                targetValue = if (showSealedHiResTapTutorial && activeHiResUri != null) sealedCardHintPulse else 0f,
+                animationSpec = tween(durationMillis = 250),
+                label = "sealedCardHintBorderAlpha"
+            )
+            val sealedEntryHintPulse = rememberHintPulseAlpha(active = sealedEntryHintStep != InstanceHintStep.Hidden)
+            val sealedEntryHintBorderAlpha by animateFloatAsState(
+                targetValue = if (sealedEntryHintStep != InstanceHintStep.Hidden) sealedEntryHintPulse else 0f,
+                animationSpec = tween(durationMillis = 250),
+                label = "sealedEntryHintBorderAlpha"
+            )
 
             Box(
                 modifier = Modifier
@@ -1749,19 +1797,12 @@ fun SetSealedDetailSheet(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .then(
-                                        if (showSealedHiResTapTutorial && activeHiResUri != null) {
-                                            Modifier
-                                                .border(
-                                                    width = 2.dp,
-                                                    color = Color.White.copy(alpha = sealedHintPulseAlpha),
-                                                    shape = RoundedCornerShape(14.dp)
-                                                )
-                                                .padding(6.dp)
-                                        } else {
-                                            Modifier.padding(6.dp)
-                                        }
+                                    .border(
+                                        width = 1.25.dp,
+                                        color = Color.White.copy(alpha = sealedCardHintBorderAlpha),
+                                        shape = RoundedCornerShape(14.dp)
                                     )
+                                    .padding(6.dp)
                                     .heightIn(max = 274.dp)
                                     .widthIn(max = 240.dp)
                                     .then(
@@ -1812,16 +1853,16 @@ fun SetSealedDetailSheet(
 
                             AnimatedVisibility(
                                 visible = showSealedHiResTapTutorial && activeHiResUri != null,
-                                enter = expandVertically(tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeIn(tween(260)),
-                                exit = shrinkVertically(tween(380, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeOut(tween(300))
+                                enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
+                                exit = shrinkVertically(tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
                             ) {
                                 Text(
-                                    text = "Kliknij, aby powiększyć zdjęcie",
+                                    text = "Dotknij, aby powiększyć kartę",
                                     style = MaterialTheme.typography.titleSmall.copy(
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    color = Color.White.copy(alpha = sealedHintPulseAlpha),
+                                    color = Color.White.copy(alpha = sealedCardHintBorderAlpha.coerceAtLeast(0.35f)),
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier
                                         .padding(top = 6.dp)
@@ -2338,12 +2379,11 @@ fun SetSealedDetailSheet(
                     color = TextPrimary
                 )
 
-                val sealedPeekOffsetPx = rememberSwipeDeleteHintOffset(trigger = sealedEditHintStage == 2)
+                val sealedPeekOffsetPx = rememberSwipeDeleteHintOffset(trigger = sealedEntryHintStep == InstanceHintStep.SwipeToDelete)
                 ownedGroup.entries.forEachIndexed { entryIdx, entry ->
                     val isBeingEdited = editingEntry?.id == entry.id
-                    val highlightSealedEditEntry = entryIdx == 0 && sealedEditHintStage > 0
                     val enterEditMode: () -> Unit = {
-                        sealedEditHintStage = 0
+                        sealedEntryHintStep = InstanceHintStep.Hidden
                         editingEntry = entry
                         selectedCondition = runCatching { CardCondition.valueOf(entry.condition) }
                             .getOrDefault(CardCondition.NM)
@@ -2364,28 +2404,45 @@ fun SetSealedDetailSheet(
                             }
                         }
                     )
-                    AnimatedVisibility(
-                        visible = highlightSealedEditEntry,
-                        enter = expandVertically(tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeIn(tween(260)),
-                        exit = shrinkVertically(tween(380, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + fadeOut(tween(300))
-                    ) {
-                        androidx.compose.animation.Crossfade(
-                            targetState = sealedEditHintStage,
-                            animationSpec = tween(320),
-                            label = "sealed_entry_hint_text"
-                        ) { stage ->
-                            Text(
-                                text = if (stage == 2) "Przesuń, aby usunąć." else "Kliknij, aby edytować",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = Color.White.copy(alpha = sealedHintPulseAlpha),
-                                textAlign = TextAlign.Start,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 4.dp)
-                            )
+                    if (entryIdx == 0) {
+                        AnimatedVisibility(
+                            visible = sealedEntryHintStep != InstanceHintStep.Hidden,
+                            enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
+                            exit = shrinkVertically(tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
+                        ) {
+                            AnimatedContent(
+                                targetState = sealedEntryHintStep,
+                                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                                label = "sealed_entry_hint_text"
+                            ) { step ->
+                                when (step) {
+                                    InstanceHintStep.TapToEdit -> Text(
+                                        text = "Dotknij, aby edytować",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = Color.White.copy(alpha = sealedEntryHintBorderAlpha.coerceAtLeast(0.35f)),
+                                        textAlign = TextAlign.Start,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 4.dp)
+                                    )
+                                    InstanceHintStep.SwipeToDelete -> Text(
+                                        text = "Przesuń, aby usunąć",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = Color.White.copy(alpha = sealedEntryHintBorderAlpha.coerceAtLeast(0.35f)),
+                                        textAlign = TextAlign.Start,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 4.dp)
+                                    )
+                                    InstanceHintStep.Hidden -> Spacer(modifier = Modifier.height(0.dp))
+                                }
+                            }
                         }
                     }
                     SwipeToDismissBox(
@@ -2409,28 +2466,18 @@ fun SetSealedDetailSheet(
                                     Modifier
                                 }
                             )
-                            .clip(RoundedCornerShape(16.dp))
-                            .then(
-                                if (highlightSealedEditEntry) {
-                                    Modifier.border(
-                                        width = 2.dp,
-                                        color = Color.White.copy(alpha = sealedHintPulseAlpha),
-                                        shape = RoundedCornerShape(16.dp)
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            ),
+                            .clip(RoundedCornerShape(16.dp)),
                         backgroundContent = {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .fillMaxHeight()
+                                    .clip(RoundedCornerShape(16.dp))
                                     .background(
                                         if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) {
-                                            LossCoral.copy(alpha = 0.24f)
+                                            Color(0xFF4A191C)
                                         } else {
-                                            LossCoral.copy(alpha = 0.12f)
+                                            Color(0xFF331417)
                                         }
                                     )
                                     .padding(horizontal = 18.dp),
@@ -2454,6 +2501,11 @@ fun SetSealedDetailSheet(
                                             translationX = sealedPeekOffsetPx
                                         }
                                     }
+                                    .border(
+                                        width = 1.25.dp,
+                                        color = Color.White.copy(alpha = if (entryIdx == 0) sealedEntryHintBorderAlpha else 0f),
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
                                     .clip(RoundedCornerShape(16.dp))
                                     .clickable(onClick = enterEditMode)
                                     .testTag("edit_sealed_entry_${entry.id}")
@@ -2486,11 +2538,12 @@ fun SetSealedDetailSheet(
                     )
                 }
                 if (isSealedScrollable) {
-                    Spacer(modifier = Modifier.height(48.dp))
+                    Spacer(modifier = Modifier.height(76.dp))
                 }
             }
             }
             }
+            DetailTopOledScrim(modifier = Modifier.align(Alignment.TopCenter))
             androidx.compose.animation.AnimatedVisibility(
                 visible = scrollState.maxValue > 0,
                 enter = fadeIn(tween(180)),
@@ -2565,28 +2618,28 @@ private fun rememberSwipeDeleteHintOffset(trigger: Boolean): Float {
                 offsetAnim.animateTo(
                     targetValue = 0f,
                     animationSpec = androidx.compose.animation.core.spring(
-                        dampingRatio = 0.82f,
-                        stiffness = 340f
+                        dampingRatio = 0.8f,
+                        stiffness = Spring.StiffnessMediumLow
                     )
                 )
             }
             return@LaunchedEffect
         }
-        val targetPx = -with(density) { 82.dp.toPx() }
-        kotlinx.coroutines.delay(250L)
+        val targetPx = -with(density) { 96.dp.toPx() }
+        kotlinx.coroutines.delay(200L)
         offsetAnim.animateTo(
             targetValue = targetPx,
             animationSpec = tween(
-                durationMillis = 380,
-                easing = androidx.compose.animation.core.FastOutSlowInEasing
+                durationMillis = 350,
+                easing = FastOutSlowInEasing
             )
         )
-        kotlinx.coroutines.delay(700L)
+        kotlinx.coroutines.delay(600L)
         offsetAnim.animateTo(
             targetValue = 0f,
             animationSpec = androidx.compose.animation.core.spring(
-                dampingRatio = 0.78f,
-                stiffness = 320f
+                dampingRatio = 0.8f,
+                stiffness = Spring.StiffnessMediumLow
             )
         )
     }
@@ -3207,6 +3260,30 @@ private fun HiResTapHintDialog(
     }
 }
 
+private enum class InstanceHintStep { Hidden, TapToEdit, SwipeToDelete }
+
+@Composable
+private fun DetailTopOledScrim(modifier: Modifier = Modifier) {
+    val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    if (statusBarHeight > 0.dp) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(statusBarHeight + 48.dp)
+                .background(
+                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0.00f to Color.Black,
+                        0.30f to Color.Black.copy(alpha = 0.88f),
+                        0.55f to Color.Black.copy(alpha = 0.52f),
+                        0.78f to Color.Black.copy(alpha = 0.18f),
+                        0.92f to Color.Black.copy(alpha = 0.04f),
+                        1.00f to Color.Transparent
+                    )
+                )
+        )
+    }
+}
+
 @Composable
 private fun DetailBottomOledScrim(modifier: Modifier = Modifier) {
     val navBarHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -3232,15 +3309,15 @@ private fun DetailBottomOledScrim(modifier: Modifier = Modifier) {
 
 @Composable
 private fun rememberHintPulseAlpha(active: Boolean): Float {
-    val alpha = remember { Animatable(0f) }
+    val alpha = remember { Animatable(0.35f) }
     LaunchedEffect(active) {
         if (!active) {
-            alpha.animateTo(0f, tween(200))
+            alpha.snapTo(0.35f)
         } else {
-            alpha.animateTo(1f, tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            alpha.animateTo(0.85f, tween(240, easing = FastOutSlowInEasing))
             while (true) {
-                alpha.animateTo(0.42f, tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-                alpha.animateTo(1f, tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                alpha.animateTo(0.35f, tween(620, easing = FastOutSlowInEasing))
+                alpha.animateTo(0.85f, tween(620, easing = FastOutSlowInEasing))
             }
         }
     }

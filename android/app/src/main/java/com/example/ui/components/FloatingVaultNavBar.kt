@@ -252,8 +252,9 @@ fun FloatingVaultNavBar(
     val latestOnDrag by rememberUpdatedState(onDragPosition)
     val latestOnDragActiveChanged by rememberUpdatedState(onDragActiveChanged)
     val latestSelected by rememberUpdatedState(selectedIndex)
-    val latestShowCollapsed by rememberUpdatedState(isCollapsed && !isSearchOpen)
+    val latestShowCollapsed by rememberUpdatedState(isCollapsed && !isSearchOpen && searchQuery.isBlank())
     val latestIsSearchOpen by rememberUpdatedState(isSearchOpen)
+    val latestSearchQuery by rememberUpdatedState(searchQuery)
     val latestOnSearchAutoClose by rememberUpdatedState(onSearchAutoClose)
     val latestIndicatorProvider by rememberUpdatedState(indicatorPositionProvider)
     val haptic = LocalHapticFeedback.current
@@ -261,7 +262,7 @@ fun FloatingVaultNavBar(
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
-    val showCollapsed = isCollapsed && !isSearchOpen
+    val showCollapsed = isCollapsed && !isSearchOpen && searchQuery.isBlank()
 
     val innerPad = 4.5.dp
     val pillSize = 64.dp
@@ -353,6 +354,7 @@ fun FloatingVaultNavBar(
             }
             if (imeSeenFullyOpen &&
                 latestIsSearchOpen &&
+                latestSearchQuery.isBlank() &&
                 (imeBottom == 0 || (elapsedMs >= 200L && imeBottom < maxImeBottom - imeHideDeltaPx))
             ) {
                 closedByIme = true
