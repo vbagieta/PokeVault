@@ -573,23 +573,29 @@ class PokeVaultRepository(
                 val result = HashMap<String, ItemPriceTrend>(prevByKey.size)
                 for ((key, prev) in prevByKey) {
                     val latest = latestByKey[key] ?: continue
-                    val useManual = (latest.manualPricePln ?: 0.0) > 0.0 && (prev.manualPricePln ?: 0.0) > 0.0
-                    val liveNormalPln: Double? = when (latest.itemType) {
-                        "card" -> liveCardsById[latest.itemId]?.effectiveUnitPricePln(
-                            variant = CardVariant.NORMAL,
-                            eurPlnRate = eurRate,
-                            priceType = priceType,
-                            usdPlnRate = usdRate,
-                            priceSource = globalPriceSource
-                        )?.takeIf { it > 0.0 }
-                        "sealed" -> liveSealedById[latest.itemId]?.effectiveUnitPricePln(
-                            eurPlnRate = eurRate,
-                            priceType = priceType,
-                            usdPlnRate = usdRate,
-                            priceSource = globalPriceSource
-                        )?.takeIf { it > 0.0 }
-                        else -> null
+                    val isTcgSource = latest.priceSource.equals("TCGPLAYER", ignoreCase = true)
+                    val liveCard = if (latest.itemType == "card") liveCardsById[latest.itemId] else null
+                    val liveSealed = if (latest.itemType == "sealed") liveSealedById[latest.itemId] else null
+                    val hasManualOverride = when (latest.itemType) {
+                        "card" -> liveCard != null && liveCard.preferredPriceSource.isNullOrBlank() && (liveCard.manualPricePln ?: 0.0) > 0.0
+                        "sealed" -> liveSealed != null && liveSealed.preferredPriceSource.isNullOrBlank() && (liveSealed.manualPricePln ?: 0.0) > 0.0
+                        else -> false
                     }
+                    val useManual = hasManualOverride && (latest.manualPricePln ?: 0.0) > 0.0 && (prev.manualPricePln ?: 0.0) > 0.0
+                    val liveNormalPln: Double? = when {
+                        useManual -> liveCard?.manualPricePln ?: liveSealed?.manualPricePln
+                        latest.itemType == "card" -> if (isTcgSource) {
+                            liveCard?.effectiveTcgplayerPriceUsd(CardVariant.NORMAL, priceType)?.times(usdRate)
+                        } else {
+                            liveCard?.effectiveMarketPriceEur(CardVariant.NORMAL, priceType)?.times(eurRate)
+                        }
+                        latest.itemType == "sealed" -> if (isTcgSource) {
+                            liveSealed?.effectiveTcgplayerPriceUsd(priceType)?.times(usdRate)
+                        } else {
+                            liveSealed?.effectiveMarketPriceEur(priceType)?.times(eurRate)
+                        }
+                        else -> null
+                    }?.takeIf { it > 0.0 }
                     val curVal = liveNormalPln ?: if (useManual) {
                         latest.manualPricePln
                     } else {
@@ -606,13 +612,11 @@ class PokeVaultRepository(
                         result[key] = ItemPriceTrend(deltaPln = delta, deltaPercent = pct)
                     }
                     if (latest.itemType == "card") {
-                        val liveHoloPln = liveCardsById[latest.itemId]?.effectiveUnitPricePln(
-                            variant = CardVariant.HOLO,
-                            eurPlnRate = eurRate,
-                            priceType = priceType,
-                            usdPlnRate = usdRate,
-                            priceSource = globalPriceSource
-                        )?.takeIf { it > 0.0 }
+                        val liveHoloPln = when {
+                            useManual -> liveCard?.manualPricePln
+                            isTcgSource -> liveCard?.effectiveTcgplayerPriceUsd(CardVariant.HOLO, priceType)?.times(usdRate)
+                            else -> liveCard?.effectiveMarketPriceEur(CardVariant.HOLO, priceType)?.times(eurRate)
+                        }?.takeIf { it > 0.0 }
                         val curHolo = liveHoloPln ?: if (useManual) {
                             latest.manualPricePln
                         } else {

@@ -1654,7 +1654,10 @@ fun SettingsScreen(
                 }
             }
         }
-        com.example.ui.components.VaultEdgeOledScrims()
+        com.example.ui.components.VaultEdgeOledScrims(
+            showTop = scrollState.canScrollBackward,
+            showBottom = scrollState.canScrollForward
+        )
         if (activeSubPage == null) {
             Text(
                 text = "PokéVault ${BuildConfig.VERSION_NAME}",

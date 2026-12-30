@@ -562,49 +562,66 @@ fun SealedArtwork(
     }
 }
 
+val VaultTopScrimFadeHeight = 48.dp
+val VaultBottomScrimFadeHeight = 56.dp
+val VaultBottomScrimExtraClearance = 16.dp
+
 @Composable
 fun VaultEdgeOledScrims(
+    showTop: Boolean = true,
+    showBottom: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val statusBarHeight = androidx.compose.foundation.layout.WindowInsets.statusBars
+    val statusBarHeight = WindowInsets.statusBars
         .asPaddingValues()
         .calculateTopPadding()
-    val navBarHeight = androidx.compose.foundation.layout.WindowInsets.navigationBars
+    val navBarHeight = WindowInsets.navigationBars
         .asPaddingValues()
         .calculateBottomPadding()
+    val topAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (showTop) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 220),
+        label = "vault_top_scrim_alpha"
+    )
+    val bottomAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (showBottom) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 220),
+        label = "vault_bottom_scrim_alpha"
+    )
     Box(modifier = modifier.fillMaxSize()) {
-        if (statusBarHeight > 0.dp) {
+        if (statusBarHeight > 0.dp && topAlpha > 0.005f) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .height(statusBarHeight + 48.dp)
+                    .height(statusBarHeight + VaultTopScrimFadeHeight)
                     .background(
                         brush = Brush.verticalGradient(
-                            0.00f to Color.Black,
-                            0.30f to Color.Black.copy(alpha = 0.88f),
-                            0.55f to Color.Black.copy(alpha = 0.52f),
-                            0.78f to Color.Black.copy(alpha = 0.18f),
-                            0.92f to Color.Black.copy(alpha = 0.04f),
+                            0.00f to Color.Black.copy(alpha = topAlpha),
+                            0.34f to Color.Black.copy(alpha = 0.92f * topAlpha),
+                            0.58f to Color.Black.copy(alpha = 0.56f * topAlpha),
+                            0.80f to Color.Black.copy(alpha = 0.20f * topAlpha),
+                            0.93f to Color.Black.copy(alpha = 0.04f * topAlpha),
                             1.00f to Color.Transparent
                         )
                     )
             )
         }
-        if (navBarHeight > 0.dp) {
+        if (navBarHeight > 0.dp && bottomAlpha > 0.005f) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(navBarHeight + 52.dp)
+                    .height(navBarHeight + VaultBottomScrimFadeHeight)
                     .background(
                         brush = Brush.verticalGradient(
                             0.00f to Color.Transparent,
-                            0.08f to Color.Black.copy(alpha = 0.04f),
-                            0.22f to Color.Black.copy(alpha = 0.18f),
-                            0.45f to Color.Black.copy(alpha = 0.52f),
-                            0.70f to Color.Black.copy(alpha = 0.88f),
-                            1.00f to Color.Black
+                            0.14f to Color.Black.copy(alpha = 0.05f * bottomAlpha),
+                            0.32f to Color.Black.copy(alpha = 0.18f * bottomAlpha),
+                            0.54f to Color.Black.copy(alpha = 0.44f * bottomAlpha),
+                            0.74f to Color.Black.copy(alpha = 0.76f * bottomAlpha),
+                            0.88f to Color.Black.copy(alpha = 0.94f * bottomAlpha),
+                            1.00f to Color.Black.copy(alpha = bottomAlpha)
                         )
                     )
             )

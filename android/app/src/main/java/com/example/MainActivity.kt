@@ -480,44 +480,7 @@ private fun PokeVaultUnlockedContent(
 
         // Smooth OLED-black gradient scrims over top status bar and bottom Android gesture bar
         if (!isScannerOpen && !isSettingsOpen) {
-            val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            val navBarHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            if (statusBarHeight > 0.dp) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .height(statusBarHeight + 48.dp)
-                        .background(
-                            brush = Brush.verticalGradient(
-                                0.00f to androidx.compose.ui.graphics.Color.Black,
-                                0.30f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.88f),
-                                0.55f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.52f),
-                                0.78f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.18f),
-                                0.92f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.04f),
-                                1.00f to androidx.compose.ui.graphics.Color.Transparent
-                            )
-                        )
-                )
-            }
-            if (navBarHeight > 0.dp) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(navBarHeight + 52.dp)
-                        .background(
-                            brush = Brush.verticalGradient(
-                                0.00f to androidx.compose.ui.graphics.Color.Transparent,
-                                0.08f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.04f),
-                                0.22f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.18f),
-                                0.45f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.52f),
-                                0.70f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.88f),
-                                1.00f to androidx.compose.ui.graphics.Color.Black
-                            )
-                        )
-                )
-            }
+            com.example.ui.components.VaultEdgeOledScrims()
         }
 
         // Invisible touch shield absorbing stray taps while hiding the keyboard with the back gesture

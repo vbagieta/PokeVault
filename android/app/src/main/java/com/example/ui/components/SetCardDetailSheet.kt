@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -471,8 +472,8 @@ fun SetCardDetailSheet(
 
                             AnimatedVisibility(
                                 visible = showHiResTapTutorial && activeHiResUri != null,
-                                enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
-                                exit = shrinkVertically(tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
+                                enter = fadeIn(tween(200)) + expandVertically(tween(240, easing = FastOutSlowInEasing)),
+                                exit = fadeOut(tween(200)) + shrinkVertically(tween(260, easing = FastOutSlowInEasing))
                             ) {
                                 Text(
                                     text = "Dotknij, aby powiększyć kartę",
@@ -483,7 +484,7 @@ fun SetCardDetailSheet(
                                     color = Color.White.copy(alpha = cardHintBorderAlpha.coerceAtLeast(0.35f)),
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier
-                                        .padding(top = 6.dp)
+                                        .padding(top = HintTextBorderSpacing)
                                 )
                             }
                         }
@@ -1269,12 +1270,16 @@ fun SetCardDetailSheet(
                     if (entryIdx == 0) {
                         AnimatedVisibility(
                             visible = entryHintStep != InstanceHintStep.Hidden,
-                            enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
-                            exit = shrinkVertically(tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
+                            enter = fadeIn(tween(200)) + expandVertically(tween(240, easing = FastOutSlowInEasing)),
+                            exit = fadeOut(tween(200)) + shrinkVertically(tween(260, easing = FastOutSlowInEasing))
                         ) {
                             AnimatedContent(
                                 targetState = entryHintStep,
-                                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                                transitionSpec = {
+                                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
+                                        fadeOut(tween(180, easing = FastOutSlowInEasing)))
+                                        .using(SizeTransform(clip = false))
+                                },
                                 label = "card_entry_hint_text"
                             ) { step ->
                                 when (step) {
@@ -1288,7 +1293,7 @@ fun SetCardDetailSheet(
                                         textAlign = TextAlign.Start,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(bottom = 4.dp)
+                                            .padding(bottom = HintTextBorderSpacing)
                                     )
                                     InstanceHintStep.SwipeToDelete -> Text(
                                         text = "Przesuń, aby usunąć",
@@ -1300,7 +1305,7 @@ fun SetCardDetailSheet(
                                         textAlign = TextAlign.Start,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(bottom = 4.dp)
+                                            .padding(bottom = HintTextBorderSpacing)
                                     )
                                     InstanceHintStep.Hidden -> Spacer(modifier = Modifier.height(0.dp))
                                 }
@@ -1399,11 +1404,13 @@ fun SetCardDetailSheet(
                         }
                     )
                 }
-                Spacer(modifier = Modifier.height(76.dp))
+                Spacer(modifier = Modifier.height(VaultBottomScrimFadeHeight + VaultBottomScrimExtraClearance))
             }
             }
-            DetailTopOledScrim(modifier = Modifier.align(Alignment.TopCenter))
-            DetailBottomOledScrim(modifier = Modifier.align(Alignment.BottomCenter))
+            VaultEdgeOledScrims(
+                showTop = scrollState.canScrollBackward,
+                showBottom = scrollState.canScrollForward
+            )
             }
         }
     }
@@ -1853,8 +1860,8 @@ fun SetSealedDetailSheet(
 
                             AnimatedVisibility(
                                 visible = showSealedHiResTapTutorial && activeHiResUri != null,
-                                enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
-                                exit = shrinkVertically(tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
+                                enter = fadeIn(tween(200)) + expandVertically(tween(240, easing = FastOutSlowInEasing)),
+                                exit = fadeOut(tween(200)) + shrinkVertically(tween(260, easing = FastOutSlowInEasing))
                             ) {
                                 Text(
                                     text = "Dotknij, aby powiększyć kartę",
@@ -1865,7 +1872,7 @@ fun SetSealedDetailSheet(
                                     color = Color.White.copy(alpha = sealedCardHintBorderAlpha.coerceAtLeast(0.35f)),
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier
-                                        .padding(top = 6.dp)
+                                        .padding(top = HintTextBorderSpacing)
                                 )
                             }
                         }
@@ -2407,12 +2414,16 @@ fun SetSealedDetailSheet(
                     if (entryIdx == 0) {
                         AnimatedVisibility(
                             visible = sealedEntryHintStep != InstanceHintStep.Hidden,
-                            enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
-                            exit = shrinkVertically(tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
+                            enter = fadeIn(tween(200)) + expandVertically(tween(240, easing = FastOutSlowInEasing)),
+                            exit = fadeOut(tween(200)) + shrinkVertically(tween(260, easing = FastOutSlowInEasing))
                         ) {
                             AnimatedContent(
                                 targetState = sealedEntryHintStep,
-                                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                                transitionSpec = {
+                                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
+                                        fadeOut(tween(180, easing = FastOutSlowInEasing)))
+                                        .using(SizeTransform(clip = false))
+                                },
                                 label = "sealed_entry_hint_text"
                             ) { step ->
                                 when (step) {
@@ -2426,7 +2437,7 @@ fun SetSealedDetailSheet(
                                         textAlign = TextAlign.Start,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(bottom = 4.dp)
+                                            .padding(bottom = HintTextBorderSpacing)
                                     )
                                     InstanceHintStep.SwipeToDelete -> Text(
                                         text = "Przesuń, aby usunąć",
@@ -2438,7 +2449,7 @@ fun SetSealedDetailSheet(
                                         textAlign = TextAlign.Start,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(bottom = 4.dp)
+                                            .padding(bottom = HintTextBorderSpacing)
                                     )
                                     InstanceHintStep.Hidden -> Spacer(modifier = Modifier.height(0.dp))
                                 }
@@ -2538,20 +2549,15 @@ fun SetSealedDetailSheet(
                     )
                 }
                 if (isSealedScrollable) {
-                    Spacer(modifier = Modifier.height(76.dp))
+                    Spacer(modifier = Modifier.height(VaultBottomScrimFadeHeight + VaultBottomScrimExtraClearance))
                 }
             }
             }
             }
-            DetailTopOledScrim(modifier = Modifier.align(Alignment.TopCenter))
-            androidx.compose.animation.AnimatedVisibility(
-                visible = scrollState.maxValue > 0,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(180)),
-                modifier = Modifier.align(Alignment.BottomCenter)
-            ) {
-                DetailBottomOledScrim()
-            }
+            VaultEdgeOledScrims(
+                showTop = scrollState.canScrollBackward,
+                showBottom = scrollState.canScrollForward
+            )
             }
         }
     }
@@ -2625,7 +2631,7 @@ private fun rememberSwipeDeleteHintOffset(trigger: Boolean): Float {
             }
             return@LaunchedEffect
         }
-        val targetPx = -with(density) { 96.dp.toPx() }
+        val targetPx = -with(density) { 68.dp.toPx() }
         kotlinx.coroutines.delay(200L)
         offsetAnim.animateTo(
             targetValue = targetPx,
@@ -2638,7 +2644,7 @@ private fun rememberSwipeDeleteHintOffset(trigger: Boolean): Float {
         offsetAnim.animateTo(
             targetValue = 0f,
             animationSpec = androidx.compose.animation.core.spring(
-                dampingRatio = 0.8f,
+                dampingRatio = 0.85f,
                 stiffness = Spring.StiffnessMediumLow
             )
         )
@@ -3259,6 +3265,8 @@ private fun HiResTapHintDialog(
         }
     }
 }
+
+private val HintTextBorderSpacing = 6.dp
 
 private enum class InstanceHintStep { Hidden, TapToEdit, SwipeToDelete }
 

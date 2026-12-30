@@ -130,28 +130,9 @@ fun ItemPriceHistoryDropdown(
     val hasOwnPriceSource = cleanAvg != null || cleanLow != null || cleanAvgHolo != null || cleanLowHolo != null || cleanManual != null
 
     // Hide the "Historia ceny" card completely when there is neither an assigned manual price
-    // nor a Cardmarket ID returning a market price for this card/product.
+    // nor a Cardmarket/TCGplayer market price for this card/product.
     if (!hasOwnPriceSource) {
         return
-    }
-
-    // Ensure opening a card/product with known price(s) updates today's snapshot without wiping Holo columns
-    LaunchedEffect(itemType, itemId, priceSource, cleanAvg, cleanLow, cleanAvgHolo, cleanLowHolo, cleanManual, eurPlnRate) {
-        val effective = cleanManual ?: cleanAvg ?: cleanLow ?: cleanAvgHolo ?: cleanLowHolo
-        if (effective != null && effective > 0.0) {
-            repository.recordItemPriceSnapshot(
-                itemType = itemType,
-                itemId = itemId,
-                pricePln = effective,
-                eurPlnRate = eurPlnRate,
-                avgPricePln = cleanAvg,
-                lowPricePln = cleanLow,
-                avgHoloPricePln = cleanAvgHolo,
-                lowHoloPricePln = cleanLowHolo,
-                manualPricePln = cleanManual,
-                priceSource = priceSource
-            )
-        }
     }
 
     val realSnapshots by remember(repository, itemType, itemId, priceSource) {
@@ -164,7 +145,7 @@ fun ItemPriceHistoryDropdown(
         repository.observeCardTrendRange()
     }.collectAsState(initial = ChartRange.D7)
     val allSnapshots = remember(
-        demoModeEnabled, realSnapshots, itemType, itemId,
+        demoModeEnabled, realSnapshots, itemType, itemId, priceSource,
         cleanAvg, cleanLow, cleanAvgHolo, cleanLowHolo, cleanManual, eurPlnRate
     ) {
         if (demoModeEnabled) {
@@ -198,20 +179,21 @@ fun ItemPriceHistoryDropdown(
     val showSourceSwitch = hasCardmarket && hasManual
 
     var expanded by remember(itemType, rememberExpandedKey) { mutableStateOf(false) }
-    var selectedSource by remember(itemType, itemId, hasManual) {
-        mutableStateOf(if (hasManual) PriceHistorySource.MANUAL else PriceHistorySource.CARDMARKET)
+    var selectedSource by remember(itemType, itemId, priceSource, hasManual) {
+        mutableStateOf(if (hasManual && !hasCardmarket) PriceHistorySource.MANUAL else PriceHistorySource.CARDMARKET)
     }
     val effectiveSource = when {
         showSourceSwitch -> selectedSource
+        hasCardmarket -> PriceHistorySource.CARDMARKET
         hasManual -> PriceHistorySource.MANUAL
         else -> PriceHistorySource.CARDMARKET
     }
 
     var selectedRange by remember(itemType, rememberExpandedKey, defaultTrendRange) { mutableStateOf(defaultTrendRange) }
-    var selectedIdx by remember(itemType, itemId) { mutableStateOf<Int?>(null) }
-    var isScrubbing by remember(itemType, itemId) { mutableStateOf(false) }
+    var selectedIdx by remember(itemType, itemId, priceSource) { mutableStateOf<Int?>(null) }
+    var isScrubbing by remember(itemType, itemId, priceSource) { mutableStateOf(false) }
 
-    LaunchedEffect(selectedRange, effectiveSource, priceType, isHoloVariant, itemId) {
+    LaunchedEffect(selectedRange, effectiveSource, priceSource, priceType, isHoloVariant, itemId) {
         isScrubbing = false
         selectedIdx = null
     }
