@@ -488,9 +488,9 @@ private fun PokeVaultUnlockedContent(
             }
         }
 
-        // Smooth OLED-black gradient scrims over top status bar and bottom Android gesture bar
+        // Smooth progressive blur + subtle dark tint over top status bar and bottom Android gesture bar
         if (!isScannerOpen && !isSettingsOpen) {
-            com.example.ui.components.VaultEdgeOledScrims()
+            com.example.ui.components.VaultEdgeOledScrims(backdrop = navBackdrop)
         }
 
         // Invisible touch shield absorbing stray taps while hiding the keyboard with the back gesture

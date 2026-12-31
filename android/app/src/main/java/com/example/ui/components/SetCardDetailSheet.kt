@@ -1407,7 +1407,8 @@ fun SetCardDetailSheet(
             }
             VaultEdgeOledScrims(
                 showTop = scrollState.canScrollBackward,
-                showBottom = scrollState.canScrollForward
+                showBottom = scrollState.canScrollForward,
+                backdrop = sheetBackdrop
             )
             }
         }
@@ -2561,7 +2562,8 @@ fun SetSealedDetailSheet(
             }
             VaultEdgeOledScrims(
                 showTop = scrollState.canScrollBackward,
-                showBottom = scrollState.canScrollForward
+                showBottom = scrollState.canScrollForward,
+                backdrop = sheetBackdrop
             )
             }
         }

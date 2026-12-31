@@ -326,6 +326,7 @@ fun SettingsScreen(
             )
     ) {
         val scrollState = rememberScrollState()
+        val settingsEdgeBackdrop = rememberLayerBackdrop()
         LaunchedEffect(activeSubPage) {
             scrollState.scrollTo(0)
         }
@@ -557,6 +558,7 @@ fun SettingsScreen(
                     }
                 }
                 .background(ObsidianBg)
+                .layerBackdrop(settingsEdgeBackdrop)
                 .onGloballyPositioned { coords ->
                     viewportBottomY = coords.positionInRoot().y + coords.size.height
                 }
@@ -1685,7 +1687,8 @@ fun SettingsScreen(
         }
         com.example.ui.components.VaultEdgeOledScrims(
             showTop = scrollState.canScrollBackward,
-            showBottom = scrollState.canScrollForward
+            showBottom = scrollState.canScrollForward,
+            backdrop = settingsEdgeBackdrop
         )
         if (activeSubPage == null) {
             Text(

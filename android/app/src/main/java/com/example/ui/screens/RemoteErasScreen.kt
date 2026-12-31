@@ -62,6 +62,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.example.data.remote.RemoteEraDto
 import com.example.ui.components.horizontalTabSwipeGesture
 import com.example.ui.theme.CyanAccent
@@ -189,10 +191,12 @@ fun RemoteErasScreen(
             ),
         contentAlignment = Alignment.TopCenter
     ) {
+        val erasEdgeBackdrop = rememberLayerBackdrop()
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 720.dp)
-                .fillMaxSize(),
+                .fillMaxSize()
+                .layerBackdrop(erasEdgeBackdrop),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(
                 start = 16.dp,
@@ -346,7 +350,7 @@ fun RemoteErasScreen(
                 Spacer(modifier = Modifier.navigationBarsPadding())
             }
         }
-        com.example.ui.components.VaultEdgeOledScrims()
+        com.example.ui.components.VaultEdgeOledScrims(backdrop = erasEdgeBackdrop)
     }
 
     val pendingDeleteEra = eraToDelete

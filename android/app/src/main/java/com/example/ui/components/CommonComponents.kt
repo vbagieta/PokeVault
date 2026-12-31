@@ -180,6 +180,7 @@ import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultSurfaceHighest
 import com.example.ui.util.SetImageColorExtractor
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.onClick
@@ -563,13 +564,14 @@ fun SealedArtwork(
 }
 
 val VaultTopScrimFadeHeight = 28.dp
-val VaultBottomScrimFadeHeight = 72.dp
+val VaultBottomScrimFadeHeight = 52.dp
 val VaultBottomScrimExtraClearance = 16.dp
 
 @Composable
 fun VaultEdgeOledScrims(
     showTop: Boolean = true,
     showBottom: Boolean = true,
+    backdrop: LayerBackdrop? = null,
     modifier: Modifier = Modifier
 ) {
     val statusBarHeight = WindowInsets.statusBars
@@ -590,42 +592,140 @@ fun VaultEdgeOledScrims(
     )
     Box(modifier = modifier.fillMaxSize()) {
         if (statusBarHeight > 0.dp && topAlpha > 0.005f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(statusBarHeight + VaultTopScrimFadeHeight)
-                    .background(
-                        brush = Brush.verticalGradient(
-                            0.00f to Color.Black.copy(alpha = topAlpha),
-                            0.42f to Color.Black.copy(alpha = 0.94f * topAlpha),
-                            0.58f to Color.Black.copy(alpha = 0.64f * topAlpha),
-                            0.74f to Color.Black.copy(alpha = 0.30f * topAlpha),
-                            0.88f to Color.Black.copy(alpha = 0.08f * topAlpha),
-                            1.00f to Color.Transparent
-                        )
+            val topHeight = statusBarHeight + VaultTopScrimFadeHeight
+            if (backdrop != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(topHeight)
+                        .graphicsLayer {
+                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                            alpha = topAlpha
+                        }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0.00f to Color.Black,
+                                    0.54f to Color.Black,
+                                    0.70f to Color.Black.copy(alpha = 0.72f),
+                                    0.84f to Color.Black.copy(alpha = 0.28f),
+                                    0.94f to Color.Black.copy(alpha = 0.05f),
+                                    1.00f to Color.Transparent
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawBackdrop(
+                                backdrop = backdrop,
+                                shape = { androidx.compose.ui.graphics.RectangleShape },
+                                effects = {
+                                    blur(18.dp.toPx(), androidx.compose.ui.graphics.TileMode.Clamp)
+                                },
+                                highlight = { null },
+                                shadow = { null },
+                                onDrawSurface = {
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0.00f to Color.Black.copy(alpha = 0.42f),
+                                            0.56f to Color.Black.copy(alpha = 0.26f),
+                                            0.82f to Color.Black.copy(alpha = 0.08f),
+                                            1.00f to Color.Transparent
+                                        )
+                                    )
+                                }
+                            )
                     )
-            )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(topHeight)
+                        .background(
+                            brush = Brush.verticalGradient(
+                                0.00f to Color.Black.copy(alpha = 0.65f * topAlpha),
+                                0.55f to Color.Black.copy(alpha = 0.38f * topAlpha),
+                                0.82f to Color.Black.copy(alpha = 0.12f * topAlpha),
+                                1.00f to Color.Transparent
+                            )
+                        )
+                )
+            }
         }
         if (navBarHeight > 0.dp && bottomAlpha > 0.005f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(navBarHeight + VaultBottomScrimFadeHeight)
-                    .background(
-                        brush = Brush.verticalGradient(
-                            0.00f to Color.Transparent,
-                            0.12f to Color.Black.copy(alpha = 0.03f * bottomAlpha),
-                            0.25f to Color.Black.copy(alpha = 0.10f * bottomAlpha),
-                            0.40f to Color.Black.copy(alpha = 0.22f * bottomAlpha),
-                            0.56f to Color.Black.copy(alpha = 0.40f * bottomAlpha),
-                            0.72f to Color.Black.copy(alpha = 0.64f * bottomAlpha),
-                            0.86f to Color.Black.copy(alpha = 0.86f * bottomAlpha),
-                            1.00f to Color.Black.copy(alpha = bottomAlpha)
-                        )
+            val bottomHeight = navBarHeight + VaultBottomScrimFadeHeight
+            if (backdrop != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(bottomHeight)
+                        .graphicsLayer {
+                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                            alpha = bottomAlpha
+                        }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0.00f to Color.Transparent,
+                                    0.08f to Color.Black.copy(alpha = 0.06f),
+                                    0.22f to Color.Black.copy(alpha = 0.28f),
+                                    0.40f to Color.Black.copy(alpha = 0.72f),
+                                    0.58f to Color.Black,
+                                    1.00f to Color.Black
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawBackdrop(
+                                backdrop = backdrop,
+                                shape = { androidx.compose.ui.graphics.RectangleShape },
+                                effects = {
+                                    blur(18.dp.toPx(), androidx.compose.ui.graphics.TileMode.Clamp)
+                                },
+                                highlight = { null },
+                                shadow = { null },
+                                onDrawSurface = {
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0.00f to Color.Transparent,
+                                            0.22f to Color.Black.copy(alpha = 0.08f),
+                                            0.52f to Color.Black.copy(alpha = 0.26f),
+                                            1.00f to Color.Black.copy(alpha = 0.44f)
+                                        )
+                                    )
+                                }
+                            )
                     )
-            )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(bottomHeight)
+                        .background(
+                            brush = Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                0.22f to Color.Black.copy(alpha = 0.12f * bottomAlpha),
+                                0.55f to Color.Black.copy(alpha = 0.38f * bottomAlpha),
+                                1.00f to Color.Black.copy(alpha = 0.65f * bottomAlpha)
+                            )
+                        )
+                )
+            }
         }
     }
 }
