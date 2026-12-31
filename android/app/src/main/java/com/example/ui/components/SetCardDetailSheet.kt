@@ -2906,8 +2906,10 @@ private fun FullscreenHiResImageDialog(
                     backdrop = backdrop,
                     shape = { androidx.compose.ui.graphics.RectangleShape },
                     effects = {
-                        blur((24f * appearAnim.value).dp.toPx().coerceAtLeast(0.1f))
+                        blur((24f * appearAnim.value).dp.toPx().coerceAtLeast(0.1f), androidx.compose.ui.graphics.TileMode.Clamp)
                     },
+                    highlight = { null },
+                    shadow = { null },
                     onDrawSurface = {
                         drawRect(Color.Black.copy(alpha = 0.44f * appearAnim.value))
                     }
