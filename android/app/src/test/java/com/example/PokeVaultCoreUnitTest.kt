@@ -306,8 +306,8 @@ class PokeVaultCoreUnitTest {
             assertEquals("ME", parsed.moduleId)
             assertEquals("Mega Evolution", parsed.eraLabel)
             assertEquals("1.0.0", parsed.schemaVersion)
-            // ZH set is skipped, EN and JP are imported
-            assertEquals(2, parsed.sets.size)
+            // Dynamic languages: EN, JP and ZH are all imported
+            assertEquals(3, parsed.sets.size)
             val enSet = parsed.sets.first { it.setId == "ME01" }
             assertEquals("en", enSet.language)
             assertEquals("MEG", enSet.apiSetId)

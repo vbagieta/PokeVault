@@ -562,8 +562,8 @@ fun SealedArtwork(
     }
 }
 
-val VaultTopScrimFadeHeight = 76.dp
-val VaultBottomScrimFadeHeight = 88.dp
+val VaultTopScrimFadeHeight = 28.dp
+val VaultBottomScrimFadeHeight = 72.dp
 val VaultBottomScrimExtraClearance = 16.dp
 
 @Composable
@@ -598,12 +598,10 @@ fun VaultEdgeOledScrims(
                     .background(
                         brush = Brush.verticalGradient(
                             0.00f to Color.Black.copy(alpha = topAlpha),
-                            0.18f to Color.Black.copy(alpha = 0.90f * topAlpha),
-                            0.34f to Color.Black.copy(alpha = 0.72f * topAlpha),
-                            0.50f to Color.Black.copy(alpha = 0.50f * topAlpha),
-                            0.65f to Color.Black.copy(alpha = 0.30f * topAlpha),
-                            0.78f to Color.Black.copy(alpha = 0.14f * topAlpha),
-                            0.90f to Color.Black.copy(alpha = 0.04f * topAlpha),
+                            0.42f to Color.Black.copy(alpha = 0.94f * topAlpha),
+                            0.58f to Color.Black.copy(alpha = 0.64f * topAlpha),
+                            0.74f to Color.Black.copy(alpha = 0.30f * topAlpha),
+                            0.88f to Color.Black.copy(alpha = 0.08f * topAlpha),
                             1.00f to Color.Transparent
                         )
                     )

@@ -108,6 +108,7 @@ class PokeVaultRepository(
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cmHistorySyncMutex = kotlinx.coroutines.sync.Mutex()
+    private val snapshotMutex = kotlinx.coroutines.sync.Mutex()
 
     private val _emptySpotlightCard = MutableStateFlow<CardCatalogEntity?>(null)
     val emptySpotlightCard: StateFlow<CardCatalogEntity?> = _emptySpotlightCard.asStateFlow()
@@ -1288,6 +1289,11 @@ class PokeVaultRepository(
             cardCatalogDao.updatePreferredPriceSource(cardId, source?.name)
             if (source == MarketPriceSource.TCGPLAYER) {
                 ensureCardTcgplayerPriceLoaded(cardId)
+                // Re-verify the user didn't switch back to Cardmarket while network call was in flight
+                val current = cardCatalogDao.getCardById(cardId)?.preferredPriceSource
+                if (!current.equals(MarketPriceSource.TCGPLAYER.name, ignoreCase = true)) {
+                    return@withContext
+                }
             }
             recordTodaySnapshot()
         }
@@ -1298,6 +1304,10 @@ class PokeVaultRepository(
             sealedProductDao.updatePreferredPriceSource(sealedId, source?.name)
             if (source == MarketPriceSource.TCGPLAYER) {
                 ensureSealedTcgplayerPriceLoaded(sealedId)
+                val current = sealedProductDao.getSealedByIdsOnce(listOf(sealedId)).firstOrNull()?.preferredPriceSource
+                if (!current.equals(MarketPriceSource.TCGPLAYER.name, ignoreCase = true)) {
+                    return@withContext
+                }
             }
             recordTodaySnapshot()
         }
@@ -1308,14 +1318,10 @@ class PokeVaultRepository(
         if (!cmHistorySyncMutex.tryLock()) return@withContext
         try {
             val ownedCards = collectionDao.getCollectionWithCardsOnce()
-                .filterNot { !it.card.cardId.startsWith("custom_") && it.card.language.lowercase().startsWith("zh") }
             val ownedSealed = sealedCollectionDao?.getSealedCollectionWithProductsOnce().orEmpty()
-                .filterNot { !it.sealed.sealedId.startsWith("custom_sealed_") && it.sealed.language.lowercase().startsWith("zh") }
 
             val allCatalogCards = cardCatalogDao.getAllCardsWithProductIdOnce()
-                .filterNot { !it.cardId.startsWith("custom_") && it.language.lowercase().startsWith("zh") }
             val allCatalogSealed = sealedProductDao.getAllSealedWithProductIdOnce()
-                .filterNot { !it.sealedId.startsWith("custom_sealed_") && it.language.lowercase().startsWith("zh") }
 
             val cardsByCmId = (allCatalogCards + ownedCards.map { it.card }).distinctBy { it.cardId }
                 .filter { (it.cardmarketProductId ?: 0L) > 0L }
@@ -2853,17 +2859,22 @@ class PokeVaultRepository(
         overrideRate: Double? = null,
         overrideUsdRate: Double? = null
     ) {
+        snapshotMutex.lock()
+        try {
+            recordTodaySnapshotInternal(overrideRate, overrideUsdRate)
+        } finally {
+            snapshotMutex.unlock()
+        }
+    }
+
+    private suspend fun recordTodaySnapshotInternal(
+        overrideRate: Double? = null,
+        overrideUsdRate: Double? = null
+    ) {
         val prefs = preferences.getSnapshot()
         val globalSource = MarketPriceSource.fromRaw(prefs.priceSourceMode)
         val items = collectionDao.getCollectionWithCardsOnce()
-            .filterNot {
-                !it.card.cardId.startsWith("custom_") && it.card.language.lowercase().startsWith("zh")
-            }
-        val sealedItems = sealedCollectionDao?.getSealedCollectionWithProductsOnce()
-            ?.filterNot {
-                !it.sealed.sealedId.startsWith("custom_sealed_") && it.sealed.language.lowercase().startsWith("zh")
-            }
-            .orEmpty()
+        val sealedItems = sealedCollectionDao?.getSealedCollectionWithProductsOnce().orEmpty()
         val hasPortfolioData = items.isNotEmpty() || sealedItems.isNotEmpty() || snapshotDao.getAllSnapshotsOnce().isNotEmpty()
         // When TCGplayer is selected globally, record historical item prices ONLY for items in the user's collection
         val recordAllCatalog = prefs.recordAllCatalogPricesHistory && globalSource == MarketPriceSource.CARDMARKET

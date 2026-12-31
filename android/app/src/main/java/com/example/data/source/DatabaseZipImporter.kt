@@ -650,7 +650,7 @@ class DatabaseZipImporter(
             // Filter out Chinese sets (app supports EN and JP)
             val activeRawSets = rawSets.filter { dto ->
                 val lang = dto.language.trim().lowercase()
-                dto.id.isNotBlank() && !lang.startsWith("zh") && lang != "cn" && lang != "chinese"
+                dto.id.isNotBlank()
             }
 
             fun resolveImageFile(rawImagePath: String): String? {
@@ -955,9 +955,6 @@ class DatabaseZipImporter(
                 val seenCardIds = HashSet<String>(cards.size)
                 cards.forEachIndexed { idx, dto ->
                     val rawExplicitLang = dto.language?.trim()?.takeIf { it.isNotEmpty() }?.lowercase()
-                    if (rawExplicitLang != null && rawExplicitLang.startsWith("zh")) {
-                        return@forEachIndexed
-                    }
                     val cardLanguage = if (rawExplicitLang == "ja") "ja" else setLang
                     val num = parsedNumbers[idx]
                     val cardName = dto.productName.trim().ifBlank { "Karta #${idx + 1}" }
@@ -1210,8 +1207,7 @@ class DatabaseZipImporter(
         ): String? {
             if (!explicitLang.isNullOrBlank()) {
                 val lower = explicitLang.lowercase()
-                if (lower.startsWith("zh")) return null
-                return if (lower == "ja") "ja" else "en"
+                return lower
             }
             val combined = buildString {
                 append(setName)

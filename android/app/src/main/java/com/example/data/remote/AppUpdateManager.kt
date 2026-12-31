@@ -266,15 +266,35 @@ object AppUpdateManager {
     }
 
     internal fun isRemoteNewer(remoteVersion: String, currentVersion: String): Boolean {
-        val r = parseSemver(remoteVersion)
-        val c = parseSemver(currentVersion)
-        val maxLen = maxOf(r.size, c.size)
+        val rBase = parseSemver(remoteVersion)
+        val cBase = parseSemver(currentVersion)
+        val maxLen = maxOf(rBase.size, cBase.size)
         for (i in 0 until maxLen) {
-            val rv = r.getOrElse(i) { 0 }
-            val cv = c.getOrElse(i) { 0 }
+            val rv = rBase.getOrElse(i) { 0 }
+            val cv = cBase.getOrElse(i) { 0 }
             if (rv != cv) return rv > cv
         }
-        return false
+        val rRank = parseSuffixRank(remoteVersion)
+        val cRank = parseSuffixRank(currentVersion)
+        if (rRank.first != cRank.first) return rRank.first > cRank.first
+        if (rRank.second != cRank.second) return rRank.second > cRank.second
+        return rRank.third > cRank.third
+    }
+
+    private fun parseSuffixRank(version: String): Triple<Int, Int, String> {
+        val clean = version.trim().removePrefix("v").removePrefix("V")
+        val dashIdx = clean.indexOf('-')
+        if (dashIdx < 0) return Triple(0, 0, "")
+        val suffix = clean.substring(dashIdx + 1).trim().lowercase()
+        if (suffix.isEmpty()) return Triple(0, 0, "")
+        val num = Regex("""(\d+)$""").find(suffix)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+        return when {
+            suffix.startsWith("hotfix") || suffix.startsWith("patch") || suffix.startsWith("fix") -> Triple(1, num, suffix)
+            suffix.startsWith("rc") -> Triple(-1, num, suffix)
+            suffix.startsWith("beta") -> Triple(-2, num, suffix)
+            suffix.startsWith("alpha") -> Triple(-3, num, suffix)
+            else -> Triple(1, num, suffix)
+        }
     }
 
     private fun parseSemver(version: String): List<Int> =
