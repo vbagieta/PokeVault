@@ -1638,22 +1638,13 @@ private fun EmptyCollectionState(
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
+        // Keep header space reserved; the real interactive header (with + and Settings) is rendered as an overlay above.
         FloatingLiquidHeader(
             backdrop = null,
             horizontalPadding = 16.dp,
             showStatusBarScrim = false
         ) {
-            Text(
-                text = "PokéVault",
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = TextPrimary,
-                maxLines = 1,
-                modifier = Modifier.weight(1f)
-            )
-            SettingsIconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier.testTag("settings_button")
-            )
+            Spacer(modifier = Modifier.height(42.dp))
         }
 
         Column(
