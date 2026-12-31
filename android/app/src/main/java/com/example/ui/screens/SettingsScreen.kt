@@ -287,6 +287,22 @@ fun SettingsScreen(
         }
     }
 
+    val exportImagesZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportCustomImagesZip(context, uri)
+        }
+    }
+
+    val importImagesZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importCustomImagesZip(context, uri)
+        }
+    }
+
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -1603,6 +1619,70 @@ fun SettingsScreen(
                                 icon = Icons.Filled.KeyboardArrowDown,
                                 enabled = !state.isBusy,
                                 onClick = { showImportChoiceDialog = true },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                SettingsDivider()
+
+                var imagesBackupExpanded by remember { mutableStateOf(false) }
+                SettingsRow(
+                    icon = VaultIcons.CloudBackup,
+                    title = "Własne obrazki (ZIP)",
+                    subtitle = "Eksportuj lub przywróć lokalne zdjęcia kart i produktów.",
+                    onClick = { imagesBackupExpanded = !imagesBackupExpanded },
+                    trailing = {
+                        Icon(
+                            imageVector = if (imagesBackupExpanded) {
+                                Icons.Filled.KeyboardArrowUp
+                            } else {
+                                Icons.Filled.KeyboardArrowDown
+                            },
+                            contentDescription = null,
+                            tint = TextMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("settings_images_backup_toggle")
+                )
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = imagesBackupExpanded,
+                    enter = androidx.compose.animation.expandVertically(
+                        expandFrom = Alignment.Top,
+                        animationSpec = VaultSpringVisibility
+                    ) + androidx.compose.animation.fadeIn(animationSpec = tween(durationMillis = 160)),
+                    exit = androidx.compose.animation.shrinkVertically(
+                        shrinkTowards = Alignment.Top,
+                        animationSpec = VaultSpringVisibility
+                    ) + androidx.compose.animation.fadeOut(animationSpec = tween(durationMillis = 120))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SecondaryActionButton(
+                                text = "Eksport",
+                                icon = Icons.Filled.KeyboardArrowUp,
+                                enabled = !state.isBusy && hiResState.totalCount > 0,
+                                onClick = {
+                                    val dateStamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+                                    exportImagesZipLauncher.launch("pokevault_images_$dateStamp.zip")
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SecondaryActionButton(
+                                text = "Import",
+                                icon = Icons.Filled.KeyboardArrowDown,
+                                enabled = !state.isBusy,
+                                onClick = {
+                                    importImagesZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                         }

@@ -689,6 +689,44 @@ class SettingsViewModel(
         }
     }
 
+    fun exportCustomImagesZip(context: Context, uri: Uri) {
+        if (com.example.data.remote.HiResImageManager.state.value.isDownloading) return
+        viewModelScope.launch {
+            busyFlow.value = true
+            com.example.data.remote.HiResImageManager.exportImagesZip(context, uri)
+                .onSuccess { count ->
+                    statusMessageFlow.value = if (count > 0) {
+                        "Wyeksportowano ${com.example.ui.util.Formatters.formatInt(count)} obrazków do pliku ZIP."
+                    } else {
+                        "Brak lokalnych obrazków do eksportu."
+                    }
+                }
+                .onFailure { err ->
+                    statusMessageFlow.value = "Błąd eksportu obrazków: ${err.localizedMessage ?: "nieznany błąd"}"
+                }
+            busyFlow.value = false
+        }
+    }
+
+    fun importCustomImagesZip(context: Context, uri: Uri) {
+        if (com.example.data.remote.HiResImageManager.state.value.isDownloading) return
+        viewModelScope.launch {
+            busyFlow.value = true
+            com.example.data.remote.HiResImageManager.importImagesZip(context, uri)
+                .onSuccess { count ->
+                    statusMessageFlow.value = if (count > 0) {
+                        "Zaimportowano ${com.example.ui.util.Formatters.formatInt(count)} obrazków z pliku ZIP."
+                    } else {
+                        "Nie znaleziono obrazków do zaimportowania w archiwum ZIP."
+                    }
+                }
+                .onFailure { err ->
+                    statusMessageFlow.value = "Błąd importu obrazków: ${err.localizedMessage ?: "nieznany błąd"}"
+                }
+            busyFlow.value = false
+        }
+    }
+
     class Factory(
         private val repository: PokeVaultRepository,
         private val remoteCatalogManager: RemoteCatalogManager? = null

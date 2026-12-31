@@ -539,6 +539,164 @@ object HiResImageManager {
         cleared
     }
 
+    suspend fun exportImagesZip(context: Context, destUri: android.net.Uri): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val appCtx = context.applicationContext
+            val root = rootDir(appCtx)
+            val indexData = readIndexData(appCtx)
+            val validCards = LinkedHashMap<String, String>()
+            val validSealed = LinkedHashMap<String, String>()
+            val filesToPack = LinkedHashMap<String, File>()
+
+            for ((id, rel) in indexData.cards) {
+                val f = File(root, rel)
+                if (f.exists() && f.isFile && f.length() >= MIN_VALID_IMAGE_BYTES) {
+                    validCards[id] = rel
+                    filesToPack[rel] = f
+                }
+            }
+            for ((id, rel) in indexData.sealed) {
+                val f = File(root, rel)
+                if (f.exists() && f.isFile && f.length() >= MIN_VALID_IMAGE_BYTES) {
+                    validSealed[id] = rel
+                    filesToPack[rel] = f
+                }
+            }
+            if (filesToPack.isEmpty()) {
+                return@runCatching 0
+            }
+
+            val indexObj = JSONObject().apply {
+                put("cards", JSONObject(validCards))
+                put("sealed", JSONObject(validSealed))
+                put("sha256", JSONObject(indexData.sha256ById.filterKeys { it in validCards || it in validSealed }))
+            }
+
+            val outStream = appCtx.contentResolver.openOutputStream(destUri)
+                ?: error("Nie można otworzyć pliku docelowego.")
+            outStream.use { rawOut ->
+                java.util.zip.ZipOutputStream(rawOut.buffered()).use { zip ->
+                    zip.putNextEntry(java.util.zip.ZipEntry("index.json"))
+                    zip.write(indexObj.toString().toByteArray(Charsets.UTF_8))
+                    zip.closeEntry()
+
+                    for ((rel, file) in filesToPack) {
+                        val normalized = rel.replace('\\', '/').trimStart('/')
+                        zip.putNextEntry(java.util.zip.ZipEntry(normalized))
+                        file.inputStream().buffered().use { input ->
+                            input.copyTo(zip)
+                        }
+                        zip.closeEntry()
+                    }
+                }
+            }
+            filesToPack.size
+        }
+    }
+
+    suspend fun importImagesZip(context: Context, sourceUri: android.net.Uri): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val appCtx = context.applicationContext
+            val root = rootDir(appCtx).apply { mkdirs() }
+            val canonicalRoot = root.canonicalFile
+            var importedIndexJson: JSONObject? = null
+            val extractedFiles = HashSet<String>()
+
+            val inStream = appCtx.contentResolver.openInputStream(sourceUri)
+                ?: error("Nie można otworzyć pliku ZIP.")
+            inStream.use { rawIn ->
+                java.util.zip.ZipInputStream(rawIn.buffered()).use { zip ->
+                    while (true) {
+                        val entry = zip.nextEntry ?: break
+                        try {
+                            if (entry.isDirectory) continue
+                            val cleanName = entry.name.replace('\\', '/').trimStart('/')
+                            if (cleanName.isBlank() || cleanName.contains("..")) continue
+
+                            if (cleanName.equals("index.json", ignoreCase = true)) {
+                                val text = zip.readBytes().toString(Charsets.UTF_8)
+                                importedIndexJson = JSONObject(text)
+                            } else if (cleanName.startsWith("cards/") || cleanName.startsWith("sealed/")) {
+                                val targetFile = File(root, cleanName).canonicalFile
+                                if (!targetFile.path.startsWith(canonicalRoot.path + File.separator)) continue
+                                targetFile.parentFile?.mkdirs()
+                                val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
+                                val bytesWritten = tmpFile.outputStream().buffered().use { out ->
+                                    zip.copyTo(out)
+                                }
+                                if (bytesWritten >= MIN_VALID_IMAGE_BYTES) {
+                                    if (targetFile.exists()) targetFile.delete()
+                                    if (!tmpFile.renameTo(targetFile)) {
+                                        tmpFile.copyTo(targetFile, overwrite = true)
+                                        tmpFile.delete()
+                                    }
+                                    extractedFiles.add(cleanName)
+                                } else {
+                                    tmpFile.delete()
+                                }
+                            }
+                        } finally {
+                            zip.closeEntry()
+                        }
+                    }
+                }
+            }
+
+            val indexObj = importedIndexJson
+                ?: error("Archiwum ZIP nie zawiera pliku index.json z obrazkami.")
+            val currentIndex = readIndexData(appCtx)
+            var importedCount = 0
+
+            indexObj.optJSONObject("cards")?.let { cardsObj ->
+                val keys = cardsObj.keys()
+                while (keys.hasNext()) {
+                    val id = keys.next()
+                    val rel = cardsObj.optString(id).replace('\\', '/').trimStart('/')
+                    if (rel.isNotBlank() && rel in extractedFiles) {
+                        val oldRel = currentIndex.cards[id]
+                        if (!oldRel.isNullOrBlank() && oldRel != rel) {
+                            File(root, oldRel).takeIf { it.exists() }?.delete()
+                        }
+                        currentIndex.cards[id] = rel
+                        currentIndex.dismissedSha256ById.remove(id)
+                        importedCount++
+                    }
+                }
+            }
+            indexObj.optJSONObject("sealed")?.let { sealedObj ->
+                val keys = sealedObj.keys()
+                while (keys.hasNext()) {
+                    val id = keys.next()
+                    val rel = sealedObj.optString(id).replace('\\', '/').trimStart('/')
+                    if (rel.isNotBlank() && rel in extractedFiles) {
+                        val oldRel = currentIndex.sealed[id]
+                        if (!oldRel.isNullOrBlank() && oldRel != rel) {
+                            File(root, oldRel).takeIf { it.exists() }?.delete()
+                        }
+                        currentIndex.sealed[id] = rel
+                        currentIndex.dismissedSha256ById.remove(id)
+                        importedCount++
+                    }
+                }
+            }
+            indexObj.optJSONObject("sha256")?.let { shaObj ->
+                val keys = shaObj.keys()
+                while (keys.hasNext()) {
+                    val id = keys.next()
+                    val sha = shaObj.optString(id)
+                    if (sha.isNotBlank() && (id in currentIndex.cards || id in currentIndex.sealed)) {
+                        currentIndex.sha256ById[id] = sha
+                    }
+                }
+            }
+
+            writeIndex(appCtx, currentIndex)
+            reloadFromDisk(appCtx)
+            runCatching { appCtx.imageLoader.memoryCache?.clear() }
+            importedCount
+        }
+    }
+
     private suspend fun downloadSingleImageWithRetry(
         tcgplayerId: Long,
         targetFile: File,

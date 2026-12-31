@@ -140,10 +140,12 @@ import com.example.domain.model.effectiveTcgplayerPriceUsd
 import com.example.domain.model.effectiveUnitPricePln
 import com.example.domain.model.effectiveUnitPricePlnWithFallback
 import com.example.domain.model.hasManualPriceOverride
+import com.example.domain.model.highResImageUrl
 import com.example.domain.model.normalizedRarityBucket
 import com.example.domain.model.printVariantLabel
 import com.example.domain.model.resolveEffectivePriceSource
 import com.example.domain.model.sortedPrintVariants
+import com.example.domain.model.thumbnailImageUrl
 import com.example.ui.theme.AmberNotice
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.LossCoral
@@ -264,9 +266,10 @@ fun SetCardDetailSheet(
             val scrollState = rememberScrollState()
             val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
             val activeHiResUri = hiResState.cardFileUris[activeCard.cardId]
-            val isCustomCard = onEditCustom != null || activeCard.cardId.startsWith("custom_")
             val previewImageUri = activeHiResUri
-                ?: if (isCustomCard) activeCard.imageUrl?.takeIf { it.isNotBlank() } else null
+                ?: activeCard.highResImageUrl()?.takeIf { it.isNotBlank() }
+                ?: activeCard.thumbnailImageUrl()?.takeIf { it.isNotBlank() }
+                ?: activeCard.imageUrl?.takeIf { it.isNotBlank() }
             val glowSourceUri = activeHiResUri ?: activeCard.imageUrl
             val extractedCardGlow = rememberArtworkGlowColor(
                 cacheKey = "card_glow_${activeCard.cardId}",
@@ -289,8 +292,8 @@ fun SetCardDetailSheet(
                 lastCardHintStep = entryHintStep
             }
             var isFirstEntryFullyVisible by remember(card.cardId) { mutableStateOf(false) }
-            LaunchedEffect(activeHiResUri) {
-                if (activeHiResUri != null) {
+            LaunchedEffect(previewImageUri) {
+                if (previewImageUri != null) {
                     val hintPrefs = context.getSharedPreferences(com.example.data.local.VaultHintKeys.PREFS_NAME, android.content.Context.MODE_PRIVATE)
                     if (!hintPrefs.getBoolean(com.example.data.local.VaultHintKeys.HIRES_TAP_HINT_SHOWN, false)) {
                         hintPrefs.edit().putBoolean(com.example.data.local.VaultHintKeys.HIRES_TAP_HINT_SHOWN, true).apply()
@@ -337,9 +340,9 @@ fun SetCardDetailSheet(
                     if (entryHintStep != InstanceHintStep.Hidden) entryHintStep = InstanceHintStep.Hidden
                 }
             }
-            val cardHintPulse = rememberHintPulseAlpha(active = showHiResTapTutorial && activeHiResUri != null)
+            val cardHintPulse = rememberHintPulseAlpha(active = showHiResTapTutorial && previewImageUri != null)
             val cardHintBorderAlpha by animateFloatAsState(
-                targetValue = if (showHiResTapTutorial && activeHiResUri != null) cardHintPulse else 0f,
+                targetValue = if (showHiResTapTutorial && previewImageUri != null) cardHintPulse else 0f,
                 animationSpec = tween(durationMillis = 250),
                 label = "cardHintBorderAlpha"
             )
@@ -422,19 +425,13 @@ fun SetCardDetailSheet(
                                     )
                                     .padding(6.dp)
                                     .width(196.dp)
-                                    .then(
-                                        if (previewImageUri != null) {
-                                            Modifier.clickable(
-                                                interactionSource = cardTapInteraction,
-                                                indication = null
-                                            ) {
-                                                showHiResTapTutorial = false
-                                                showFullscreenHiRes = true
-                                            }
-                                        } else {
-                                            Modifier
-                                        }
-                                    )
+                                    .clickable(
+                                        interactionSource = cardTapInteraction,
+                                        indication = null
+                                    ) {
+                                        showHiResTapTutorial = false
+                                        showFullscreenHiRes = true
+                                    }
                             ) {
                                 CardArtwork(
                                     card = activeCard,
@@ -468,7 +465,7 @@ fun SetCardDetailSheet(
                                         }
                                     }
                                 }
-                                if (showFullscreenHiRes && previewImageUri != null) {
+                                if (showFullscreenHiRes) {
                                     val rawRarity = activeCard.rarity.trim().lowercase()
                                     val showHoloShimmer = rawRarity !in setOf("common", "c", "uncommon", "u")
                                     FullscreenHiResImageDialog(
@@ -500,7 +497,7 @@ fun SetCardDetailSheet(
                             }
 
                             AnimatedVisibility(
-                                visible = showHiResTapTutorial && activeHiResUri != null,
+                                visible = showHiResTapTutorial && previewImageUri != null,
                                 enter = fadeIn(tween(200)) + expandVertically(tween(240, easing = FastOutSlowInEasing)),
                                 exit = fadeOut(tween(200)) + shrinkVertically(tween(260, easing = FastOutSlowInEasing))
                             ) {
@@ -1665,9 +1662,8 @@ fun SetSealedDetailSheet(
             val scrollState = rememberScrollState()
             val hiResState by com.example.data.remote.HiResImageManager.state.collectAsState()
             val activeHiResUri = hiResState.sealedFileUris[sealed.sealedId]
-            val isCustomSealed = onEditCustom != null || sealed.sealedId.startsWith("custom_")
             val previewImageUri = activeHiResUri
-                ?: if (isCustomSealed) sealed.imageUrl?.takeIf { it.isNotBlank() } else null
+                ?: sealed.imageUrl?.takeIf { it.isNotBlank() }
             val glowSourceUri = activeHiResUri ?: sealed.imageUrl
             val glowColor = rememberArtworkGlowColor(
                 cacheKey = "sealed_glow_${sealed.sealedId}",
@@ -1684,8 +1680,8 @@ fun SetSealedDetailSheet(
                 lastSealedHintStep = sealedEntryHintStep
             }
             var isFirstSealedEntryFullyVisible by remember(sealed.sealedId) { mutableStateOf(false) }
-            LaunchedEffect(activeHiResUri) {
-                if (activeHiResUri != null) {
+            LaunchedEffect(previewImageUri) {
+                if (previewImageUri != null) {
                     val hintPrefs = context.getSharedPreferences(com.example.data.local.VaultHintKeys.PREFS_NAME, android.content.Context.MODE_PRIVATE)
                     if (!hintPrefs.getBoolean(com.example.data.local.VaultHintKeys.HIRES_TAP_HINT_SHOWN, false)) {
                         hintPrefs.edit().putBoolean(com.example.data.local.VaultHintKeys.HIRES_TAP_HINT_SHOWN, true).apply()
@@ -1731,9 +1727,9 @@ fun SetSealedDetailSheet(
                     if (sealedEntryHintStep != InstanceHintStep.Hidden) sealedEntryHintStep = InstanceHintStep.Hidden
                 }
             }
-            val sealedCardHintPulse = rememberHintPulseAlpha(active = showSealedHiResTapTutorial && activeHiResUri != null)
+            val sealedCardHintPulse = rememberHintPulseAlpha(active = showSealedHiResTapTutorial && previewImageUri != null)
             val sealedCardHintBorderAlpha by animateFloatAsState(
-                targetValue = if (showSealedHiResTapTutorial && activeHiResUri != null) sealedCardHintPulse else 0f,
+                targetValue = if (showSealedHiResTapTutorial && previewImageUri != null) sealedCardHintPulse else 0f,
                 animationSpec = tween(durationMillis = 250),
                 label = "sealedCardHintBorderAlpha"
             )
@@ -1820,19 +1816,13 @@ fun SetSealedDetailSheet(
                                     .padding(6.dp)
                                     .heightIn(max = 274.dp)
                                     .widthIn(max = 240.dp)
-                                    .then(
-                                        if (previewImageUri != null) {
-                                            Modifier.clickable(
-                                                interactionSource = sealedTapInteraction,
-                                                indication = null
-                                            ) {
-                                                showSealedHiResTapTutorial = false
-                                                showFullscreenHiRes = true
-                                            }
-                                        } else {
-                                            Modifier
-                                        }
-                                    )
+                                    .clickable(
+                                        interactionSource = sealedTapInteraction,
+                                        indication = null
+                                    ) {
+                                        showSealedHiResTapTutorial = false
+                                        showFullscreenHiRes = true
+                                    }
                             ) {
                                 SealedArtwork(
                                     sealed = sealed,
@@ -1862,7 +1852,7 @@ fun SetSealedDetailSheet(
                                         }
                                     }
                                 }
-                                if (showFullscreenHiRes && previewImageUri != null) {
+                                if (showFullscreenHiRes) {
                                     LaunchedEffect(context) {
                                         SealedPlateColorStore.ensureLoaded(context)
                                     }
@@ -1900,7 +1890,7 @@ fun SetSealedDetailSheet(
                             }
 
                             AnimatedVisibility(
-                                visible = showSealedHiResTapTutorial && activeHiResUri != null,
+                                visible = showSealedHiResTapTutorial && previewImageUri != null,
                                 enter = fadeIn(tween(200)) + expandVertically(tween(240, easing = FastOutSlowInEasing)),
                                 exit = fadeOut(tween(200)) + shrinkVertically(tween(260, easing = FastOutSlowInEasing))
                             ) {
@@ -2768,7 +2758,7 @@ private fun ManualPriceOverrideDialog(
 
 @Composable
 private fun FullscreenHiResImageDialog(
-    imageUri: String,
+    imageUri: String?,
     contentDescription: String,
     isSealed: Boolean,
     isJapanese: Boolean = false,
@@ -2920,12 +2910,16 @@ private fun FullscreenHiResImageDialog(
 
         val tapInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
         val request = remember(imageUri, context) {
-            coil.request.ImageRequest.Builder(context)
-                .data(imageUri)
-                .memoryCacheKey("${imageUri}_fullscreen_hi")
-                .diskCacheKey(imageUri)
-                .crossfade(false)
-                .build()
+            if (imageUri.isNullOrBlank()) {
+                null
+            } else {
+                coil.request.ImageRequest.Builder(context)
+                    .data(imageUri)
+                    .memoryCacheKey("${imageUri}_fullscreen_hi")
+                    .diskCacheKey(imageUri)
+                    .crossfade(false)
+                    .build()
+            }
         }
         val trashBackdrop = rememberCanvasBackdrop {
             drawRect(Color.Transparent)
@@ -3024,13 +3018,18 @@ private fun FullscreenHiResImageDialog(
                         if (isSealed) {
                             Modifier
                                 .clip(RoundedCornerShape(22.dp))
-                                .background(whiteboxPlateColorArgb?.let { Color(it) } ?: Color.White)
+                                .background(
+                                    whiteboxPlateColorArgb?.let { Color(it) }
+                                        ?: if (request == null) VaultSurfaceElevated else Color.White
+                                )
                                 .padding(14.dp)
+                                .then(if (request == null) Modifier.size(260.dp) else Modifier)
                         } else {
                             Modifier
                                 .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.76f).dp)
                                 .aspectRatio(2.5f / 3.5f)
                                 .clip(RoundedCornerShape(18.dp))
+                                .then(if (request == null) Modifier.background(VaultSurfaceElevated) else Modifier)
                         }
                     )
                     .then(touchTiltModifier),
@@ -3047,7 +3046,7 @@ private fun FullscreenHiResImageDialog(
                             .fillMaxSize()
                             .graphicsLayer { scaleX = -1f }
                     )
-                } else {
+                } else if (request != null) {
                     coil.compose.AsyncImage(
                         model = request,
                         contentDescription = contentDescription,
@@ -3059,6 +3058,14 @@ private fun FullscreenHiResImageDialog(
                         } else {
                             Modifier.fillMaxSize()
                         }
+                    )
+                } else {
+                    Text(
+                        text = "Brak zdjęcia\nDotknij +, aby dodać własne",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(20.dp)
                     )
                 }
                 if (enableGyroTilt && !showingBack) {
@@ -3324,25 +3331,24 @@ private fun FullscreenHiResImageDialog(
                     }
                 }
             }
+            if (showWhiteboxColorDialog && isSealed && onChangeWhiteboxColor != null) {
+                WhiteboxColorPickerOverlay(
+                    imageUri = imageUri,
+                    initialArgb = whiteboxPlateColorArgb,
+                    onSelectColor = { chosenArgb ->
+                        onChangeWhiteboxColor(chosenArgb)
+                        showWhiteboxColorDialog = false
+                    },
+                    onDismiss = { showWhiteboxColorDialog = false }
+                )
+            }
         }
-    }
-
-    if (showWhiteboxColorDialog && isSealed && onChangeWhiteboxColor != null) {
-        WhiteboxColorPickerDialog(
-            imageUri = imageUri,
-            initialArgb = whiteboxPlateColorArgb,
-            onSelectColor = { chosenArgb ->
-                onChangeWhiteboxColor(chosenArgb)
-                showWhiteboxColorDialog = false
-            },
-            onDismiss = { showWhiteboxColorDialog = false }
-        )
     }
 }
 
 @Composable
-private fun WhiteboxColorPickerDialog(
-    imageUri: String,
+private fun WhiteboxColorPickerOverlay(
+    imageUri: String?,
     initialArgb: Int?,
     onSelectColor: (Int?) -> Unit,
     onDismiss: () -> Unit
@@ -3350,7 +3356,11 @@ private fun WhiteboxColorPickerDialog(
     val context = LocalContext.current
     var suggestedColors by remember(imageUri) { mutableStateOf<List<Int>>(emptyList()) }
     LaunchedEffect(imageUri) {
-        suggestedColors = SealedPlateColorStore.suggestColorsFromImage(context, imageUri, maxColors = 5)
+        suggestedColors = if (!imageUri.isNullOrBlank()) {
+            SealedPlateColorStore.suggestColorsFromImage(context, imageUri, maxColors = 3)
+        } else {
+            emptyList()
+        }
     }
     var hexInput by remember(initialArgb) {
         mutableStateOf(
@@ -3365,17 +3375,44 @@ private fun WhiteboxColorPickerDialog(
             null
         }
     }
+    val dismissInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val cardInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = VaultDialogShape,
-        containerColor = VaultSurfaceElevated,
-        tonalElevation = 0.dp,
-        titleContentColor = TextPrimary,
-        textContentColor = TextSecondary,
-        title = { Text("Kolor tła produktu", style = MaterialTheme.typography.titleLarge) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.42f))
+            .clickable(
+                interactionSource = dismissInteraction,
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = VaultDialogShape,
+            color = VaultSurfaceElevated,
+            tonalElevation = 0.dp,
+            shadowElevation = 18.dp,
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .fillMaxWidth()
+                .widthIn(max = 360.dp)
+                .clickable(
+                    interactionSource = cardInteraction,
+                    indication = null,
+                    onClick = {}
+                )
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "Kolor tła produktu",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
                 Text(
                     text = "Wybierz kolor z propozycji ze zdjęcia lub wpisz kod HEX.",
                     style = MaterialTheme.typography.bodySmall,
@@ -3384,14 +3421,14 @@ private fun WhiteboxColorPickerDialog(
                 if (suggestedColors.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        suggestedColors.take(5).forEach { argb ->
+                        suggestedColors.take(3).forEach { argb ->
                             val isSelected = parsedColorArgb != null && (parsedColorArgb and 0xFFFFFF) == (argb and 0xFFFFFF)
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(44.dp)
                                     .clip(CircleShape)
                                     .background(Color(argb))
                                     .border(
@@ -3437,29 +3474,33 @@ private fun WhiteboxColorPickerDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
-            }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (initialArgb != null) {
-                    VaultDialogCancelButton(
-                        text = "Auto",
-                        onClick = { onSelectColor(null) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    VaultDialogCancelButton(onClick = onDismiss)
+                    if (initialArgb != null) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        VaultDialogCancelButton(
+                            text = "Auto",
+                            onClick = { onSelectColor(null) }
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    VaultDialogPrimaryButton(
+                        text = "Zapisz",
+                        enabled = parsedColorArgb != null,
+                        onClick = {
+                            parsedColorArgb?.let { onSelectColor(it) }
+                        }
                     )
                 }
-                VaultDialogPrimaryButton(
-                    text = "Zapisz",
-                    enabled = parsedColorArgb != null,
-                    onClick = {
-                        parsedColorArgb?.let { onSelectColor(it) }
-                    }
-                )
             }
-        },
-        dismissButton = {
-            VaultDialogCancelButton(onClick = onDismiss)
         }
-    )
+    }
 }
 
 @Composable
