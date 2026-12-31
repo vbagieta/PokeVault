@@ -447,7 +447,8 @@ class PokeVaultRepository(
         val eurRate: Double,
         val usdRate: Double,
         val priceSourceMode: String,
-        val trendRangeName: String
+        val trendRangeName: String,
+        val displayCurrency: String
     )
 
     private val sharedItemPriceTrendsFlow: Flow<Map<String, ItemPriceTrend>> by lazy {
@@ -461,7 +462,8 @@ class PokeVaultRepository(
                     eurRate = it.eurPlnRate,
                     usdRate = it.usdPlnRate,
                     priceSourceMode = it.priceSourceMode,
-                    trendRangeName = it.cardTrendRange
+                    trendRangeName = it.cardTrendRange,
+                    displayCurrency = it.displayCurrency
                 )
             }.distinctUntilChanged()
         ) { signature, params ->
@@ -626,9 +628,12 @@ class PokeVaultRepository(
                     } else {
                         resolveSnapshotPriceForMetric(prev, priceType, isHolo = false)
                     }
-                    if (curVal != null && prevVal != null && prevVal > 0.0 &&
-                        com.example.ui.util.Formatters.formatPln(curVal) != com.example.ui.util.Formatters.formatPln(prevVal)
-                    ) {
+                    val sameNormalPrice = curVal != null && prevVal != null && if (params.displayCurrency == "EUR" && eurRate > 0.0) {
+                        com.example.ui.util.Formatters.formatEur(curVal / eurRate) == com.example.ui.util.Formatters.formatEur(prevVal / eurRate)
+                    } else {
+                        String.format(java.util.Locale.US, "%.2f", curVal) == String.format(java.util.Locale.US, "%.2f", prevVal)
+                    }
+                    if (curVal != null && prevVal != null && prevVal > 0.0 && !sameNormalPrice) {
                         val delta = curVal - prevVal
                         val pct = (delta / prevVal) * 100.0
                         result[key] = ItemPriceTrend(deltaPln = delta, deltaPercent = pct)
@@ -661,9 +666,12 @@ class PokeVaultRepository(
                         } else {
                             prev.avgPricePln?.takeIf { it > 0.0 }
                         }
-                        if (curHolo != null && prevHolo != null && prevHolo > 0.0 &&
-                            com.example.ui.util.Formatters.formatPln(curHolo) != com.example.ui.util.Formatters.formatPln(prevHolo)
-                        ) {
+                        val sameHoloPrice = curHolo != null && prevHolo != null && if (params.displayCurrency == "EUR" && eurRate > 0.0) {
+                            com.example.ui.util.Formatters.formatEur(curHolo / eurRate) == com.example.ui.util.Formatters.formatEur(prevHolo / eurRate)
+                        } else {
+                            String.format(java.util.Locale.US, "%.2f", curHolo) == String.format(java.util.Locale.US, "%.2f", prevHolo)
+                        }
+                        if (curHolo != null && prevHolo != null && prevHolo > 0.0 && !sameHoloPrice) {
                             val delta = curHolo - prevHolo
                             val pct = (delta / prevHolo) * 100.0
                             result[ItemPriceTrend.holoCardKey(latest.itemId)] = ItemPriceTrend(deltaPln = delta, deltaPercent = pct)

@@ -509,7 +509,7 @@ fun SetCardDetailSheet(
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    color = Color.White.copy(alpha = cardHintBorderAlpha),
+                                    color = Color.White,
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier
                                         .padding(top = HintTextBorderSpacing)
@@ -1300,7 +1300,7 @@ fun SetCardDetailSheet(
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.SemiBold
                                         ),
-                                        color = Color.White.copy(alpha = entryHintBorderAlpha),
+                                        color = Color.White,
                                         textAlign = TextAlign.Start,
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1895,7 +1895,7 @@ fun SetSealedDetailSheet(
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    color = Color.White.copy(alpha = sealedCardHintBorderAlpha),
+                                    color = Color.White,
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier
                                         .padding(top = HintTextBorderSpacing)
@@ -2451,7 +2451,7 @@ fun SetSealedDetailSheet(
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.SemiBold
                                         ),
-                                        color = Color.White.copy(alpha = sealedEntryHintBorderAlpha),
+                                        color = Color.White,
                                         textAlign = TextAlign.Start,
                                         modifier = Modifier
                                             .fillMaxWidth()
