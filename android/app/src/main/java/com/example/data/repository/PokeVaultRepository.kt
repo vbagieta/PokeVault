@@ -2867,6 +2867,97 @@ class PokeVaultRepository(
         }
     }
 
+    private suspend fun refreshBackfilledPortfolioSnapshots(
+        ownedCards: List<CollectionItemWithCard>,
+        ownedSealed: List<SealedCollectionItemWithProduct>,
+        todayKey: String,
+        eurPlnRateFallback: Double,
+        usdPlnRate: Double,
+        nowMs: Long
+    ) {
+        val itemDao = itemPriceSnapshotDao ?: return
+        val zone = java.time.ZoneId.systemDefault()
+        val backfilledPast = snapshotDao.getSnapshotsForSourceOnce("CARDMARKET")
+            .filter { snap ->
+                if (snap.dateKey >= todayKey) return@filter false
+                val recordedDate = runCatching {
+                    java.time.Instant.ofEpochMilli(snap.recordedAt).atZone(zone).toLocalDate().toString()
+                }.getOrNull() ?: return@filter false
+                // Only refresh past days that were synthesized/backfilled AFTER that date (never real historical days)
+                recordedDate > snap.dateKey
+            }
+        if (backfilledPast.isEmpty()) return
+
+        val cardIds = ownedCards.map { it.card.cardId }.distinct()
+        val sealedIds = ownedSealed.map { it.sealed.sealedId }.distinct()
+        val totalCostPln = ownedCards.sumOf { it.item.purchasePricePln * it.item.quantity.coerceAtLeast(1) } +
+            ownedSealed.sumOf { it.item.purchasePricePln * it.item.quantity.coerceAtLeast(1) }
+        val totalCount = ownedCards.sumOf { it.item.quantity.coerceAtLeast(1) } +
+            ownedSealed.sumOf { it.item.quantity.coerceAtLeast(1) }
+
+        for (pastSnap in backfilledPast) {
+            val dateKey = pastSnap.dateKey
+            val dayRate = pastSnap.eurPlnRate.takeIf { it in 2.5..8.0 } ?: eurPlnRateFallback
+            val cardSnapsById = if (cardIds.isNotEmpty()) {
+                cardIds.chunked(400).flatMap { chunk ->
+                    itemDao.getSnapshotsForItemsOnDateOnce("card", dateKey, chunk, "CARDMARKET")
+                }.associateBy { it.itemId }
+            } else {
+                emptyMap()
+            }
+            val sealedSnapsById = if (sealedIds.isNotEmpty()) {
+                sealedIds.chunked(400).flatMap { chunk ->
+                    itemDao.getSnapshotsForItemsOnDateOnce("sealed", dateKey, chunk, "CARDMARKET")
+                }.associateBy { it.itemId }
+            } else {
+                emptyMap()
+            }
+
+            var dayTotalPln = 0.0
+            for (row in ownedCards) {
+                val qty = row.item.quantity.coerceAtLeast(1)
+                val variant = runCatching { CardVariant.valueOf(row.item.variant) }.getOrDefault(CardVariant.NORMAL)
+                val isHolo = variant == CardVariant.HOLO || variant == CardVariant.REVERSE_HOLO || variant == CardVariant.FIRST_EDITION
+                val hasExplicitSource = !row.card.preferredPriceSource.isNullOrBlank()
+                val manualPln = if (!hasExplicitSource) row.card.manualPricePln?.takeIf { it > 0.0 } else null
+                val snap = cardSnapsById[row.card.cardId]
+                val useDedicatedHolo = isHolo && (row.card.avgHoloEur ?: 0.0) > 0.0
+                val snapPln = if (useDedicatedHolo) {
+                    snap?.avgHoloPricePln?.takeIf { it > 0.0 } ?: snap?.avgPricePln?.takeIf { it > 0.0 }
+                } else {
+                    snap?.avgPricePln?.takeIf { it > 0.0 } ?: snap?.avgHoloPricePln?.takeIf { it > 0.0 }
+                }
+                val unitPln = manualPln
+                    ?: snapPln
+                    ?: row.card.effectiveUnitPricePln(variant, dayRate, CardmarketPriceType.AVG, usdPlnRate, MarketPriceSource.CARDMARKET)
+                    ?: 0.0
+                dayTotalPln += unitPln * qty
+            }
+            for (row in ownedSealed) {
+                val qty = row.item.quantity.coerceAtLeast(1)
+                val hasExplicitSource = !row.sealed.preferredPriceSource.isNullOrBlank()
+                val manualPln = if (!hasExplicitSource) row.sealed.manualPricePln?.takeIf { it > 0.0 } else null
+                val snapPln = sealedSnapsById[row.sealed.sealedId]?.avgPricePln?.takeIf { it > 0.0 }
+                val unitPln = manualPln
+                    ?: snapPln
+                    ?: row.sealed.effectiveUnitPricePln(dayRate, CardmarketPriceType.AVG, usdPlnRate, MarketPriceSource.CARDMARKET)
+                    ?: 0.0
+                dayTotalPln += unitPln * qty
+            }
+            if (dayTotalPln > 0.0) {
+                snapshotDao.upsertSnapshot(
+                    pastSnap.copy(
+                        totalValuePln = dayTotalPln,
+                        totalValueEur = dayTotalPln / dayRate,
+                        totalCostPln = totalCostPln,
+                        totalCardsCount = totalCount,
+                        recordedAt = nowMs
+                    )
+                )
+            }
+        }
+    }
+
     suspend fun recordTodaySnapshot(
         overrideRate: Double? = null,
         overrideUsdRate: Double? = null
@@ -2916,6 +3007,16 @@ class PokeVaultRepository(
                     priceSource = globalSource.name
                 )
             )
+            if (items.isNotEmpty() || sealedItems.isNotEmpty()) {
+                refreshBackfilledPortfolioSnapshots(
+                    ownedCards = items,
+                    ownedSealed = sealedItems,
+                    todayKey = todayKey,
+                    eurPlnRateFallback = eurPlnRate,
+                    usdPlnRate = usdPlnRate,
+                    nowMs = nowMs
+                )
+            }
         }
 
         fun resolveCardSeriesPricesPln(card: CardCatalogEntity): Triple<Double?, Double?, String> {

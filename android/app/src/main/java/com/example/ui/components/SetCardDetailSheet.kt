@@ -1863,11 +1863,20 @@ fun SetSealedDetailSheet(
                                     }
                                 }
                                 if (showFullscreenHiRes && previewImageUri != null) {
+                                    LaunchedEffect(context) {
+                                        SealedPlateColorStore.ensureLoaded(context)
+                                    }
+                                    val customPlateColors by SealedPlateColorStore.colors.collectAsState()
+                                    val currentPlateArgb = customPlateColors[sealed.sealedId]
                                     FullscreenHiResImageDialog(
                                         imageUri = previewImageUri,
                                         contentDescription = sealed.name,
                                         isSealed = true,
                                         hasHoloEffect = false,
+                                        whiteboxPlateColorArgb = currentPlateArgb,
+                                        onChangeWhiteboxColor = { newArgb ->
+                                            SealedPlateColorStore.setColor(context, sealed.sealedId, newArgb)
+                                        },
                                         onDeleteHiRes = if (activeHiResUri != null) {
                                             {
                                                 showFullscreenHiRes = false
@@ -2764,10 +2773,13 @@ private fun FullscreenHiResImageDialog(
     isSealed: Boolean,
     isJapanese: Boolean = false,
     hasHoloEffect: Boolean = false,
+    whiteboxPlateColorArgb: Int? = null,
+    onChangeWhiteboxColor: ((Int?) -> Unit)? = null,
     onDeleteHiRes: (() -> Unit)?,
     onAddCustomImage: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    var showWhiteboxColorDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val gyroTiltSetting by com.example.data.remote.HiResImageManager.gyroCardTiltEnabled.collectAsState()
@@ -3012,7 +3024,7 @@ private fun FullscreenHiResImageDialog(
                         if (isSealed) {
                             Modifier
                                 .clip(RoundedCornerShape(22.dp))
-                                .background(Color.White)
+                                .background(whiteboxPlateColorArgb?.let { Color(it) } ?: Color.White)
                                 .padding(14.dp)
                         } else {
                             Modifier
@@ -3148,8 +3160,8 @@ private fun FullscreenHiResImageDialog(
                 }
             }
 
-            // Bottom-left Liquid Glass action buttons (trash for deleting hi-res/custom + plus for uploading custom photo)
-            if (onDeleteHiRes != null || onAddCustomImage != null) {
+            // Bottom-left Liquid Glass action buttons (trash + plus + whitebox color palette for sealed)
+            if (onDeleteHiRes != null || onAddCustomImage != null || (isSealed && onChangeWhiteboxColor != null)) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -3259,10 +3271,195 @@ private fun FullscreenHiResImageDialog(
                             )
                         }
                     }
+
+                    if (isSealed && onChangeWhiteboxColor != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .graphicsLayer {
+                                    val vis = appearAnim.value.coerceIn(0f, 1f)
+                                    alpha = vis
+                                    val s = 0.68f + (0.32f * vis)
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                                .drawBackdrop(
+                                    backdrop = trashBackdrop,
+                                    shape = { CircleShape },
+                                    effects = {
+                                        vibrancy()
+                                        blur(10f.dp.toPx())
+                                        lens(
+                                            refractionHeight = 8f.dp.toPx(),
+                                            refractionAmount = 10f.dp.toPx(),
+                                            chromaticAberration = false
+                                        )
+                                    },
+                                    highlight = { Highlight.Default.copy(alpha = 0.44f) },
+                                    shadow = {
+                                        Shadow(
+                                            radius = 6f.dp,
+                                            color = Color.Black.copy(alpha = 0.24f)
+                                        )
+                                    },
+                                    onDrawSurface = {
+                                        drawRect(Color.Black.copy(alpha = 0.45f))
+                                    }
+                                )
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                    showWhiteboxColorDialog = true
+                                }
+                                .testTag("hires_fullscreen_whitebox_color_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = com.example.ui.theme.VaultIcons.Palette,
+                                contentDescription = "Zmień kolor tła produktu",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
     }
+
+    if (showWhiteboxColorDialog && isSealed && onChangeWhiteboxColor != null) {
+        WhiteboxColorPickerDialog(
+            imageUri = imageUri,
+            initialArgb = whiteboxPlateColorArgb,
+            onSelectColor = { chosenArgb ->
+                onChangeWhiteboxColor(chosenArgb)
+                showWhiteboxColorDialog = false
+            },
+            onDismiss = { showWhiteboxColorDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun WhiteboxColorPickerDialog(
+    imageUri: String,
+    initialArgb: Int?,
+    onSelectColor: (Int?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var suggestedColors by remember(imageUri) { mutableStateOf<List<Int>>(emptyList()) }
+    LaunchedEffect(imageUri) {
+        suggestedColors = SealedPlateColorStore.suggestColorsFromImage(context, imageUri, maxColors = 5)
+    }
+    var hexInput by remember(initialArgb) {
+        mutableStateOf(
+            initialArgb?.let { String.format(java.util.Locale.US, "#%06X", it and 0xFFFFFF) } ?: ""
+        )
+    }
+    val parsedColorArgb: Int? = remember(hexInput) {
+        val clean = hexInput.trim().removePrefix("#")
+        if (clean.length == 6 && clean.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) {
+            runCatching { (0xFF000000.toInt()) or clean.toInt(16) }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = VaultDialogShape,
+        containerColor = VaultSurfaceElevated,
+        tonalElevation = 0.dp,
+        titleContentColor = TextPrimary,
+        textContentColor = TextSecondary,
+        title = { Text("Kolor tła produktu", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Wybierz kolor z propozycji ze zdjęcia lub wpisz kod HEX.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                if (suggestedColors.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        suggestedColors.take(5).forEach { argb ->
+                            val isSelected = parsedColorArgb != null && (parsedColorArgb and 0xFFFFFF) == (argb and 0xFFFFFF)
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(argb))
+                                    .border(
+                                        width = if (isSelected) 2.5.dp else 1.dp,
+                                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.25f),
+                                        shape = CircleShape
+                                    )
+                                    .clickable {
+                                        hexInput = String.format(java.util.Locale.US, "#%06X", argb and 0xFFFFFF)
+                                    }
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(parsedColorArgb?.let { Color(it) } ?: VaultSurfaceHighest)
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                    )
+                    OutlinedTextField(
+                        value = hexInput,
+                        onValueChange = { raw ->
+                            val filtered = raw.uppercase().filter { it == '#' || it.isDigit() || it in 'A'..'F' }.take(7)
+                            hexInput = filtered
+                        },
+                        placeholder = { Text("#FFFFFF", color = TextMuted) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = VaultBorder,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            cursorColor = CyanAccent
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (initialArgb != null) {
+                    VaultDialogCancelButton(
+                        text = "Auto",
+                        onClick = { onSelectColor(null) }
+                    )
+                }
+                VaultDialogPrimaryButton(
+                    text = "Zapisz",
+                    enabled = parsedColorArgb != null,
+                    onClick = {
+                        parsedColorArgb?.let { onSelectColor(it) }
+                    }
+                )
+            }
+        },
+        dismissButton = {
+            VaultDialogCancelButton(onClick = onDismiss)
+        }
+    )
 }
 
 @Composable

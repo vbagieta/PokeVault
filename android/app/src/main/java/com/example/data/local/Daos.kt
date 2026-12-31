@@ -451,6 +451,20 @@ interface ItemPriceSnapshotDao {
         dateKey: String,
         priceSource: String = "CARDMARKET"
     ): List<String>
+
+    @Query(
+        """
+        SELECT * FROM item_price_snapshots
+        WHERE itemType = :itemType AND dateKey = :dateKey AND priceSource = :priceSource
+          AND itemId IN (:itemIds)
+        """
+    )
+    suspend fun getSnapshotsForItemsOnDateOnce(
+        itemType: String,
+        dateKey: String,
+        itemIds: List<String>,
+        priceSource: String = "CARDMARKET"
+    ): List<ItemPriceSnapshotEntity>
     @Query(
         """
         SELECT * FROM item_price_snapshots

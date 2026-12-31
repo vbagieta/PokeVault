@@ -437,6 +437,115 @@ private fun detectSealedPlateColor(cacheKey: String, drawable: android.graphics.
     }
 }
 
+object SealedPlateColorStore {
+    private const val PREFS_NAME = "pokevault_ui_prefs"
+    private const val KEY_PREFIX = "sealed_plate_color_"
+
+    @Volatile
+    private var loaded = false
+    private val _colors = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Int>>(emptyMap())
+    val colors: kotlinx.coroutines.flow.StateFlow<Map<String, Int>> = _colors
+
+    fun ensureLoaded(context: android.content.Context) {
+        if (loaded) return
+        synchronized(this) {
+            if (loaded) return
+            val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            val map = LinkedHashMap<String, Int>()
+            for ((k, v) in sp.all) {
+                if (k.startsWith(KEY_PREFIX) && v is Int) {
+                    map[k.removePrefix(KEY_PREFIX)] = v
+                }
+            }
+            _colors.value = map
+            loaded = true
+        }
+    }
+
+    fun setColor(context: android.content.Context, sealedId: String, argb: Int?) {
+        ensureLoaded(context)
+        val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        val key = "$KEY_PREFIX$sealedId"
+        val next = LinkedHashMap(_colors.value)
+        if (argb == null) {
+            sp.edit().remove(key).apply()
+            next.remove(sealedId)
+        } else {
+            val opaque = argb or (0xFF shl 24)
+            sp.edit().putInt(key, opaque).apply()
+            next[sealedId] = opaque
+        }
+        _colors.value = next
+    }
+
+    suspend fun suggestColorsFromImage(
+        context: android.content.Context,
+        imageUri: String,
+        maxColors: Int = 5
+    ): List<Int> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val defaults = listOf(0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFF141414.toInt())
+        runCatching {
+            val loader = coil.Coil.imageLoader(context.applicationContext)
+            val req = ImageRequest.Builder(context.applicationContext)
+                .data(imageUri)
+                .size(96, 96)
+                .allowHardware(false)
+                .build()
+            val result = loader.execute(req)
+            val drawable = (result as? coil.request.SuccessResult)?.drawable ?: return@runCatching defaults
+            val bmp = (drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return@runCatching defaults
+            val w = bmp.width
+            val h = bmp.height
+            if (w <= 0 || h <= 0) return@runCatching defaults
+
+            // Quantize pixels into 24-step RGB buckets; give border pixels 3x weight so background colors rank first
+            val bucketWeight = HashMap<Int, Long>()
+            val bucketR = HashMap<Int, Long>()
+            val bucketG = HashMap<Int, Long>()
+            val bucketB = HashMap<Int, Long>()
+            val borderMarginX = (w / 10).coerceAtLeast(2)
+            val borderMarginY = (h / 10).coerceAtLeast(2)
+
+            for (y in 0 until h step 2) {
+                for (x in 0 until w step 2) {
+                    val px = bmp.getPixel(x, y)
+                    val a = android.graphics.Color.alpha(px)
+                    if (a < 180) continue
+                    val r = android.graphics.Color.red(px)
+                    val g = android.graphics.Color.green(px)
+                    val b = android.graphics.Color.blue(px)
+                    val key = ((r / 24) shl 10) or ((g / 24) shl 5) or (b / 24)
+                    val isEdge = x < borderMarginX || x >= w - borderMarginX || y < borderMarginY || y >= h - borderMarginY
+                    val weight = if (isEdge) 3L else 1L
+                    bucketWeight[key] = (bucketWeight[key] ?: 0L) + weight
+                    bucketR[key] = (bucketR[key] ?: 0L) + r * weight
+                    bucketG[key] = (bucketG[key] ?: 0L) + g * weight
+                    bucketB[key] = (bucketB[key] ?: 0L) + b * weight
+                }
+            }
+
+            val sorted = bucketWeight.entries.sortedByDescending { it.value }
+            val picked = ArrayList<Int>(maxColors)
+            for ((key, weight) in sorted) {
+                if (picked.size >= maxColors) break
+                val r = (bucketR[key]!! / weight).toInt().coerceIn(0, 255)
+                val g = (bucketG[key]!! / weight).toInt().coerceIn(0, 255)
+                val b = (bucketB[key]!! / weight).toInt().coerceIn(0, 255)
+                val tooClose = picked.any { existing ->
+                    val dr = r - android.graphics.Color.red(existing)
+                    val dg = g - android.graphics.Color.green(existing)
+                    val db = b - android.graphics.Color.blue(existing)
+                    (dr * dr + dg * dg + db * db) < 44 * 44
+                }
+                if (!tooClose) {
+                    picked.add(android.graphics.Color.rgb(r, g, b))
+                }
+            }
+            if (picked.isEmpty()) defaults else picked
+        }.getOrDefault(defaults)
+    }
+}
+
 @Composable
 fun SealedArtwork(
     sealed: SealedProductEntity,
@@ -448,6 +557,11 @@ fun SealedArtwork(
     val url = hiResState.sealedFileUris[sealed.sealedId]
         ?: sealed.imageUrl?.takeIf { it.isNotBlank() }
     val context = LocalContext.current
+    LaunchedEffect(context) {
+        SealedPlateColorStore.ensureLoaded(context)
+    }
+    val customPlateColors by SealedPlateColorStore.colors.collectAsState()
+    val customPlateColor = customPlateColors[sealed.sealedId]?.let { Color(it) }
     val hasImage = url != null
     var imageError by remember(url) { mutableStateOf(false) }
     var naturalRatio by remember(url) { mutableStateOf<Float?>(null) }
@@ -468,7 +582,8 @@ fun SealedArtwork(
     } else {
         1f
     }
-    val isLightPlate = detectedPlateColor == null
+    val effectivePlateColor = customPlateColor ?: detectedPlateColor
+    val isLightPlate = effectivePlateColor == null
     val isSystemDark = androidx.compose.foundation.isSystemInDarkTheme()
     val whiteBoxColor = if (isSystemDark) Color(0xFFE8E8ED) else Color.White
     val whiteBoxImageFilter = if (isLightPlate && isSystemDark) {
@@ -480,8 +595,7 @@ fun SealedArtwork(
         null
     }
 
-    // Studio Showcase Plate: adapts plate background to the photo's detected edge color
-    // (dark/black for dark backgrounds, dimmed off-white + BlendMode.Modulate in dark mode for white boxes).
+    // Studio Showcase Plate: adapts plate background to user-chosen color, detected edge color, or white box.
     Box(
         modifier = modifier
             .aspectRatio(effectiveRatio)
@@ -491,8 +605,8 @@ fun SealedArtwork(
                     !hasImage || imageError -> Brush.verticalGradient(
                         listOf(VaultSurfaceElevated, ObsidianBg)
                     )
-                    detectedPlateColor != null -> Brush.verticalGradient(
-                        listOf(detectedPlateColor!!, detectedPlateColor!!)
+                    effectivePlateColor != null -> Brush.verticalGradient(
+                        listOf(effectivePlateColor, effectivePlateColor)
                     )
                     else -> Brush.verticalGradient(
                         listOf(whiteBoxColor, whiteBoxColor)
