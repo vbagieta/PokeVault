@@ -1384,12 +1384,18 @@ class PokeVaultRepository(
             if (missingDates.isEmpty()) return@withContext
 
             val prefs = preferences.getSnapshot()
-            val eurPlnRate = prefs.eurPlnRate.takeIf { it in 2.5..8.0 } ?: 4.30
+            val fallbackEurPlnRate = prefs.eurPlnRate.takeIf { it in 2.5..8.0 } ?: 4.30
             val nowMs = System.currentTimeMillis()
             val existingPortfolioDates = snapshotDao.getSnapshotsForSourceOnce("CARDMARKET")
                 .map { it.dateKey }
                 .toHashSet()
             val todayKey = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+            val earliestMissing = runCatching { LocalDate.parse(missingDates.first()).minusDays(7).toString() }
+                .getOrDefault(missingDates.first())
+            val latestMissing = missingDates.last()
+            val historicalEurRates: Map<String, Double> = runCatching {
+                priceClient?.fetchHistoricalEurPlnRates(earliestMissing, latestMissing).orEmpty()
+            }.getOrDefault(emptyMap())
             val totalCostPln = ownedCards.sumOf { it.item.purchasePricePln * it.item.quantity.coerceAtLeast(1) } +
                 ownedSealed.sumOf { it.item.purchasePricePln * it.item.quantity.coerceAtLeast(1) }
             val totalCount = ownedCards.sumOf { it.item.quantity.coerceAtLeast(1) } +
@@ -1398,6 +1404,12 @@ class PokeVaultRepository(
             for (dateKey in missingDates) {
                 val dayResult = cardmarketHistoryClient.fetchDayPrices(dateKey, targetProductIds) ?: continue
                 if (dayResult.pricesByProductId.isEmpty()) continue
+
+                val eurPlnRate = com.example.data.remote.CardmarketPriceGuideClient.resolveRateForDate(
+                    dateKey = dateKey,
+                    ratesByDate = historicalEurRates,
+                    fallbackRate = fallbackEurPlnRate
+                )
 
                 val existingCardIdsForDay = itemDao.getExistingItemIdsForDateOnce("card", dateKey, "CARDMARKET").toHashSet()
                 val existingSealedIdsForDay = itemDao.getExistingItemIdsForDateOnce("sealed", dateKey, "CARDMARKET").toHashSet()

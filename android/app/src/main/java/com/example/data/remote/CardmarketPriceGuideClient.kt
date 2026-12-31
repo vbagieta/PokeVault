@@ -53,6 +53,44 @@ class CardmarketPriceGuideClient(
     }
 
     /**
+     * Fetches historical official NBP EUR/PLN Table A rates for [startDate]..[endDate] (yyyy-MM-dd),
+     * automatically chunked into 90-day windows to respect NBP API limits.
+     */
+    suspend fun fetchHistoricalEurPlnRates(
+        startDate: String,
+        endDate: String
+    ): Map<String, Double> = withContext(Dispatchers.IO) {
+        val start = runCatching { java.time.LocalDate.parse(startDate) }.getOrNull() ?: return@withContext emptyMap()
+        val end = runCatching { java.time.LocalDate.parse(endDate) }.getOrNull() ?: return@withContext emptyMap()
+        if (start.isAfter(end)) return@withContext emptyMap()
+
+        val result = java.util.TreeMap<String, Double>()
+        var cursor = start
+        while (!cursor.isAfter(end)) {
+            val windowEnd = minOf(cursor.plusDays(89), end)
+            val url = "https://api.nbp.pl/api/exchangerates/rates/a/eur/$cursor/$windowEnd/?format=json"
+            val json = httpGetText(url)
+            if (json != null) {
+                runCatching {
+                    val ratesArr = org.json.JSONObject(json).optJSONArray("rates")
+                    if (ratesArr != null) {
+                        for (i in 0 until ratesArr.length()) {
+                            val item = ratesArr.optJSONObject(i) ?: continue
+                            val dateKey = item.optString("effectiveDate", "").trim()
+                            val mid = item.optDouble("mid", Double.NaN)
+                            if (dateKey.length == 10 && !mid.isNaN() && mid in 2.5..8.0) {
+                                result[dateKey] = mid
+                            }
+                        }
+                    }
+                }
+            }
+            cursor = windowEnd.plusDays(1)
+        }
+        result
+    }
+
+    /**
      * Checks via HTTP HEAD whether the Cardmarket price guide file has changed since [lastKnownTag].
      * Returns the new ETag / Last-Modified tag if newer (or unknown), or null if definitely unchanged.
      */
@@ -167,6 +205,23 @@ class CardmarketPriceGuideClient(
             "https://downloads.s3.cardmarket.com/productCatalog/priceGuide/price_guide_6.json"
         private const val NBP_EUR_RATE_URL =
             "https://api.nbp.pl/api/exchangerates/rates/a/eur/?format=json"
+
+        /**
+         * Returns the exact NBP EUR/PLN rate for [dateKey], or the most recent preceding
+         * business day's rate (for weekends/holidays), or [fallbackRate] if unavailable.
+         */
+        fun resolveRateForDate(
+            dateKey: String,
+            ratesByDate: Map<String, Double>,
+            fallbackRate: Double
+        ): Double {
+            ratesByDate[dateKey]?.let { return it }
+            if (ratesByDate is java.util.NavigableMap<String, Double>) {
+                ratesByDate.floorEntry(dateKey)?.value?.let { return it }
+            }
+            val bestKey = ratesByDate.keys.filter { it <= dateKey }.maxOrNull()
+            return bestKey?.let { ratesByDate[it] } ?: fallbackRate
+        }
 
         private fun parseCreatedAtMillis(raw: String?): Long? {
             if (raw.isNullOrBlank()) return null
