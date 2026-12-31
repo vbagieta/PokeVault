@@ -563,9 +563,64 @@ fun SealedArtwork(
     }
 }
 
-val VaultTopScrimFadeHeight = 28.dp
-val VaultBottomScrimFadeHeight = 52.dp
+val VaultTopScrimFadeHeight = 24.dp
+val VaultBottomScrimFadeHeight = 40.dp
 val VaultBottomScrimExtraClearance = 16.dp
+
+@Composable
+private fun ProgressiveBlurBand(
+    backdrop: LayerBackdrop,
+    blurRadiusDp: Dp,
+    isTop: Boolean,
+    alpha: Float,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                this.alpha = alpha
+            }
+            .drawWithContent {
+                drawContent()
+                val maskBrush = if (isTop) {
+                    Brush.verticalGradient(
+                        0.00f to Color.Black,
+                        0.38f to Color.Black.copy(alpha = 0.92f),
+                        0.64f to Color.Black.copy(alpha = 0.52f),
+                        0.84f to Color.Black.copy(alpha = 0.16f),
+                        0.95f to Color.Black.copy(alpha = 0.03f),
+                        1.00f to Color.Transparent
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        0.00f to Color.Transparent,
+                        0.05f to Color.Black.copy(alpha = 0.03f),
+                        0.16f to Color.Black.copy(alpha = 0.16f),
+                        0.36f to Color.Black.copy(alpha = 0.52f),
+                        0.62f to Color.Black.copy(alpha = 0.92f),
+                        1.00f to Color.Black
+                    )
+                }
+                drawRect(brush = maskBrush, blendMode = BlendMode.DstIn)
+            }
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { androidx.compose.ui.graphics.RectangleShape },
+                    effects = {
+                        blur(blurRadiusDp.toPx(), androidx.compose.ui.graphics.TileMode.Clamp)
+                    },
+                    highlight = { null },
+                    shadow = { null },
+                    onDrawSurface = {}
+                )
+        )
+    }
+}
 
 @Composable
 fun VaultEdgeOledScrims(
@@ -599,46 +654,47 @@ fun VaultEdgeOledScrims(
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .height(topHeight)
-                        .graphicsLayer {
-                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
-                            alpha = topAlpha
-                        }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0.00f to Color.Black,
-                                    0.54f to Color.Black,
-                                    0.70f to Color.Black.copy(alpha = 0.72f),
-                                    0.84f to Color.Black.copy(alpha = 0.28f),
-                                    0.94f to Color.Black.copy(alpha = 0.05f),
-                                    1.00f to Color.Transparent
-                                ),
-                                blendMode = BlendMode.DstIn
-                            )
-                        }
                 ) {
+                    ProgressiveBlurBand(
+                        backdrop = backdrop,
+                        blurRadiusDp = 4.dp,
+                        isTop = true,
+                        alpha = topAlpha,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(topHeight)
+                    )
+                    ProgressiveBlurBand(
+                        backdrop = backdrop,
+                        blurRadiusDp = 11.dp,
+                        isTop = true,
+                        alpha = topAlpha,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(topHeight * 0.78f)
+                    )
+                    ProgressiveBlurBand(
+                        backdrop = backdrop,
+                        blurRadiusDp = 22.dp,
+                        isTop = true,
+                        alpha = topAlpha,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(topHeight * 0.56f)
+                    )
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .drawBackdrop(
-                                backdrop = backdrop,
-                                shape = { androidx.compose.ui.graphics.RectangleShape },
-                                effects = {
-                                    blur(18.dp.toPx(), androidx.compose.ui.graphics.TileMode.Clamp)
-                                },
-                                highlight = { null },
-                                shadow = { null },
-                                onDrawSurface = {
-                                    drawRect(
-                                        brush = Brush.verticalGradient(
-                                            0.00f to Color.Black.copy(alpha = 0.42f),
-                                            0.56f to Color.Black.copy(alpha = 0.26f),
-                                            0.82f to Color.Black.copy(alpha = 0.08f),
-                                            1.00f to Color.Transparent
-                                        )
-                                    )
-                                }
+                            .background(
+                                brush = Brush.verticalGradient(
+                                    0.00f to Color.Black.copy(alpha = 0.36f * topAlpha),
+                                    0.46f to Color.Black.copy(alpha = 0.18f * topAlpha),
+                                    0.78f to Color.Black.copy(alpha = 0.04f * topAlpha),
+                                    1.00f to Color.Transparent
+                                )
                             )
                     )
                 }
@@ -650,9 +706,9 @@ fun VaultEdgeOledScrims(
                         .height(topHeight)
                         .background(
                             brush = Brush.verticalGradient(
-                                0.00f to Color.Black.copy(alpha = 0.65f * topAlpha),
-                                0.55f to Color.Black.copy(alpha = 0.38f * topAlpha),
-                                0.82f to Color.Black.copy(alpha = 0.12f * topAlpha),
+                                0.00f to Color.Black.copy(alpha = 0.60f * topAlpha),
+                                0.55f to Color.Black.copy(alpha = 0.32f * topAlpha),
+                                0.82f to Color.Black.copy(alpha = 0.10f * topAlpha),
                                 1.00f to Color.Transparent
                             )
                         )
@@ -667,46 +723,47 @@ fun VaultEdgeOledScrims(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .height(bottomHeight)
-                        .graphicsLayer {
-                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
-                            alpha = bottomAlpha
-                        }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0.00f to Color.Transparent,
-                                    0.08f to Color.Black.copy(alpha = 0.06f),
-                                    0.22f to Color.Black.copy(alpha = 0.28f),
-                                    0.40f to Color.Black.copy(alpha = 0.72f),
-                                    0.58f to Color.Black,
-                                    1.00f to Color.Black
-                                ),
-                                blendMode = BlendMode.DstIn
-                            )
-                        }
                 ) {
+                    ProgressiveBlurBand(
+                        backdrop = backdrop,
+                        blurRadiusDp = 4.dp,
+                        isTop = false,
+                        alpha = bottomAlpha,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(bottomHeight)
+                    )
+                    ProgressiveBlurBand(
+                        backdrop = backdrop,
+                        blurRadiusDp = 11.dp,
+                        isTop = false,
+                        alpha = bottomAlpha,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(bottomHeight * 0.78f)
+                    )
+                    ProgressiveBlurBand(
+                        backdrop = backdrop,
+                        blurRadiusDp = 22.dp,
+                        isTop = false,
+                        alpha = bottomAlpha,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(bottomHeight * 0.56f)
+                    )
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .drawBackdrop(
-                                backdrop = backdrop,
-                                shape = { androidx.compose.ui.graphics.RectangleShape },
-                                effects = {
-                                    blur(18.dp.toPx(), androidx.compose.ui.graphics.TileMode.Clamp)
-                                },
-                                highlight = { null },
-                                shadow = { null },
-                                onDrawSurface = {
-                                    drawRect(
-                                        brush = Brush.verticalGradient(
-                                            0.00f to Color.Transparent,
-                                            0.22f to Color.Black.copy(alpha = 0.08f),
-                                            0.52f to Color.Black.copy(alpha = 0.26f),
-                                            1.00f to Color.Black.copy(alpha = 0.44f)
-                                        )
-                                    )
-                                }
+                            .background(
+                                brush = Brush.verticalGradient(
+                                    0.00f to Color.Transparent,
+                                    0.22f to Color.Black.copy(alpha = 0.04f * bottomAlpha),
+                                    0.54f to Color.Black.copy(alpha = 0.18f * bottomAlpha),
+                                    1.00f to Color.Black.copy(alpha = 0.38f * bottomAlpha)
+                                )
                             )
                     )
                 }
@@ -719,9 +776,9 @@ fun VaultEdgeOledScrims(
                         .background(
                             brush = Brush.verticalGradient(
                                 0.00f to Color.Transparent,
-                                0.22f to Color.Black.copy(alpha = 0.12f * bottomAlpha),
-                                0.55f to Color.Black.copy(alpha = 0.38f * bottomAlpha),
-                                1.00f to Color.Black.copy(alpha = 0.65f * bottomAlpha)
+                                0.22f to Color.Black.copy(alpha = 0.10f * bottomAlpha),
+                                0.55f to Color.Black.copy(alpha = 0.32f * bottomAlpha),
+                                1.00f to Color.Black.copy(alpha = 0.60f * bottomAlpha)
                             )
                         )
                 )

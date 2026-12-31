@@ -360,12 +360,13 @@ fun SetCardDetailSheet(
                         clip = p > 0f
                     }
                     .onGloballyPositioned { sheetLayerCoords = it }
-                    .layerBackdrop(sheetBackdrop)
                     .background(ObsidianBg)
             ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .layerBackdrop(sheetBackdrop)
+                    .background(ObsidianBg)
                     .verticalScroll(scrollState)
                     .padding(horizontal = 18.dp)
                     .statusBarsPadding()
@@ -1753,10 +1754,14 @@ fun SetSealedDetailSheet(
                         clip = p > 0f
                     }
                     .onGloballyPositioned { sheetLayerCoords = it }
+                    .background(ObsidianBg)
+            ) {
+            androidx.compose.foundation.layout.BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
                     .layerBackdrop(sheetBackdrop)
                     .background(ObsidianBg)
             ) {
-            androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val minSheetHeight = maxHeight
             val minScrollThresholdPx = with(sealedHeroDensity) { 2.dp.toPx().toInt() }
             val isSealedScrollable = scrollState.maxValue > minScrollThresholdPx
