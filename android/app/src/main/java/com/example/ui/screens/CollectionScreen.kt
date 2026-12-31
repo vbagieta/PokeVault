@@ -1029,7 +1029,7 @@ private fun CollectionGridCardItem(
         // Default Sets-style boxed card tile (no rarity line, symmetric 2-line title, price left / trend right)
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = Color(0xFF141414),
+            color = VaultSurface,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
@@ -1257,7 +1257,7 @@ private fun CollectionGridSealedItem(
         // Default Sets-style boxed sealed tile (symmetric 2-line title, price left / trend or setCode right)
         Surface(
             shape = RoundedCornerShape(18.dp),
-            color = Color(0xFF141414),
+            color = VaultSurface,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))

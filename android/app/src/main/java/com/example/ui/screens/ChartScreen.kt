@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -110,13 +111,14 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 private val AppleMutedLabelColor = Color(0xFF8E8E93)
-private val AppleSegmentedTrackColor = Color(0xFF1C1C1E)
-private val AppleSegmentedThumbColor = Color(0xFF2C2C2E)
+private val AppleSegmentedTrackColor: Color get() = com.example.ui.theme.VaultSurfaceElevated
+private val AppleSegmentedThumbColor: Color get() = com.example.ui.theme.VaultSurfaceHighest
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChartScreen(
     viewModel: ChartViewModel,
+    resetTrigger: Int = 0,
     onNavigateToSettings: () -> Unit,
     onOpenCard: (String) -> Unit = {},
     onOpenSealed: (String) -> Unit = {},
@@ -124,6 +126,11 @@ fun ChartScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val scrollState = rememberScrollState()
+    LaunchedEffect(resetTrigger) {
+        if (resetTrigger > 0) {
+            scrollState.scrollTo(0)
+        }
+    }
     ReportScrollStateCollapse(
         scrollState = scrollState,
         onCollapsedChanged = onScrollCollapsedChanged
@@ -330,7 +337,7 @@ private fun TopExpensiveCollectionTile(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF141414),
+        color = VaultSurface,
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
@@ -444,7 +451,7 @@ private fun ChartHeroHeader(
                         color = AppleMutedLabelColor
                     )
                 ) {
-                    append(" zł")
+                    append(Formatters.currencySuffix())
                 }
             }
         } else {

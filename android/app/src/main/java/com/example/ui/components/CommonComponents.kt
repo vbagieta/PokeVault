@@ -562,8 +562,8 @@ fun SealedArtwork(
     }
 }
 
-val VaultTopScrimFadeHeight = 48.dp
-val VaultBottomScrimFadeHeight = 56.dp
+val VaultTopScrimFadeHeight = 76.dp
+val VaultBottomScrimFadeHeight = 88.dp
 val VaultBottomScrimExtraClearance = 16.dp
 
 @Composable
@@ -598,10 +598,12 @@ fun VaultEdgeOledScrims(
                     .background(
                         brush = Brush.verticalGradient(
                             0.00f to Color.Black.copy(alpha = topAlpha),
-                            0.34f to Color.Black.copy(alpha = 0.92f * topAlpha),
-                            0.58f to Color.Black.copy(alpha = 0.56f * topAlpha),
-                            0.80f to Color.Black.copy(alpha = 0.20f * topAlpha),
-                            0.93f to Color.Black.copy(alpha = 0.04f * topAlpha),
+                            0.18f to Color.Black.copy(alpha = 0.90f * topAlpha),
+                            0.34f to Color.Black.copy(alpha = 0.72f * topAlpha),
+                            0.50f to Color.Black.copy(alpha = 0.50f * topAlpha),
+                            0.65f to Color.Black.copy(alpha = 0.30f * topAlpha),
+                            0.78f to Color.Black.copy(alpha = 0.14f * topAlpha),
+                            0.90f to Color.Black.copy(alpha = 0.04f * topAlpha),
                             1.00f to Color.Transparent
                         )
                     )
@@ -616,11 +618,12 @@ fun VaultEdgeOledScrims(
                     .background(
                         brush = Brush.verticalGradient(
                             0.00f to Color.Transparent,
-                            0.14f to Color.Black.copy(alpha = 0.05f * bottomAlpha),
-                            0.32f to Color.Black.copy(alpha = 0.18f * bottomAlpha),
-                            0.54f to Color.Black.copy(alpha = 0.44f * bottomAlpha),
-                            0.74f to Color.Black.copy(alpha = 0.76f * bottomAlpha),
-                            0.88f to Color.Black.copy(alpha = 0.94f * bottomAlpha),
+                            0.12f to Color.Black.copy(alpha = 0.03f * bottomAlpha),
+                            0.25f to Color.Black.copy(alpha = 0.10f * bottomAlpha),
+                            0.40f to Color.Black.copy(alpha = 0.22f * bottomAlpha),
+                            0.56f to Color.Black.copy(alpha = 0.40f * bottomAlpha),
+                            0.72f to Color.Black.copy(alpha = 0.64f * bottomAlpha),
+                            0.86f to Color.Black.copy(alpha = 0.86f * bottomAlpha),
                             1.00f to Color.Black.copy(alpha = bottomAlpha)
                         )
                     )

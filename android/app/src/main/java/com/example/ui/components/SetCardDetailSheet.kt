@@ -284,6 +284,10 @@ fun SetCardDetailSheet(
             var showFullscreenHiRes by remember(activeCard.cardId) { mutableStateOf(false) }
             var showHiResTapTutorial by remember(card.cardId) { mutableStateOf(false) }
             var entryHintStep by remember(card.cardId) { mutableStateOf(InstanceHintStep.Hidden) }
+            var lastCardHintStep by remember(card.cardId) { mutableStateOf(InstanceHintStep.TapToEdit) }
+            if (entryHintStep != InstanceHintStep.Hidden) {
+                lastCardHintStep = entryHintStep
+            }
             var isFirstEntryFullyVisible by remember(card.cardId) { mutableStateOf(false) }
             LaunchedEffect(activeHiResUri) {
                 if (activeHiResUri != null) {
@@ -441,8 +445,29 @@ fun SetCardDetailSheet(
                                         }
                                     }
                                 )
+                                val scope = rememberCoroutineScope()
+                                val cardCustomImagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+                                    contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
+                                ) { uri ->
+                                    if (uri != null) {
+                                        scope.launch {
+                                            val saved = com.example.data.remote.HiResImageManager.saveCustomImage(
+                                                context = context,
+                                                itemId = activeCard.cardId,
+                                                isSealed = false,
+                                                sourceUri = uri
+                                            )
+                                            if (saved == null) {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    "Nie udało się zapisać zdjęcia.",
+                                                    android.widget.Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    }
+                                }
                                 if (showFullscreenHiRes && previewImageUri != null) {
-                                    val scope = rememberCoroutineScope()
                                     val rawRarity = activeCard.rarity.trim().lowercase()
                                     val showHoloShimmer = rawRarity !in setOf("common", "c", "uncommon", "u")
                                     FullscreenHiResImageDialog(
@@ -465,6 +490,9 @@ fun SetCardDetailSheet(
                                         } else {
                                             null
                                         },
+                                        onAddCustomImage = {
+                                            cardCustomImagePicker.launch("image/*")
+                                        },
                                         onDismiss = { showFullscreenHiRes = false }
                                     )
                                 }
@@ -481,7 +509,7 @@ fun SetCardDetailSheet(
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    color = Color.White.copy(alpha = cardHintBorderAlpha.coerceAtLeast(0.35f)),
+                                    color = Color.White.copy(alpha = cardHintBorderAlpha),
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier
                                         .padding(top = HintTextBorderSpacing)
@@ -1244,51 +1272,43 @@ fun SetCardDetailSheet(
                             }
                         }
                     )
-                    if (entryIdx == 0) {
-                        AnimatedVisibility(
-                            visible = entryHintStep != InstanceHintStep.Hidden,
-                            enter = fadeIn(tween(200)) + expandVertically(tween(240, easing = FastOutSlowInEasing)),
-                            exit = fadeOut(tween(200)) + shrinkVertically(tween(260, easing = FastOutSlowInEasing))
-                        ) {
-                            AnimatedContent(
-                                targetState = entryHintStep,
-                                transitionSpec = {
-                                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
-                                        fadeOut(tween(180, easing = FastOutSlowInEasing)))
-                                        .using(SizeTransform(clip = false))
-                                },
-                                label = "card_entry_hint_text"
-                            ) { step ->
-                                when (step) {
-                                    InstanceHintStep.TapToEdit -> Text(
-                                        text = "Dotknij, aby edytować",
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (entryIdx == 0) {
+                            AnimatedVisibility(
+                                visible = entryHintStep != InstanceHintStep.Hidden,
+                                enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                    expandVertically(tween(260, easing = FastOutSlowInEasing)),
+                                exit = fadeOut(tween(220, easing = FastOutSlowInEasing)) +
+                                    shrinkVertically(tween(280, easing = FastOutSlowInEasing))
+                            ) {
+                                AnimatedContent(
+                                    targetState = lastCardHintStep,
+                                    transitionSpec = {
+                                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
+                                            fadeOut(tween(180, easing = FastOutSlowInEasing)))
+                                            .using(SizeTransform(clip = false))
+                                    },
+                                    label = "card_entry_hint_text"
+                                ) { step ->
+                                    Text(
+                                        text = if (step == InstanceHintStep.SwipeToDelete) {
+                                            "Przesuń, aby usunąć"
+                                        } else {
+                                            "Dotknij, aby edytować"
+                                        },
                                         style = MaterialTheme.typography.titleSmall.copy(
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.SemiBold
                                         ),
-                                        color = Color.White.copy(alpha = entryHintBorderAlpha.coerceAtLeast(0.35f)),
+                                        color = Color.White.copy(alpha = entryHintBorderAlpha),
                                         textAlign = TextAlign.Start,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(bottom = HintTextBorderSpacing)
                                     )
-                                    InstanceHintStep.SwipeToDelete -> Text(
-                                        text = "Przesuń, aby usunąć",
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = Color.White.copy(alpha = entryHintBorderAlpha.coerceAtLeast(0.35f)),
-                                        textAlign = TextAlign.Start,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(bottom = HintTextBorderSpacing)
-                                    )
-                                    InstanceHintStep.Hidden -> Spacer(modifier = Modifier.height(0.dp))
                                 }
                             }
                         }
-                    }
                     SwipeToDismissBox(
                         state = dismissState,
                         enableDismissFromStartToEnd = false,
@@ -1380,6 +1400,7 @@ fun SetCardDetailSheet(
                             }
                         }
                     )
+                    }
                 }
                 Spacer(modifier = Modifier.height(VaultBottomScrimFadeHeight + VaultBottomScrimExtraClearance))
             }
@@ -1656,6 +1677,10 @@ fun SetSealedDetailSheet(
             var showFullscreenHiRes by remember(sealed.sealedId) { mutableStateOf(false) }
             var showSealedHiResTapTutorial by remember(sealed.sealedId) { mutableStateOf(false) }
             var sealedEntryHintStep by remember(sealed.sealedId) { mutableStateOf(InstanceHintStep.Hidden) }
+            var lastSealedHintStep by remember(sealed.sealedId) { mutableStateOf(InstanceHintStep.TapToEdit) }
+            if (sealedEntryHintStep != InstanceHintStep.Hidden) {
+                lastSealedHintStep = sealedEntryHintStep
+            }
             var isFirstSealedEntryFullyVisible by remember(sealed.sealedId) { mutableStateOf(false) }
             LaunchedEffect(activeHiResUri) {
                 if (activeHiResUri != null) {
@@ -1809,8 +1834,29 @@ fun SetSealedDetailSheet(
                                     matchImageRatio = true,
                                     modifier = Modifier
                                 )
+                                val scope = rememberCoroutineScope()
+                                val sealedCustomImagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+                                    contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
+                                ) { uri ->
+                                    if (uri != null) {
+                                        scope.launch {
+                                            val saved = com.example.data.remote.HiResImageManager.saveCustomImage(
+                                                context = context,
+                                                itemId = sealed.sealedId,
+                                                isSealed = true,
+                                                sourceUri = uri
+                                            )
+                                            if (saved == null) {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    "Nie udało się zapisać zdjęcia.",
+                                                    android.widget.Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    }
+                                }
                                 if (showFullscreenHiRes && previewImageUri != null) {
-                                    val scope = rememberCoroutineScope()
                                     FullscreenHiResImageDialog(
                                         imageUri = previewImageUri,
                                         contentDescription = sealed.name,
@@ -1830,6 +1876,9 @@ fun SetSealedDetailSheet(
                                         } else {
                                             null
                                         },
+                                        onAddCustomImage = {
+                                            sealedCustomImagePicker.launch("image/*")
+                                        },
                                         onDismiss = { showFullscreenHiRes = false }
                                     )
                                 }
@@ -1846,7 +1895,7 @@ fun SetSealedDetailSheet(
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    color = Color.White.copy(alpha = sealedCardHintBorderAlpha.coerceAtLeast(0.35f)),
+                                    color = Color.White.copy(alpha = sealedCardHintBorderAlpha),
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier
                                         .padding(top = HintTextBorderSpacing)
@@ -2374,51 +2423,43 @@ fun SetSealedDetailSheet(
                             }
                         }
                     )
-                    if (entryIdx == 0) {
-                        AnimatedVisibility(
-                            visible = sealedEntryHintStep != InstanceHintStep.Hidden,
-                            enter = fadeIn(tween(200)) + expandVertically(tween(240, easing = FastOutSlowInEasing)),
-                            exit = fadeOut(tween(200)) + shrinkVertically(tween(260, easing = FastOutSlowInEasing))
-                        ) {
-                            AnimatedContent(
-                                targetState = sealedEntryHintStep,
-                                transitionSpec = {
-                                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
-                                        fadeOut(tween(180, easing = FastOutSlowInEasing)))
-                                        .using(SizeTransform(clip = false))
-                                },
-                                label = "sealed_entry_hint_text"
-                            ) { step ->
-                                when (step) {
-                                    InstanceHintStep.TapToEdit -> Text(
-                                        text = "Dotknij, aby edytować",
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (entryIdx == 0) {
+                            AnimatedVisibility(
+                                visible = sealedEntryHintStep != InstanceHintStep.Hidden,
+                                enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                    expandVertically(tween(260, easing = FastOutSlowInEasing)),
+                                exit = fadeOut(tween(220, easing = FastOutSlowInEasing)) +
+                                    shrinkVertically(tween(280, easing = FastOutSlowInEasing))
+                            ) {
+                                AnimatedContent(
+                                    targetState = lastSealedHintStep,
+                                    transitionSpec = {
+                                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
+                                            fadeOut(tween(180, easing = FastOutSlowInEasing)))
+                                            .using(SizeTransform(clip = false))
+                                    },
+                                    label = "sealed_entry_hint_text"
+                                ) { step ->
+                                    Text(
+                                        text = if (step == InstanceHintStep.SwipeToDelete) {
+                                            "Przesuń, aby usunąć"
+                                        } else {
+                                            "Dotknij, aby edytować"
+                                        },
                                         style = MaterialTheme.typography.titleSmall.copy(
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.SemiBold
                                         ),
-                                        color = Color.White.copy(alpha = sealedEntryHintBorderAlpha.coerceAtLeast(0.35f)),
+                                        color = Color.White.copy(alpha = sealedEntryHintBorderAlpha),
                                         textAlign = TextAlign.Start,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(bottom = HintTextBorderSpacing)
                                     )
-                                    InstanceHintStep.SwipeToDelete -> Text(
-                                        text = "Przesuń, aby usunąć",
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = Color.White.copy(alpha = sealedEntryHintBorderAlpha.coerceAtLeast(0.35f)),
-                                        textAlign = TextAlign.Start,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(bottom = HintTextBorderSpacing)
-                                    )
-                                    InstanceHintStep.Hidden -> Spacer(modifier = Modifier.height(0.dp))
                                 }
                             }
                         }
-                    }
                     SwipeToDismissBox(
                         state = dismissState,
                         enableDismissFromStartToEnd = false,
@@ -2510,6 +2551,7 @@ fun SetSealedDetailSheet(
                             }
                         }
                     )
+                    }
                 }
                 if (isSealedScrollable) {
                     Spacer(modifier = Modifier.height(VaultBottomScrimFadeHeight + VaultBottomScrimExtraClearance))
@@ -2716,6 +2758,7 @@ private fun FullscreenHiResImageDialog(
     isJapanese: Boolean = false,
     hasHoloEffect: Boolean = false,
     onDeleteHiRes: (() -> Unit)?,
+    onAddCustomImage: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2829,8 +2872,8 @@ private fun FullscreenHiResImageDialog(
         )
     ) {
         val dialogWindow = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
-        LaunchedEffect(dialogWindow) {
-            val w = dialogWindow ?: return@LaunchedEffect
+        val dialogLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        val applyDialogBlur: (android.view.Window) -> Unit = { w ->
             w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
             w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             w.setDimAmount(if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) 0.56f else 0.82f)
@@ -2839,6 +2882,20 @@ private fun FullscreenHiResImageDialog(
                 val attrs = w.attributes
                 attrs.blurBehindRadius = 96
                 w.attributes = attrs
+            }
+        }
+        LaunchedEffect(dialogWindow) {
+            dialogWindow?.let(applyDialogBlur)
+        }
+        androidx.compose.runtime.DisposableEffect(dialogWindow, dialogLifecycleOwner) {
+            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                    dialogWindow?.let(applyDialogBlur)
+                }
+            }
+            dialogLifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                dialogLifecycleOwner.lifecycle.removeObserver(observer)
             }
         }
 
@@ -3084,58 +3141,117 @@ private fun FullscreenHiResImageDialog(
                 }
             }
 
-            // 1:1 navbar search red Liquid Glass trash button (bottom-left corner, only for downloaded hi-res)
-            if (onDeleteHiRes != null) {
-                Box(
+            // Bottom-left Liquid Glass action buttons (trash for deleting hi-res/custom + plus for uploading custom photo)
+            if (onDeleteHiRes != null || onAddCustomImage != null) {
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .navigationBarsPadding()
-                        .padding(start = 22.dp, bottom = 18.dp)
-                        .size(42.dp)
-                        .graphicsLayer {
-                            val vis = appearAnim.value.coerceIn(0f, 1f)
-                            alpha = vis
-                            val s = 0.68f + (0.32f * vis)
-                            scaleX = s
-                            scaleY = s
-                        }
-                        .drawBackdrop(
-                            backdrop = trashBackdrop,
-                            shape = { CircleShape },
-                            effects = {
-                                vibrancy()
-                                blur(10f.dp.toPx())
-                                lens(
-                                    refractionHeight = 8f.dp.toPx(),
-                                    refractionAmount = 10f.dp.toPx(),
-                                    chromaticAberration = false
-                                )
-                            },
-                            highlight = { Highlight.Default.copy(alpha = 0.44f) },
-                            shadow = {
-                                Shadow(
-                                    radius = 6f.dp,
-                                    color = Color.Black.copy(alpha = 0.24f)
-                                )
-                            },
-                            onDrawSurface = {
-                                drawRect(Color.Black.copy(alpha = 0.45f))
-                            }
-                        )
-                        .clip(CircleShape)
-                        .clickable {
-                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                            onDeleteHiRes()
-                        }
-                        .testTag("hires_fullscreen_delete_button"),
-                    contentAlignment = Alignment.Center
+                        .padding(start = 22.dp, bottom = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = com.example.ui.theme.VaultIcons.DeleteOutlined,
-                        contentDescription = "Usuń grafikę w wysokiej rozdzielczości",
-                        tint = Color.White,
-                        modifier = Modifier.size(19.dp)
-                    )
+                    if (onDeleteHiRes != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .graphicsLayer {
+                                    val vis = appearAnim.value.coerceIn(0f, 1f)
+                                    alpha = vis
+                                    val s = 0.68f + (0.32f * vis)
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                                .drawBackdrop(
+                                    backdrop = trashBackdrop,
+                                    shape = { CircleShape },
+                                    effects = {
+                                        vibrancy()
+                                        blur(10f.dp.toPx())
+                                        lens(
+                                            refractionHeight = 8f.dp.toPx(),
+                                            refractionAmount = 10f.dp.toPx(),
+                                            chromaticAberration = false
+                                        )
+                                    },
+                                    highlight = { Highlight.Default.copy(alpha = 0.44f) },
+                                    shadow = {
+                                        Shadow(
+                                            radius = 6f.dp,
+                                            color = Color.Black.copy(alpha = 0.24f)
+                                        )
+                                    },
+                                    onDrawSurface = {
+                                        drawRect(Color.Black.copy(alpha = 0.45f))
+                                    }
+                                )
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                    onDeleteHiRes()
+                                }
+                                .testTag("hires_fullscreen_delete_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = com.example.ui.theme.VaultIcons.DeleteOutlined,
+                                contentDescription = "Usuń grafikę w wysokiej rozdzielczości",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+
+                    if (onAddCustomImage != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .graphicsLayer {
+                                    val vis = appearAnim.value.coerceIn(0f, 1f)
+                                    alpha = vis
+                                    val s = 0.68f + (0.32f * vis)
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                                .drawBackdrop(
+                                    backdrop = trashBackdrop,
+                                    shape = { CircleShape },
+                                    effects = {
+                                        vibrancy()
+                                        blur(10f.dp.toPx())
+                                        lens(
+                                            refractionHeight = 8f.dp.toPx(),
+                                            refractionAmount = 10f.dp.toPx(),
+                                            chromaticAberration = false
+                                        )
+                                    },
+                                    highlight = { Highlight.Default.copy(alpha = 0.44f) },
+                                    shadow = {
+                                        Shadow(
+                                            radius = 6f.dp,
+                                            color = Color.Black.copy(alpha = 0.24f)
+                                        )
+                                    },
+                                    onDrawSurface = {
+                                        drawRect(Color.Black.copy(alpha = 0.45f))
+                                    }
+                                )
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                    onAddCustomImage()
+                                }
+                                .testTag("hires_fullscreen_add_custom_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = "Dodaj własne zdjęcie",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -3280,15 +3396,15 @@ private fun DetailBottomOledScrim(modifier: Modifier = Modifier) {
 
 @Composable
 private fun rememberHintPulseAlpha(active: Boolean): Float {
-    val alpha = remember { Animatable(0.35f) }
+    val alpha = remember { Animatable(1.0f) }
     LaunchedEffect(active) {
         if (!active) {
-            alpha.snapTo(0.35f)
+            alpha.snapTo(1.0f)
         } else {
-            alpha.animateTo(0.85f, tween(240, easing = FastOutSlowInEasing))
+            alpha.snapTo(1.0f)
             while (true) {
-                alpha.animateTo(0.35f, tween(620, easing = FastOutSlowInEasing))
-                alpha.animateTo(0.85f, tween(620, easing = FastOutSlowInEasing))
+                alpha.animateTo(0.42f, tween(340, easing = FastOutSlowInEasing))
+                alpha.animateTo(1.0f, tween(340, easing = FastOutSlowInEasing))
             }
         }
     }

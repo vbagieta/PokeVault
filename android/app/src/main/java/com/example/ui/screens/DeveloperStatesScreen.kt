@@ -3,6 +3,11 @@ package com.example.ui.screens
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -118,7 +123,14 @@ private val hiddenDeveloperKeys = setOf(
     "force_empty_collection_preview",
     // Moved to main Settings or always-on when notification permission is granted
     "gyro_card_tilt_enabled",
+    "display_currency",
     "price_update_notification_enabled",
+    // Removed from Developer Settings UI
+    "hide_unmapped_sealed_and_cards",
+    "record_all_catalog_prices_history",
+    "alternative_collection_view",
+    // Unused legacy hint key (combined with edit_entry_hint_shown)
+    "swipe_delete_hint_shown",
     // Aggregated into the single read-only "Statystyki" tile below
     "database_sets_count",
     "database_cards_count",
@@ -153,7 +165,7 @@ fun DeveloperStatesScreen(
     val haptic = LocalHapticFeedback.current
     val labsScope = androidx.compose.runtime.rememberCoroutineScope()
     var isCheckingAppUpdate by remember { mutableStateOf(false) }
-    val toggleBackdrop = rememberCanvasBackdrop { drawRect(Color(0xFF141416)) }
+    val toggleBackdrop = rememberCanvasBackdrop { drawRect(VaultSurfaceElevated) }
     var showImportPriceHistoryChoiceDialog by remember { mutableStateOf(false) }
     var pendingImportOverwrite by remember { mutableStateOf(false) }
     val exportHistoryLauncher = rememberLauncherForActivityResult(
@@ -315,12 +327,12 @@ fun DeveloperStatesScreen(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "Labs",
+                        text = "Ustawienia dewelopera",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = TextPrimary
                     )
                     Text(
-                        text = "Funkcje eksperymentalne i narzędzia",
+                        text = "Narzędzia diagnostyczne, statystyki i podpowiedzi",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -339,119 +351,11 @@ fun DeveloperStatesScreen(
                 )
             }
 
-            item(key = "section_layout_and_trends") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Układ i trendy",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = TextSecondary,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    )
-                    Surface(
-                        shape = DevStatesCardShape,
-                        color = VaultSurfaceElevated,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = "Domyślna siatka",
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                        color = TextPrimary
-                                    )
-                                    Text(
-                                        text = "Domyślna liczba kolumn kart w Kolekcji oraz widokach setów.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextSecondary
-                                    )
-                                }
-                                LiquidSegmentedControl(
-                                    options = listOf("2×", "3×"),
-                                    selectedIndex = if (defaultGridColumns == 3) 1 else 0,
-                                    onSelect = { idx ->
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectDefaultGridColumns(if (idx == 1) 3 else 2)
-                                    },
-                                    height = 34.dp
-                                )
-                            }
-
-                            HorizontalDivider(thickness = 0.5.dp, color = DevStatesSeparator)
-
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = "Okres trendu przy kartach",
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                        color = TextPrimary
-                                    )
-                                    Text(
-                                        text = "Okres porównania wzrostu/spadku (%) wyświetlanego na kafelkach kart i produktów oraz w zwiniętym kafelku historii ceny.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextSecondary
-                                    )
-                                }
-                                val ranges = ChartRange.entries
-                                LiquidSegmentedControl(
-                                    options = ranges.map { it.label },
-                                    selectedIndex = ranges.indexOf(cardTrendRange).coerceAtLeast(0),
-                                    onSelect = { idx ->
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectCardTrendRange(ranges[idx])
-                                    },
-                                    height = 34.dp
-                                )
-                            }
-
-                            HorizontalDivider(
-                                thickness = 0.5.dp,
-                                color = DevStatesSeparator
-                            )
-
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = "Podgląd pustej kolekcji",
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                        color = TextPrimary
-                                    )
-                                    Text(
-                                        text = "Wymusza na ekranie Kolekcji podgląd pustego skarbca lub ekranu braku zainstalowanych modułów (do testów UI).",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextSecondary
-                                    )
-                                }
-                                val previewModes = listOf(
-                                    "none" to "Brak",
-                                    "empty_vault" to "Pusty skarbiec",
-                                    "no_modules" to "Brak modułów"
-                                )
-                                val selectedPreviewIdx = previewModes.indexOfFirst { it.first == forceEmptyCollectionPreview }
-                                    .coerceAtLeast(0)
-                                LiquidSegmentedControl(
-                                    options = previewModes.map { it.second },
-                                    selectedIndex = selectedPreviewIdx,
-                                    onSelect = { idx ->
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectForceEmptyCollectionPreview(previewModes[idx].first)
-                                    },
-                                    height = 34.dp
-                                )
-                            }
-                        }
-                    }
-                }
-            }
                 if (hintEntries.isNotEmpty()) {
                     item(key = "section_hints") {
-                        DevStatesSection(
+                        DevStatesDropdownSection(
                             title = "Podpowiedzi",
+                            subtitle = "Pokaż lub ukryj podpowiedzi gestów i banery",
                             entries = hintEntries,
                             toggleBackdrop = toggleBackdrop,
                             onToggleBoolean = { entry, checked ->
@@ -487,335 +391,6 @@ fun DeveloperStatesScreen(
                                 onResetState(entry)
                             }
                         )
-                    }
-                }
-
-                item(key = "section_tools") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Wykres i historia cen",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = TextSecondary,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                        Surface(
-                            shape = DevStatesCardShape,
-                            color = VaultSurfaceElevated,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = com.example.ui.theme.VaultIcons.ShowChart,
-                                            contentDescription = null,
-                                            tint = TextSecondary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Historia cen (JSON)",
-                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                                color = TextPrimary
-                                            )
-                                            Text(
-                                                text = "Eksportuj lub importuj dzienne ceny wszystkich modułów.",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = TextSecondary
-                                            )
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = VaultSurfaceHighest,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(38.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable {
-                                                    val dateStamp = java.time.LocalDate.now().toString()
-                                                    exportHistoryLauncher.launch("pokevault_price_history_$dateStamp.json")
-                                                }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxSize(),
-                                                horizontalArrangement = Arrangement.Center,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = com.example.ui.theme.VaultIcons.Download,
-                                                    contentDescription = null,
-                                                    tint = TextPrimary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(modifier = Modifier.size(6.dp))
-                                                Text(
-                                                    text = "Eksport",
-                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = TextPrimary
-                                                )
-                                            }
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = VaultSurfaceHighest,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(38.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable { showImportPriceHistoryChoiceDialog = true }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxSize(),
-                                                horizontalArrangement = Arrangement.Center,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = com.example.ui.theme.VaultIcons.Upload,
-                                                    contentDescription = null,
-                                                    tint = TextPrimary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(modifier = Modifier.size(6.dp))
-                                                Text(
-                                                    text = "Import",
-                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = TextPrimary
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 48.dp),
-                                    thickness = 0.5.dp,
-                                    color = DevStatesSeparator
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            val dateStamp = java.time.LocalDate.now().toString()
-                                            exportCollectrDiagLauncher.launch("pokevault_collectr_diag_$dateStamp.txt")
-                                        }
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = com.example.ui.theme.VaultIcons.Download,
-                                        contentDescription = null,
-                                        tint = TextSecondary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Diagnostyka Collectr (.txt)",
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                            color = TextPrimary
-                                        )
-                                        Text(
-                                            text = "Eksportuj raport ostatniego importu z Collectr (wykryte, dopasowane, custom).",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = com.example.ui.theme.VaultIcons.Download,
-                                        contentDescription = null,
-                                        tint = TextMuted,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 48.dp),
-                                    thickness = 0.5.dp,
-                                    color = DevStatesSeparator
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { showClearPriceHistoryDialog = true }
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = com.example.ui.theme.VaultIcons.DeleteOutlined,
-                                        contentDescription = null,
-                                        tint = LossCoral.copy(alpha = 0.95f),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Wyczyść historię cen",
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                            color = LossCoral.copy(alpha = 0.95f)
-                                        )
-                                        Text(
-                                            text = "Usuwa cały zapis wykresu kolekcji oraz historię cen kart i produktów.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                item(key = "section_notification_tests") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Test powiadomień",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = TextSecondary,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                        Surface(
-                            shape = DevStatesCardShape,
-                            color = VaultSurfaceElevated,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = "Wyślij testowe powiadomienie z każdej kategorii, aby sprawdzić uprawnienia i dźwięki w systemie.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = VaultSurfaceHighest,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(38.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                com.example.data.remote.VaultNotifications.postPriceUpdateSilent(
-                                                    context = context,
-                                                    totalValuePln = 4825.50,
-                                                    deltaPln = 142.30,
-                                                    deltaPct = 3.04,
-                                                    allowInForeground = true
-                                                )
-                                            }
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                            Text(
-                                                text = "Ceny (ciche)",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = TextPrimary
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = VaultSurfaceHighest,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(38.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                com.example.data.remote.VaultNotifications.postModuleProgressSilent(
-                                                    context = context,
-                                                    eraName = "Scarlet & Violet (EN)",
-                                                    queuedRemaining = 1,
-                                                    progress = 0.64f,
-                                                    statusText = "Pobieranie (1/2)… 64%",
-                                                    ongoing = false
-                                                )
-                                            }
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                            Text(
-                                                text = "Moduł %",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = TextPrimary
-                                            )
-                                        }
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = VaultSurfaceHighest,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(38.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                com.example.data.remote.VaultNotifications.postAppUpdateAvailable(
-                                                    context = context,
-                                                    versionName = "3.2.0"
-                                                )
-                                            }
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                            Text(
-                                                text = "Aktualizacja",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = TextPrimary
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = LossCoral.copy(alpha = 0.14f),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(38.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                com.example.data.remote.VaultNotifications.postError(
-                                                    context = context,
-                                                    title = "Testowy błąd",
-                                                    message = "Przykładowe powiadomienie ze wspólnej kategorii Błędy.",
-                                                    notificationId = com.example.data.remote.VaultNotifications.NOTIF_ID_TEST_ERROR
-                                                )
-                                            }
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                            Text(
-                                                text = "Błąd",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = LossCoral
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -1027,7 +602,7 @@ fun DeveloperStatesScreen(
                                     color = LossCoral.copy(alpha = 0.95f)
                                 )
                                 Text(
-                                    text = "Przywraca domyślne ustawienia Labs.",
+                                    text = "Przywraca domyślne ustawienia dewelopera.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary
                                 )
@@ -1144,7 +719,7 @@ fun DeveloperStatesScreen(
             title = { Text("Resetować wszystkie stany?", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Text(
-                    "Przywróci domyślne wartości wszystkich opcji Labs i podpowiedzi. Twoja kolekcja kart pozostanie nienaruszona.",
+                    "Przywróci domyślne wartości wszystkich ustawień dewelopera i podpowiedzi. Twoja kolekcja kart pozostanie nienaruszona.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -1314,6 +889,89 @@ private fun DevStatItem(
 }
 
 @Composable
+private fun DevStatesDropdownSection(
+    title: String,
+    subtitle: String,
+    entries: List<PersistedStateEntry>,
+    toggleBackdrop: com.kyant.backdrop.Backdrop,
+    onToggleBoolean: (PersistedStateEntry, Boolean) -> Unit,
+    onEditEntry: (PersistedStateEntry) -> Unit,
+    onResetEntry: (PersistedStateEntry) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Surface(
+        shape = DevStatesCardShape,
+        color = VaultSurfaceElevated,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) {
+                        com.example.ui.theme.VaultIcons.ExpandLess
+                    } else {
+                        com.example.ui.theme.VaultIcons.ExpandMore
+                    },
+                    contentDescription = if (expanded) "Zwiń" else "Rozwiń",
+                    tint = if (expanded) TextPrimary else TextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(220, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = DevStatesSeparator
+                    )
+                    entries.forEachIndexed { idx, entry ->
+                        DevStateRow(
+                            entry = entry,
+                            toggleBackdrop = toggleBackdrop,
+                            onToggleBoolean = { checked -> onToggleBoolean(entry, checked) },
+                            onClick = { onEditEntry(entry) },
+                            onReset = { onResetEntry(entry) }
+                        )
+                        if (idx < entries.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = DevStatesSeparator
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DevStatesSection(
     title: String,
     entries: List<PersistedStateEntry>,
@@ -1356,6 +1014,41 @@ private fun DevStatesSection(
     }
 }
 
+private fun devStateDisplayTitle(key: String): String = when (key) {
+    "gyro_card_tilt_enabled" -> "Efekt 3D kart (żyroskop)"
+    "price_update_notification_enabled" -> "Powiadomienie o aktualizacji cen"
+    "hide_unmapped_sealed_and_cards" -> "Ukrywaj pozycje bez ceny"
+    "record_all_catalog_prices_history" -> "Historia cen całego katalogu"
+    "alternative_collection_view" -> "Alternatywny widok kolekcji"
+    "hide_card_number_in_collection" -> "Ukrywaj numer karty w kolekcji"
+    "demo_mode_enabled" -> "Tryb demo"
+    "daily_price_snapshots_enabled" -> "Dzienne snapshoty kolekcji"
+    "swipe_delete_hint_shown" -> "Podpowiedź usuwania gestem"
+    "pinch_grid_hint_shown" -> "Podpowiedź zmiany siatki"
+    "hires_tap_hint_shown" -> "Podpowiedź powiększania karty"
+    "edit_entry_hint_shown" -> "Podpowiedź edycji i usuwania pozycji"
+    "notification_setup_banner_dismissed" -> "Baner konfiguracji powiadomień"
+    "database_imported" -> "Status importu bazy"
+    "developer_mode_enabled" -> "Ustawienia dewelopera"
+    else -> key.replace('_', ' ').replaceFirstChar { it.uppercase() }
+}
+
+private fun devStateSimpleDescription(entry: PersistedStateEntry): String = when (entry.key) {
+    "gyro_card_tilt_enabled" -> "Delikatnie przechyla powiększoną kartę w 3D wraz z ruchem telefonu."
+    "price_update_notification_enabled" -> "Wysyła ciche powiadomienie z wyceną kolekcji i dzienną zmianą, gdy pojawi się nowy plik cen."
+    "hide_unmapped_sealed_and_cards" -> "Ukrywa w widokach karty i produkty, które nie mają przypisanej ceny."
+    "record_all_catalog_prices_history" -> "Zapisuje codzienne ceny dla wszystkich zainstalowanych modułów."
+    "alternative_collection_view" -> "Przełącza układ kolekcji na poprzedni styl wyświetlania."
+    "hide_card_number_in_collection" -> "Ukrywa numer karty na kafelkach w głównej kolekcji."
+    "demo_mode_enabled" -> "Pokazuje przykładowe wykresy i trendy do testowania wyglądu."
+    "swipe_delete_hint_shown" -> "Czy podpowiedź usuwania egzemplarza przesunięciem była już pokazana."
+    "pinch_grid_hint_shown" -> "Czy animacja zmiany rozmiaru siatki była już pokazana."
+    "hires_tap_hint_shown" -> "Czy podpowiedź dotknięcia grafiki hi-res była już pokazana."
+    "edit_entry_hint_shown" -> "Czy sekwencja podpowiedzi edycji i usuwania egzemplarza była już pokazana."
+    "notification_setup_banner_dismissed" -> "Czy ukryto baner konfiguracji kategorii powiadomień w Ustawieniach."
+    else -> entry.description
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DevStateRow(
@@ -1365,41 +1058,9 @@ private fun DevStateRow(
     onClick: () -> Unit,
     onReset: () -> Unit
 ) {
-    val typeLabel = when (entry.type) {
-        PersistedStateType.BOOLEAN -> "BOOL"
-        PersistedStateType.INT -> "INT"
-        PersistedStateType.LONG -> "LONG"
-        PersistedStateType.DOUBLE -> "DOUBLE"
-        PersistedStateType.STRING -> "STR"
-    }
     val displayVal = entry.currentValue.ifEmpty { "(puste)" }
-    val displayTitle = when (entry.key) {
-        "gyro_card_tilt_enabled" -> "Efekt 3D kart (żyroskop)"
-        "price_update_notification_enabled" -> "Powiadomienie o aktualizacji cen"
-        "hide_unmapped_sealed_and_cards" -> "Ukrywaj pozycje bez ceny"
-        "record_all_catalog_prices_history" -> "Historia cen całego katalogu"
-        "alternative_collection_view" -> "Alternatywny widok kolekcji"
-        "hide_card_number_in_collection" -> "Ukrywaj numer karty w kolekcji"
-        "demo_mode_enabled" -> "Tryb demo"
-        "daily_price_snapshots_enabled" -> "Dzienne snapshoty kolekcji"
-        "swipe_delete_hint_shown" -> "Podpowiedź usuwania gestem"
-        "pinch_grid_hint_shown" -> "Podpowiedź zmiany siatki"
-        "database_imported" -> "Status importu bazy"
-        "developer_mode_enabled" -> "Labs"
-        else -> entry.key
-    }
-    val simpleDescription = when (entry.key) {
-        "gyro_card_tilt_enabled" -> "Delikatnie przechyla powiększoną kartę w 3D wraz z ruchem telefonu i dodaje subtelny połysk światła oraz efekt holo."
-        "price_update_notification_enabled" -> "Wysyła ciche powiadomienie z wyceną kolekcji i dzienną zmianą (zł i %), gdy pojawi się nowy plik cen z S3."
-        "hide_unmapped_sealed_and_cards" -> "Ukrywa w widokach karty i produkty, które nie mają przypisanej ceny."
-        "record_all_catalog_prices_history" -> "Zapisuje codzienne ceny dla wszystkich zainstalowanych modułów."
-        "alternative_collection_view" -> "Przełącza układ kolekcji na poprzedni styl wyświetlania."
-        "hide_card_number_in_collection" -> "Ukrywa numer karty na kafelkach w głównej kolekcji."
-        "demo_mode_enabled" -> "Pokazuje przykładowe wykresy i trendy do testowania wyglądu."
-        "swipe_delete_hint_shown" -> "Czy podpowiedź usuwania egzemplarza przesunięciem była już pokazana."
-        "pinch_grid_hint_shown" -> "Czy animacja zmiany rozmiaru siatki była już pokazana."
-        else -> entry.description
-    }
+    val displayTitle = devStateDisplayTitle(entry.key)
+    val simpleDescription = devStateSimpleDescription(entry)
 
     Row(
         modifier = Modifier
@@ -1492,7 +1153,7 @@ private fun EditPersistedStateDialog(
         textContentColor = TextSecondary,
         title = {
             Text(
-                text = entry.key,
+                text = devStateDisplayTitle(entry.key),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
             )
         },

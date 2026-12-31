@@ -626,7 +626,9 @@ class PokeVaultRepository(
                     } else {
                         resolveSnapshotPriceForMetric(prev, priceType, isHolo = false)
                     }
-                    if (curVal != null && prevVal != null && prevVal > 0.0) {
+                    if (curVal != null && prevVal != null && prevVal > 0.0 &&
+                        com.example.ui.util.Formatters.formatPln(curVal) != com.example.ui.util.Formatters.formatPln(prevVal)
+                    ) {
                         val delta = curVal - prevVal
                         val pct = (delta / prevVal) * 100.0
                         result[key] = ItemPriceTrend(deltaPln = delta, deltaPercent = pct)
@@ -659,7 +661,9 @@ class PokeVaultRepository(
                         } else {
                             prev.avgPricePln?.takeIf { it > 0.0 }
                         }
-                        if (curHolo != null && prevHolo != null && prevHolo > 0.0) {
+                        if (curHolo != null && prevHolo != null && prevHolo > 0.0 &&
+                            com.example.ui.util.Formatters.formatPln(curHolo) != com.example.ui.util.Formatters.formatPln(prevHolo)
+                        ) {
                             val delta = curHolo - prevHolo
                             val pct = (delta / prevHolo) * 100.0
                             result[ItemPriceTrend.holoCardKey(latest.itemId)] = ItemPriceTrend(deltaPln = delta, deltaPercent = pct)
@@ -1300,10 +1304,15 @@ class PokeVaultRepository(
             val ownedSealed = sealedCollectionDao?.getSealedCollectionWithProductsOnce().orEmpty()
                 .filterNot { !it.sealed.sealedId.startsWith("custom_sealed_") && it.sealed.language.lowercase().startsWith("zh") }
 
-            val cardsByCmId = ownedCards.map { it.card }.distinctBy { it.cardId }
+            val allCatalogCards = cardCatalogDao.getAllCardsWithProductIdOnce()
+                .filterNot { !it.cardId.startsWith("custom_") && it.language.lowercase().startsWith("zh") }
+            val allCatalogSealed = sealedProductDao.getAllSealedWithProductIdOnce()
+                .filterNot { !it.sealedId.startsWith("custom_sealed_") && it.language.lowercase().startsWith("zh") }
+
+            val cardsByCmId = (allCatalogCards + ownedCards.map { it.card }).distinctBy { it.cardId }
                 .filter { (it.cardmarketProductId ?: 0L) > 0L }
                 .groupBy { it.cardmarketProductId!! }
-            val sealedByCmId = ownedSealed.map { it.sealed }.distinctBy { it.sealedId }
+            val sealedByCmId = (allCatalogSealed + ownedSealed.map { it.sealed }).distinctBy { it.sealedId }
                 .filter { (it.cardmarketProductId ?: 0L) > 0L }
                 .groupBy { it.cardmarketProductId!! }
 
@@ -1316,39 +1325,47 @@ class PokeVaultRepository(
             val index = cardmarketHistoryClient.fetchIndex() ?: return@withContext
             if (index.dates.isEmpty()) return@withContext
 
-            // Determine which dates are already fully cached for the current owned collection items
-            val existingCardDates = if (cardsByCmId.isNotEmpty()) {
-                val cardIds = cardsByCmId.values.flatten().map { it.cardId }.distinct()
-                cardIds.chunked(400).flatMap { chunk ->
+            // Determine which dates are already cached using lightweight SQL COUNT(*) GROUP BY dateKey
+            val dateCounts = itemDao.getDateCountsForSourceOnce("CARDMARKET")
+            val existingCardCountByDate = HashMap<String, Int>()
+            val existingSealedCountByDate = HashMap<String, Int>()
+            for (row in dateCounts) {
+                if (row.itemType == "card") {
+                    existingCardCountByDate[row.dateKey] = row.cnt
+                } else if (row.itemType == "sealed") {
+                    existingSealedCountByDate[row.dateKey] = row.cnt
+                }
+            }
+
+            val ownedCardIds = ownedCards.map { it.card }.distinctBy { it.cardId }
+                .filter { (it.cardmarketProductId ?: 0L) > 0L }.map { it.cardId }
+            val ownedSealedIds = ownedSealed.map { it.sealed }.distinctBy { it.sealedId }
+                .filter { (it.cardmarketProductId ?: 0L) > 0L }.map { it.sealedId }
+            val existingOwnedCardDates = if (ownedCardIds.isNotEmpty()) {
+                ownedCardIds.chunked(400).flatMap { chunk ->
                     itemDao.getExistingDatesForItemsOnce("card", chunk, "CARDMARKET")
                 }.toHashSet()
             } else {
                 emptySet()
             }
-            val existingSealedDates = if (sealedByCmId.isNotEmpty()) {
-                val sealedIds = sealedByCmId.values.flatten().map { it.sealedId }.distinct()
-                sealedIds.chunked(400).flatMap { chunk ->
+            val existingOwnedSealedDates = if (ownedSealedIds.isNotEmpty()) {
+                ownedSealedIds.chunked(400).flatMap { chunk ->
                     itemDao.getExistingDatesForItemsOnce("sealed", chunk, "CARDMARKET")
                 }.toHashSet()
             } else {
                 emptySet()
             }
-            // Also check per-item missing count by comparing against all dates in DB for owned items
-            val allExistingSnaps = itemDao.getAllSnapshotsOnce()
-                .filter { it.priceSource.equals("CARDMARKET", ignoreCase = true) }
-            val existingPairs = HashSet<String>(allExistingSnaps.size)
-            for (s in allExistingSnaps) {
-                existingPairs.add("${s.itemType}|${s.itemId}|${s.dateKey}")
-            }
 
-            val ownedCardIds = cardsByCmId.values.flatten().map { it.cardId }.distinct()
-            val ownedSealedIds = sealedByCmId.values.flatten().map { it.sealedId }.distinct()
+            val totalCatalogCards = cardsByCmId.values.sumOf { it.size }
+            val totalCatalogSealed = sealedByCmId.values.sumOf { it.size }
             val missingDates = index.dates.filter { dateKey ->
-                val anyCardMissing = ownedCardIds.any { cid -> "card|$cid|$dateKey" !in existingPairs }
-                val anySealedMissing = ownedSealedIds.any { sid -> "sealed|$sid|$dateKey" !in existingPairs }
-                anyCardMissing || anySealedMissing ||
-                    (ownedCardIds.isNotEmpty() && dateKey !in existingCardDates) ||
-                    (ownedSealedIds.isNotEmpty() && dateKey !in existingSealedDates)
+                val ownedCardDateMissing = ownedCardIds.isNotEmpty() && dateKey !in existingOwnedCardDates
+                val ownedSealedDateMissing = ownedSealedIds.isNotEmpty() && dateKey !in existingOwnedSealedDates
+                val catalogCardsIncomplete = totalCatalogCards > 0 &&
+                    (existingCardCountByDate[dateKey] ?: 0) < (totalCatalogCards * 0.5).toInt().coerceAtLeast(1)
+                val catalogSealedIncomplete = totalCatalogSealed > 0 &&
+                    (existingSealedCountByDate[dateKey] ?: 0) < (totalCatalogSealed * 0.5).toInt().coerceAtLeast(1)
+                ownedCardDateMissing || ownedSealedDateMissing || catalogCardsIncomplete || catalogSealedIncomplete
             }
             if (missingDates.isEmpty()) return@withContext
 
@@ -1368,6 +1385,9 @@ class PokeVaultRepository(
                 val dayResult = cardmarketHistoryClient.fetchDayPrices(dateKey, targetProductIds) ?: continue
                 if (dayResult.pricesByProductId.isEmpty()) continue
 
+                val existingCardIdsForDay = itemDao.getExistingItemIdsForDateOnce("card", dateKey, "CARDMARKET").toHashSet()
+                val existingSealedIdsForDay = itemDao.getExistingItemIdsForDateOnce("sealed", dateKey, "CARDMARKET").toHashSet()
+
                 val itemSnapsToUpsert = ArrayList<ItemPriceSnapshotEntity>()
                 for ((cmId, entry) in dayResult.pricesByProductId) {
                     val avgPln = entry.avgEur?.takeIf { it > 0.0 }?.times(eurPlnRate)
@@ -1375,7 +1395,7 @@ class PokeVaultRepository(
                     val effPln = avgPln ?: avgHoloPln ?: continue
 
                     cardsByCmId[cmId]?.forEach { card ->
-                        if ("card|${card.cardId}|$dateKey" !in existingPairs) {
+                        if (card.cardId !in existingCardIdsForDay) {
                             itemSnapsToUpsert.add(
                                 ItemPriceSnapshotEntity(
                                     itemType = "card",
@@ -1392,12 +1412,12 @@ class PokeVaultRepository(
                                     priceSource = "CARDMARKET"
                                 )
                             )
-                            existingPairs.add("card|${card.cardId}|$dateKey")
+                            existingCardIdsForDay.add(card.cardId)
                         }
                     }
 
                     sealedByCmId[cmId]?.forEach { sealed ->
-                        if ("sealed|${sealed.sealedId}|$dateKey" !in existingPairs) {
+                        if (sealed.sealedId !in existingSealedIdsForDay) {
                             itemSnapsToUpsert.add(
                                 ItemPriceSnapshotEntity(
                                     itemType = "sealed",
@@ -1414,7 +1434,7 @@ class PokeVaultRepository(
                                     priceSource = "CARDMARKET"
                                 )
                             )
-                            existingPairs.add("sealed|${sealed.sealedId}|$dateKey")
+                            existingSealedIdsForDay.add(sealed.sealedId)
                         }
                     }
                 }
@@ -2099,6 +2119,10 @@ class PokeVaultRepository(
         preferences.setGyroCardTiltEnabled(enabled)
     }
 
+    suspend fun setDisplayCurrency(currency: String) {
+        preferences.setDisplayCurrency(currency)
+    }
+
     suspend fun setDefaultGridColumns(columns: Int) {
         preferences.setDefaultGridColumns(columns)
     }
@@ -2166,14 +2190,8 @@ class PokeVaultRepository(
         return withContext(Dispatchers.IO) {
             val prefs = preferences.getSnapshot()
             val items = collectionDao.getCollectionWithCardsOnce()
-                .filterNot {
-                !it.card.cardId.startsWith("custom_") && it.card.language.lowercase().startsWith("zh")
-            }
             val sealedItems = sealedCollectionDao?.getSealedCollectionWithProductsOnce()
                 .orEmpty()
-                .filterNot {
-                    !it.sealed.sealedId.startsWith("custom_sealed_") && it.sealed.language.lowercase().startsWith("zh")
-                }
             val snapshots = snapshotDao.getAllSnapshotsOnce()
             val customSetsMap = LinkedHashMap<String, BackupCustomSetDto>()
             prefs.customSets.forEach { cs ->
@@ -2194,30 +2212,6 @@ class PokeVaultRepository(
                     customSetsMap.putIfAbsent(clean.lowercase(), BackupCustomSetDto(name = clean, language = pair.sealed.language))
                 }
             }
-
-            val exportedCardIds = items.map { it.card.cardId }.toHashSet()
-            val exportedSealedIds = sealedItems.map { it.sealed.sealedId }.toHashSet()
-            val exportedItemSnapshots = itemPriceSnapshotDao?.getAllSnapshotsOnce().orEmpty()
-                .filter { snap ->
-                    (snap.itemType == "card" && snap.itemId in exportedCardIds) ||
-                        (snap.itemType == "sealed" && snap.itemId in exportedSealedIds)
-                }
-                .map { snap ->
-                    PriceHistoryItemSnapshotDto(
-                        itemType = snap.itemType,
-                        itemId = snap.itemId,
-                        dateKey = snap.dateKey,
-                        pricePln = snap.pricePln,
-                        avgPricePln = snap.avgPricePln,
-                        lowPricePln = snap.lowPricePln,
-                        avgHoloPricePln = snap.avgHoloPricePln,
-                        lowHoloPricePln = snap.lowHoloPricePln,
-                        manualPricePln = snap.manualPricePln,
-                        eurPlnRate = snap.eurPlnRate,
-                        recordedAt = snap.recordedAt,
-                        priceSource = snap.priceSource
-                    )
-                }
 
             val payload = BackupPayloadDto(
                 schemaVersion = 7,
@@ -2298,7 +2292,7 @@ class PokeVaultRepository(
                         priceSource = s.priceSource
                     )
                 },
-                itemSnapshots = exportedItemSnapshots,
+                itemSnapshots = emptyList(),
                 customSets = customSetsMap.values.toList()
             )
             val json = backupManager.serialize(payload)
@@ -2605,9 +2599,7 @@ class PokeVaultRepository(
                 sealedCollectionDao?.clearSealedCollection()
                 snapshotDao.clearSnapshots()
             }
-            val validItems = parsed.items.filterNot {
-                !it.cardId.startsWith("custom_") && it.language.lowercase().startsWith("zh")
-            }
+            val validItems = parsed.items
             val existingCardsById = if (validItems.isNotEmpty()) {
                 cardCatalogDao.getCardsByIdsOnce(validItems.map { it.cardId }.distinct())
                     .associateBy { it.cardId }
@@ -2685,9 +2677,7 @@ class PokeVaultRepository(
                 collectionDao.insertItems(collectionItems)
             }
 
-            val validSealed = parsed.sealedItems.filterNot {
-                !it.sealedId.startsWith("custom_sealed_") && it.language.lowercase().startsWith("zh")
-            }
+            val validSealed = parsed.sealedItems
             val existingSealedById = if (validSealed.isNotEmpty()) {
                 sealedProductDao.getSealedByIdsOnce(validSealed.map { it.sealedId }.distinct())
                     .associateBy { it.sealedId }

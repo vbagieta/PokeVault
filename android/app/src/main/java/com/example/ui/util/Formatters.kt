@@ -1,5 +1,9 @@
 package com.example.ui.util
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.text.SimpleDateFormat
@@ -7,6 +11,8 @@ import java.util.Date
 import java.util.Locale
 
 object Formatters {
+    var displayCurrency: String by mutableStateOf("PLN")
+    var eurPlnRate: Double by mutableDoubleStateOf(4.30)
     private val plLocale = Locale.forLanguageTag("pl-PL")
     private val dateTimeFormat = ThreadLocal.withInitial {
         SimpleDateFormat("dd.MM.yyyy · HH:mm", plLocale)
@@ -92,12 +98,23 @@ object Formatters {
         return "${df.format(percent)}%"
     }
 
+    fun currencySuffix(): String = if (displayCurrency == "EUR") " €" else " zł"
+
     fun formatPlnNumberOnly(amount: Double): String {
-        return decimalFormat.get()!!.format(amount)
+        val displayVal = if (displayCurrency == "EUR" && eurPlnRate > 0.0) {
+            amount / eurPlnRate
+        } else {
+            amount
+        }
+        return decimalFormat.get()!!.format(displayVal)
     }
 
     fun formatPln(amount: Double): String {
-        return "${decimalFormat.get()!!.format(amount)} zł"
+        return if (displayCurrency == "EUR" && eurPlnRate > 0.0) {
+            "${decimalFormat.get()!!.format(amount / eurPlnRate)} €"
+        } else {
+            "${decimalFormat.get()!!.format(amount)} zł"
+        }
     }
 
     fun formatEur(amount: Double): String {

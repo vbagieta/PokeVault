@@ -178,9 +178,19 @@ fun ItemPriceHistoryDropdown(
     }
     val showSourceSwitch = hasCardmarket && hasManual
 
+    val uiPrefs = remember(context) {
+        context.getSharedPreferences("pokevault_ui_prefs", android.content.Context.MODE_PRIVATE)
+    }
+    val historySourcePrefKey = "item_history_source_${itemType}_$itemId"
     var expanded by remember(itemType, rememberExpandedKey) { mutableStateOf(false) }
-    var selectedSource by remember(itemType, itemId, priceSource, hasManual) {
-        mutableStateOf(if (hasManual && !hasCardmarket) PriceHistorySource.MANUAL else PriceHistorySource.CARDMARKET)
+    var selectedSource by remember(itemType, itemId, hasManual, hasCardmarket) {
+        val saved = uiPrefs.getString(historySourcePrefKey, null)
+        val initial = when (saved) {
+            PriceHistorySource.MANUAL.name -> PriceHistorySource.MANUAL
+            PriceHistorySource.CARDMARKET.name -> PriceHistorySource.CARDMARKET
+            else -> if (hasManual && !hasCardmarket) PriceHistorySource.MANUAL else PriceHistorySource.CARDMARKET
+        }
+        mutableStateOf(initial)
     }
     val effectiveSource = when {
         showSourceSwitch -> selectedSource
@@ -293,7 +303,9 @@ fun ItemPriceHistoryDropdown(
                             onSelect = { idx ->
                                 isScrubbing = false
                                 selectedIdx = null
-                                selectedSource = sources[idx]
+                                val chosen = sources[idx]
+                                selectedSource = chosen
+                                uiPrefs.edit().putString(historySourcePrefKey, chosen.name).apply()
                             },
                             height = 34.dp
                         )
@@ -363,7 +375,7 @@ fun ItemPriceHistoryDropdown(
                                             color = ItemChartMutedColor
                                         )
                                     ) {
-                                        append(" zł")
+                                        append(Formatters.currencySuffix())
                                     }
                                 },
                                 style = TabularNumberStyle,

@@ -555,7 +555,7 @@ fun LiquidGlassTile(
     cornerRadius: Dp = 22.dp,
     accentTint: Color? = null,
     tintAlpha: Float = 0.14f,
-    baseColor: Color = Color(0xFF141414),
+    baseColor: Color = com.example.ui.theme.VaultSurface,
     highlightAlpha: Float = 0.44f,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
@@ -1309,7 +1309,7 @@ fun ArtworkPillBadge(
 }
 
 /**
- * Compact inline trend indicator shown next to/opposite card or product price: "(+9%)" or "(-4%)".
+ * Compact inline trend indicator shown next to/opposite card or product price: "+9%" or "-4%".
  * Returns null when the change is 0% (no visible badge).
  */
 @Composable
@@ -1323,7 +1323,7 @@ fun formatTrendSuffix(trend: com.example.domain.model.ItemPriceTrend): Pair<Stri
     }
     if (formattedPct == "0%" || formattedPct == "0,0%") return null
     val color = if (isGain) com.example.ui.theme.ProfitEmerald else com.example.ui.theme.LossCoral
-    val text = if (isGain) "(+$formattedPct)" else "(-$formattedPct)"
+    val text = if (isGain) "+$formattedPct" else "-$formattedPct"
     return text to color
 }
 

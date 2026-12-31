@@ -420,8 +420,37 @@ interface SnapshotDao {
     suspend fun clearSnapshots()
 }
 
+data class SnapshotDateCount(
+    val itemType: String,
+    val dateKey: String,
+    val cnt: Int
+)
+
 @Dao
 interface ItemPriceSnapshotDao {
+    @Query(
+        """
+        SELECT itemType, dateKey, COUNT(*) AS cnt
+        FROM item_price_snapshots
+        WHERE priceSource = :priceSource
+        GROUP BY itemType, dateKey
+        """
+    )
+    suspend fun getDateCountsForSourceOnce(
+        priceSource: String = "CARDMARKET"
+    ): List<SnapshotDateCount>
+
+    @Query(
+        """
+        SELECT itemId FROM item_price_snapshots
+        WHERE itemType = :itemType AND dateKey = :dateKey AND priceSource = :priceSource
+        """
+    )
+    suspend fun getExistingItemIdsForDateOnce(
+        itemType: String,
+        dateKey: String,
+        priceSource: String = "CARDMARKET"
+    ): List<String>
     @Query(
         """
         SELECT * FROM item_price_snapshots

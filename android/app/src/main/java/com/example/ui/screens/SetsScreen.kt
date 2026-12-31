@@ -1927,7 +1927,7 @@ private fun SetSealedGridItem(
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF141414),
+        color = VaultSurface,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
@@ -2030,7 +2030,7 @@ private fun SetChecklistCardItem(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF141414),
+        color = VaultSurface,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))

@@ -126,6 +126,7 @@ data class VaultPrefsSnapshot(
     val cardTrendRange: String = "D7",
     val forceEmptyCollectionPreview: String = "none",
     val gyroCardTiltEnabled: Boolean = false,
+    val displayCurrency: String = "PLN",
     val priceUpdateNotificationEnabled: Boolean = false,
     val customSets: List<CustomSetEntry> = emptyList(),
     val priceMetricMode: String = "AVG",
@@ -310,6 +311,11 @@ class VaultPreferences(private val context: Context) {
             "gyro_card_tilt_enabled",
             false,
             "Delikatnie przechyla powiększoną kartę w przestrzeni 3D wraz z ruchem telefonu oraz dodaje subtelny połysk światła i efekt holo."
+        )
+        val DISPLAY_CURRENCY = regString(
+            "display_currency",
+            "PLN",
+            "Waluta wyświetlania cen (PLN, EUR)."
         )
         val PRICE_UPDATE_NOTIFICATION_ENABLED = regBoolean(
             "price_update_notification_enabled",
@@ -631,6 +637,7 @@ class VaultPreferences(private val context: Context) {
             cardTrendRange = (prefs[Keys.CARD_TREND_RANGE] ?: "D7").ifBlank { "D7" },
             forceEmptyCollectionPreview = (prefs[Keys.FORCE_EMPTY_COLLECTION_PREVIEW] ?: "none").ifBlank { "none" },
             gyroCardTiltEnabled = prefs[Keys.GYRO_CARD_TILT_ENABLED] ?: false,
+            displayCurrency = if ((prefs[Keys.DISPLAY_CURRENCY] ?: "PLN").equals("EUR", ignoreCase = true)) "EUR" else "PLN",
             priceUpdateNotificationEnabled = prefs[Keys.PRICE_UPDATE_NOTIFICATION_ENABLED] ?: false,
             customSets = parseCustomSets(prefs[Keys.CUSTOM_SETS]),
             priceMetricMode = "AVG",
@@ -763,6 +770,13 @@ class VaultPreferences(private val context: Context) {
     suspend fun setGyroCardTiltEnabled(enabled: Boolean) {
         context.vaultDataStore.edit { prefs ->
             prefs[Keys.GYRO_CARD_TILT_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setDisplayCurrency(currency: String) {
+        val normalized = if (currency.equals("EUR", ignoreCase = true)) "EUR" else "PLN"
+        context.vaultDataStore.edit { prefs ->
+            prefs[Keys.DISPLAY_CURRENCY] = normalized
         }
     }
 

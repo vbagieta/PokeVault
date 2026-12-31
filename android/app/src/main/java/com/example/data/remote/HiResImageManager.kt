@@ -438,6 +438,65 @@ object HiResImageManager {
         }
     }
 
+    suspend fun saveCustomImage(
+        context: Context,
+        itemId: String,
+        isSealed: Boolean,
+        sourceUri: android.net.Uri
+    ): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val appCtx = context.applicationContext
+            val mime = appCtx.contentResolver.getType(sourceUri)?.lowercase().orEmpty()
+            val ext = when {
+                mime.contains("png") -> "png"
+                mime.contains("webp") -> "webp"
+                else -> "jpg"
+            }
+            val dir = if (isSealed) sealedDir(appCtx) else cardsDir(appCtx)
+            if (!dir.exists()) dir.mkdirs()
+
+            val fileName = "${safeFileKey(itemId)}_${System.currentTimeMillis()}.$ext"
+            val targetFile = File(dir, fileName)
+            val tmpFile = File(dir, "$fileName.tmp")
+            val copiedBytes = appCtx.contentResolver.openInputStream(sourceUri)?.use { input ->
+                tmpFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return@withContext null
+            if (copiedBytes < MIN_VALID_IMAGE_BYTES) {
+                tmpFile.delete()
+                return@withContext null
+            }
+
+            val indexData = readIndexData(appCtx)
+            val map = if (isSealed) indexData.sealed else indexData.cards
+            val oldRelPath = map[itemId]
+            if (!oldRelPath.isNullOrBlank()) {
+                val oldFile = File(rootDir(appCtx), oldRelPath)
+                if (oldFile.exists() && oldFile.absolutePath != targetFile.absolutePath) {
+                    oldFile.delete()
+                }
+            }
+
+            if (targetFile.exists()) targetFile.delete()
+            if (!tmpFile.renameTo(targetFile)) {
+                tmpFile.copyTo(targetFile, overwrite = true)
+                tmpFile.delete()
+            }
+
+            val relPath = "${dir.name}/$fileName"
+            map[itemId] = relPath
+            indexData.dismissedSha256ById.remove(itemId)
+            computeFileSha256(targetFile)?.let { sha ->
+                indexData.sha256ById[itemId] = sha
+            }
+            writeIndex(appCtx, indexData)
+            reloadFromDisk(appCtx)
+            runCatching { appCtx.imageLoader.memoryCache?.clear() }
+            targetFile.toURI().toString()
+        }.getOrNull()
+    }
+
     suspend fun deleteItem(context: Context, itemId: String, isSealed: Boolean): Boolean = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val indexData = readIndexData(appCtx)

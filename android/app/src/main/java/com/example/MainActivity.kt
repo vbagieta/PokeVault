@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -106,6 +107,11 @@ class MainActivity : ComponentActivity() {
         val appContainer = (application as PokeVaultApp).container
 
         setContent {
+            val prefsState by appContainer.repository.prefsFlow.collectAsState(
+                initial = com.example.data.local.VaultPrefsSnapshot()
+            )
+            com.example.ui.util.Formatters.displayCurrency = prefsState.displayCurrency
+            com.example.ui.util.Formatters.eurPlnRate = prefsState.eurPlnRate.takeIf { it in 2.5..8.0 } ?: 4.30
             PokeVaultTheme {
                 PokeVaultRoot(container = appContainer)
             }
@@ -165,6 +171,7 @@ private fun PokeVaultUnlockedContent(
     var setsResetTrigger by remember { mutableIntStateOf(0) }
     var setsCloseTrigger by remember { mutableIntStateOf(0) }
     var collectionResetTrigger by remember { mutableIntStateOf(0) }
+    var chartResetTrigger by remember { mutableIntStateOf(0) }
     var openAddCustomTrigger by remember { mutableIntStateOf(0) }
     var isCustomItemEditorOpen by remember { mutableStateOf(false) }
     var isSetDetailOpen by remember { mutableStateOf(false) }
@@ -237,6 +244,8 @@ private fun PokeVaultUnlockedContent(
         } else if (idx == 0 && currentPage == 0) {
             collectionResetTrigger++
             collectionSearchQuery = ""
+        } else if (idx == 2) {
+            chartResetTrigger++
         }
         if (isSearchOpen) {
             isSearchOpen = false
@@ -462,6 +471,7 @@ private fun PokeVaultUnlockedContent(
 
                 else -> ChartScreen(
                     viewModel = chartVm,
+                    resetTrigger = chartResetTrigger,
                     onNavigateToSettings = openSettings,
                     onOpenCard = { cardId ->
                         collectionVm.selectCard(cardId)

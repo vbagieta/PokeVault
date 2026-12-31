@@ -63,6 +63,7 @@ data class SettingsUiState(
     val cardTrendRange: com.example.domain.model.ChartRange = com.example.domain.model.ChartRange.D7,
     val forceEmptyCollectionPreview: String = "none",
     val gyroCardTiltEnabled: Boolean = false,
+    val displayCurrency: String = "PLN",
     val portfolioSnapshots: List<PortfolioSnapshotEntity> = emptyList(),
     val persistedStates: List<com.example.data.local.PersistedStateEntry> = emptyList()
 )
@@ -80,6 +81,7 @@ private data class RemoteCatalogSlice(
     val cardTrendRange: com.example.domain.model.ChartRange = com.example.domain.model.ChartRange.D7,
     val forceEmptyCollectionPreview: String = "none",
     val gyroCardTiltEnabled: Boolean = false,
+    val displayCurrency: String = "PLN",
     val portfolioSnapshots: List<PortfolioSnapshotEntity> = emptyList(),
     val persistedStates: List<com.example.data.local.PersistedStateEntry> = emptyList()
 )
@@ -202,6 +204,7 @@ class SettingsViewModel(
             }.getOrDefault(com.example.domain.model.ChartRange.D7),
             forceEmptyCollectionPreview = prefs.forceEmptyCollectionPreview,
             gyroCardTiltEnabled = prefs.gyroCardTiltEnabled,
+            displayCurrency = prefs.displayCurrency,
             portfolioSnapshots = snapshots.sortedByDescending { it.dateKey },
             persistedStates = persistedStates
         )
@@ -238,6 +241,12 @@ class SettingsViewModel(
     fun setGyroCardTiltEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.setGyroCardTiltEnabled(enabled)
+        }
+    }
+
+    fun setDisplayCurrency(currency: String) {
+        viewModelScope.launch {
+            repository.setDisplayCurrency(currency)
         }
     }
 
@@ -479,9 +488,9 @@ class SettingsViewModel(
             val next = !repository.prefsFlow.first().developerModeEnabled
             repository.setDeveloperModeEnabled(next)
             statusMessageFlow.value = if (next) {
-                "Labs włączone."
+                "Ustawienia dewelopera włączone."
             } else {
-                "Labs wyłączone."
+                "Ustawienia dewelopera wyłączone."
             }
         }
     }

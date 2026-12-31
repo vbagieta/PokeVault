@@ -516,13 +516,13 @@ fun SettingsScreen(
                     )
                 }
                 if (state.developerModeEnabled) {
-                    SectionHeader(title = "Labs")
+                    SectionHeader(title = "Ustawienia dewelopera")
                     SettingsCard {
                         SettingsRow(
                             icon = com.example.ui.theme.VaultIcons.Science,
                             iconTint = TextSecondary,
-                            title = "Labs",
-                            subtitle = "Funkcje eksperymentalne, testy powiadomień, statystyki i historia cen.",
+                            title = "Ustawienia dewelopera",
+                            subtitle = "Podpowiedzi, statystyki bazy, wytyczne paczek i narzędzia.",
                             trailing = {
                                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = TextMuted, modifier = Modifier.size(20.dp))
                             }
@@ -1167,6 +1167,35 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                SettingsDivider()
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Waluta wyświetlania",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Przełącz między cenami w PLN i EUR.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted
+                        )
+                    }
+                    val currencies = listOf("PLN", "EUR")
+                    LiquidSegmentedControl(
+                        options = currencies,
+                        selectedIndex = if (state.displayCurrency == "EUR") 1 else 0,
+                        onSelect = { idx -> viewModel.setDisplayCurrency(currencies[idx]) },
+                        height = 38.dp
+                    )
+                }
             }
             }
 
@@ -1631,15 +1660,15 @@ fun SettingsScreen(
             }
             }
 
-            // 6. Labs (ukryte za 5× tapnięciem na numer wersji)
+            // 6. Ustawienia dewelopera (ukryte za 5× tapnięciem na numer wersji)
             if (activeSubPage == null && state.developerModeEnabled) {
-                SectionHeader(title = "Labs")
+                SectionHeader(title = "Ustawienia dewelopera")
                 SettingsCard {
                     SettingsRow(
                         icon = com.example.ui.theme.VaultIcons.Science,
                         iconTint = TextSecondary,
-                        title = "Labs",
-                        subtitle = "Funkcje eksperymentalne, testy powiadomień, statystyki i historia cen.",
+                        title = "Ustawienia dewelopera",
+                        subtitle = "Podpowiedzi, statystyki bazy, wytyczne paczek i narzędzia.",
                         onClick = { if (!state.isBusy) onOpenDeveloperStates() },
                         trailing = {
                             Icon(
@@ -1796,7 +1825,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Wklej publiczny link do swojego profilu Collectr. Nieznalezione pozycje pojawią się w powiadomieniu.",
+                        text = "Wklej publiczny link do profilu Collectr.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
