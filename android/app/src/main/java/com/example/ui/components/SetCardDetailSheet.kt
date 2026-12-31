@@ -828,48 +828,25 @@ fun SetCardDetailSheet(
                 selectedVariant == CardVariant.REVERSE_HOLO ||
                 selectedVariant == CardVariant.FIRST_EDITION
             val cardMarketAvgPln = if (activePriceSource == com.example.domain.model.MarketPriceSource.TCGPLAYER) {
-                activeCard.effectiveTcgplayerPriceUsd(CardVariant.NORMAL, CardmarketPriceType.AVG)
+                activeCard.tcgMarketUsd
+                    ?.takeIf { it > 0.0 }
                     ?.times(usdPlnRate)
-                    ?.takeIf { it > 0.0 }
-                    ?: activeCard.effectiveMarketPriceEur(CardVariant.NORMAL, CardmarketPriceType.AVG)
-                        ?.times(eurPlnRate)
-                        ?.takeIf { it > 0.0 }
             } else {
-                activeCard.effectiveMarketPriceEur(CardVariant.NORMAL, CardmarketPriceType.AVG)
+                activeCard.avg7Eur
+                    ?.takeIf { it > 0.0 }
                     ?.times(eurPlnRate)
-                    ?.takeIf { it > 0.0 }
             }
-            val cardMarketLowPln = if (activePriceSource == com.example.domain.model.MarketPriceSource.TCGPLAYER) {
-                activeCard.effectiveTcgplayerPriceUsd(CardVariant.NORMAL, CardmarketPriceType.LOW)
-                    ?.times(usdPlnRate)
-                    ?.takeIf { it > 0.0 }
-                    ?: activeCard.effectiveMarketPriceEur(CardVariant.NORMAL, CardmarketPriceType.LOW)
-                        ?.times(eurPlnRate)
-                        ?.takeIf { it > 0.0 }
-            } else {
-                activeCard.effectiveMarketPriceEur(CardVariant.NORMAL, CardmarketPriceType.LOW)
-                    ?.times(eurPlnRate)
-                    ?.takeIf { it > 0.0 }
-            }
+            val cardMarketLowPln: Double? = null
             val cardMarketAvgHoloPln = if (activePriceSource == com.example.domain.model.MarketPriceSource.TCGPLAYER) {
-                activeCard.tcgMarketHoloUsd?.takeIf { it > 0.0 }?.times(usdPlnRate)
-                    ?: (activeCard.avgHoloEur?.takeIf { it > 0.0 } ?: activeCard.trendHoloEur?.takeIf { it > 0.0 })
-                        ?.times(eurPlnRate)
-                        ?.takeIf { it > 0.0 }
-            } else {
-                (activeCard.avgHoloEur?.takeIf { it > 0.0 } ?: activeCard.trendHoloEur?.takeIf { it > 0.0 })
-                    ?.times(eurPlnRate)
+                activeCard.tcgMarketHoloUsd
                     ?.takeIf { it > 0.0 }
-            }
-            val cardMarketLowHoloPln = if (activePriceSource == com.example.domain.model.MarketPriceSource.TCGPLAYER) {
-                activeCard.tcgLowHoloUsd?.takeIf { it > 0.0 }?.times(usdPlnRate)
-                    ?: activeCard.lowHoloEur?.takeIf { it > 0.0 }?.times(eurPlnRate)
+                    ?.times(usdPlnRate)
             } else {
-                activeCard.lowHoloEur
+                activeCard.avgHoloEur
                     ?.takeIf { it > 0.0 }
                     ?.times(eurPlnRate)
-                    ?.takeIf { it > 0.0 }
             }
+            val cardMarketLowHoloPln: Double? = null
             ItemPriceHistoryDropdown(
                 itemType = "card",
                 itemId = activeCard.cardId,
@@ -2171,26 +2148,12 @@ fun SetSealedDetailSheet(
                 sealed.effectiveTcgplayerPriceUsd(CardmarketPriceType.AVG)
                     ?.times(sealedUsdRate)
                     ?.takeIf { it > 0.0 }
-                    ?: sealed.effectiveMarketPriceEur(CardmarketPriceType.AVG)
-                        ?.times(eurPlnRate)
-                        ?.takeIf { it > 0.0 }
             } else {
                 sealed.effectiveMarketPriceEur(CardmarketPriceType.AVG)
                     ?.times(eurPlnRate)
                     ?.takeIf { it > 0.0 }
             }
-            val sealedMarketLowPln = if (sealedActiveSource == com.example.domain.model.MarketPriceSource.TCGPLAYER) {
-                sealed.effectiveTcgplayerPriceUsd(CardmarketPriceType.LOW)
-                    ?.times(sealedUsdRate)
-                    ?.takeIf { it > 0.0 }
-                    ?: sealed.effectiveMarketPriceEur(CardmarketPriceType.LOW)
-                        ?.times(eurPlnRate)
-                        ?.takeIf { it > 0.0 }
-            } else {
-                sealed.effectiveMarketPriceEur(CardmarketPriceType.LOW)
-                    ?.times(eurPlnRate)
-                    ?.takeIf { it > 0.0 }
-            }
+            val sealedMarketLowPln: Double? = null
             ItemPriceHistoryDropdown(
                 itemType = "sealed",
                 itemId = sealed.sealedId,

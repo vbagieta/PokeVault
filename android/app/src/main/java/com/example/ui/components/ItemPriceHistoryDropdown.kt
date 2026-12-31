@@ -198,13 +198,17 @@ fun ItemPriceHistoryDropdown(
         selectedIdx = null
     }
 
-    val sourcePoints = remember(allSnapshots, effectiveSource, priceType, isHoloVariant, hasManual) {
+    val sourcePoints = remember(
+        allSnapshots, effectiveSource, priceType, isHoloVariant, hasManual, cleanAvg, cleanAvgHolo
+    ) {
         extractSeriesPoints(
             snapshots = allSnapshots,
             source = effectiveSource,
             priceType = priceType,
             isHoloVariant = isHoloVariant,
-            hasManual = hasManual
+            hasManual = hasManual,
+            hasLiveNormal = cleanAvg != null,
+            hasLiveDedicatedHolo = cleanAvgHolo != null
         )
     }
     val filteredPoints = remember(sourcePoints, selectedRange) {
@@ -278,10 +282,13 @@ fun ItemPriceHistoryDropdown(
                         .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    val marketSourceLabel = if (priceSource.equals("TCGPLAYER", ignoreCase = true)) "TCGplayer" else "Cardmarket"
                     if (showSourceSwitch) {
                         val sources = PriceHistorySource.entries
                         LiquidSegmentedControl(
-                            options = sources.map { it.label },
+                            options = sources.map {
+                                if (it == PriceHistorySource.CARDMARKET) marketSourceLabel else it.label
+                            },
                             selectedIndex = sources.indexOf(effectiveSource).coerceAtLeast(0),
                             onSelect = { idx ->
                                 isScrubbing = false
@@ -295,7 +302,7 @@ fun ItemPriceHistoryDropdown(
                     if (filteredPoints.isEmpty()) {
                         Text(
                             text = if (effectiveSource == PriceHistorySource.CARDMARKET && showSourceSwitch) {
-                                "Brak zapisanej historii ceny Cardmarket dla tej pozycji."
+                                "Brak zapisanej historii ceny $marketSourceLabel dla tej pozycji."
                             } else {
                                 "Brak zapisanej historii ceny. Pojawi się automatycznie po zapisie lub aktualizacji ceny."
                             },
@@ -431,10 +438,17 @@ private fun extractSeriesPoints(
     source: PriceHistorySource,
     priceType: CardmarketPriceType,
     isHoloVariant: Boolean,
-    hasManual: Boolean
+    hasManual: Boolean,
+    hasLiveNormal: Boolean = true,
+    hasLiveDedicatedHolo: Boolean = false
 ): List<ItemChartPoint> {
     val hasAnyDedicatedHolo = isHoloVariant && snapshots.any {
         (it.avgHoloPricePln ?: 0.0) > 0.0 || (it.lowHoloPricePln ?: 0.0) > 0.0
+    }
+    val useDedicatedHoloSeries = isHoloVariant && when {
+        hasLiveDedicatedHolo -> true
+        hasLiveNormal -> false
+        else -> hasAnyDedicatedHolo
     }
     return snapshots.mapNotNull { snap ->
         val isLegacyRow = snap.avgPricePln == null &&
@@ -445,7 +459,7 @@ private fun extractSeriesPoints(
         val value = when (source) {
             PriceHistorySource.CARDMARKET -> {
                 val marketVal = if (isHoloVariant) {
-                    if (hasAnyDedicatedHolo) {
+                    if (useDedicatedHoloSeries) {
                         // Never mix non-holo historical rows with holo rows (prevents fake +/- spikes)
                         if (priceType == CardmarketPriceType.LOW) {
                             snap.lowHoloPricePln ?: snap.avgHoloPricePln
@@ -460,10 +474,24 @@ private fun extractSeriesPoints(
                         }
                     }
                 } else {
-                    if (priceType == CardmarketPriceType.LOW) {
-                        snap.lowPricePln ?: snap.avgPricePln ?: snap.lowHoloPricePln ?: snap.avgHoloPricePln
+                    if (hasLiveNormal) {
+                        if (priceType == CardmarketPriceType.LOW) {
+                            snap.lowPricePln ?: snap.avgPricePln
+                        } else {
+                            snap.avgPricePln ?: snap.lowPricePln
+                        }
+                    } else if (hasLiveDedicatedHolo) {
+                        if (priceType == CardmarketPriceType.LOW) {
+                            snap.lowHoloPricePln ?: snap.avgHoloPricePln
+                        } else {
+                            snap.avgHoloPricePln ?: snap.lowHoloPricePln
+                        }
                     } else {
-                        snap.avgPricePln ?: snap.lowPricePln ?: snap.avgHoloPricePln ?: snap.lowHoloPricePln
+                        if (priceType == CardmarketPriceType.LOW) {
+                            snap.lowPricePln ?: snap.avgPricePln ?: snap.lowHoloPricePln ?: snap.avgHoloPricePln
+                        } else {
+                            snap.avgPricePln ?: snap.lowPricePln ?: snap.avgHoloPricePln ?: snap.lowHoloPricePln
+                        }
                     }
                 }
                 marketVal?.takeIf { it > 0.0 }

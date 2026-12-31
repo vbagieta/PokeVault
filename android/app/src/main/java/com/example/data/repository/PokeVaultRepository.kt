@@ -582,6 +582,16 @@ class PokeVaultRepository(
                         else -> false
                     }
                     val useManual = hasManualOverride && (latest.manualPricePln ?: 0.0) > 0.0 && (prev.manualPricePln ?: 0.0) > 0.0
+                    val hasDedicatedLiveNormal = if (latest.itemType == "card") {
+                        if (isTcgSource) (liveCard?.tcgMarketUsd ?: 0.0) > 0.0 else (liveCard?.avg7Eur ?: 0.0) > 0.0
+                    } else {
+                        true
+                    }
+                    val hasDedicatedLiveHolo = if (latest.itemType == "card") {
+                        if (isTcgSource) (liveCard?.tcgMarketHoloUsd ?: 0.0) > 0.0 else (liveCard?.avgHoloEur ?: 0.0) > 0.0
+                    } else {
+                        false
+                    }
                     val liveNormalPln: Double? = when {
                         useManual -> liveCard?.manualPricePln ?: liveSealed?.manualPricePln
                         latest.itemType == "card" -> if (isTcgSource) {
@@ -598,11 +608,21 @@ class PokeVaultRepository(
                     }?.takeIf { it > 0.0 }
                     val curVal = liveNormalPln ?: if (useManual) {
                         latest.manualPricePln
+                    } else if (latest.itemType == "card" && !hasDedicatedLiveNormal && hasDedicatedLiveHolo) {
+                        latest.avgHoloPricePln?.takeIf { it > 0.0 }
                     } else {
                         resolveSnapshotPriceForMetric(latest, priceType, isHolo = false)
                     }
                     val prevVal = if (useManual) {
                         prev.manualPricePln
+                    } else if (latest.itemType == "card") {
+                        if (hasDedicatedLiveNormal) {
+                            prev.avgPricePln?.takeIf { it > 0.0 }
+                        } else if (hasDedicatedLiveHolo) {
+                            prev.avgHoloPricePln?.takeIf { it > 0.0 }
+                        } else {
+                            resolveSnapshotPriceForMetric(prev, priceType, isHolo = false)
+                        }
                     } else {
                         resolveSnapshotPriceForMetric(prev, priceType, isHolo = false)
                     }
@@ -614,18 +634,30 @@ class PokeVaultRepository(
                     if (latest.itemType == "card") {
                         val liveHoloPln = when {
                             useManual -> liveCard?.manualPricePln
-                            isTcgSource -> liveCard?.effectiveTcgplayerPriceUsd(CardVariant.HOLO, priceType)?.times(usdRate)
-                            else -> liveCard?.effectiveMarketPriceEur(CardVariant.HOLO, priceType)?.times(eurRate)
+                            hasDedicatedLiveHolo -> if (isTcgSource) {
+                                liveCard?.tcgMarketHoloUsd?.takeIf { it > 0.0 }?.times(usdRate)
+                            } else {
+                                liveCard?.avgHoloEur?.takeIf { it > 0.0 }?.times(eurRate)
+                            }
+                            else -> if (isTcgSource) {
+                                liveCard?.tcgMarketUsd?.takeIf { it > 0.0 }?.times(usdRate)
+                            } else {
+                                liveCard?.avg7Eur?.takeIf { it > 0.0 }?.times(eurRate)
+                            }
                         }?.takeIf { it > 0.0 }
                         val curHolo = liveHoloPln ?: if (useManual) {
                             latest.manualPricePln
+                        } else if (hasDedicatedLiveHolo) {
+                            latest.avgHoloPricePln?.takeIf { it > 0.0 }
                         } else {
-                            resolveSnapshotPriceForMetric(latest, priceType, isHolo = true)
+                            latest.avgPricePln?.takeIf { it > 0.0 }
                         }
                         val prevHolo = if (useManual) {
                             prev.manualPricePln
+                        } else if (hasDedicatedLiveHolo) {
+                            prev.avgHoloPricePln?.takeIf { it > 0.0 }
                         } else {
-                            resolveSnapshotPriceForMetric(prev, priceType, isHolo = true)
+                            prev.avgPricePln?.takeIf { it > 0.0 }
                         }
                         if (curHolo != null && prevHolo != null && prevHolo > 0.0) {
                             val delta = curHolo - prevHolo
@@ -1002,7 +1034,8 @@ class PokeVaultRepository(
             repoScope.launch { syncHistoricalCardmarketPricesForCollection() }
 
             if (!guideResult.notModified && context != null) {
-                val sortedSnaps = snapshotDao.getAllSnapshotsOnce().sortedByDescending { it.dateKey }
+                val sortedSnaps = snapshotDao.getSnapshotsForSourceOnce(globalSource.name)
+                    .sortedByDescending { it.dateKey }
                 val latestSnap = sortedSnaps.firstOrNull()
                 if (latestSnap != null) {
                     val useLow = prefs.priceMetricMode.equals("LOW", ignoreCase = true)
@@ -1406,17 +1439,22 @@ class PokeVaultRepository(
                         val qty = row.item.quantity.coerceAtLeast(1)
                         val variant = runCatching { CardVariant.valueOf(row.item.variant) }.getOrDefault(CardVariant.NORMAL)
                         val isHolo = variant == CardVariant.HOLO || variant == CardVariant.REVERSE_HOLO || variant == CardVariant.FIRST_EDITION
+                        val hasExplicitSource = !row.card.preferredPriceSource.isNullOrBlank()
+                        val manualPln = if (!hasExplicitSource) row.card.manualPricePln?.takeIf { it > 0.0 } else null
                         val cmEntry = row.card.cardmarketProductId?.let { dayResult.pricesByProductId[it] }
-                        val unitPln = row.card.manualPricePln?.takeIf { it > 0.0 }
-                            ?: (if (isHolo) (cmEntry?.avgHoloEur ?: cmEntry?.avgEur) else (cmEntry?.avgEur ?: cmEntry?.avgHoloEur))?.times(eurPlnRate)
+                        val useDedicatedHolo = isHolo && (row.card.avgHoloEur ?: 0.0) > 0.0
+                        val unitPln = manualPln
+                            ?: (if (useDedicatedHolo) (cmEntry?.avgHoloEur ?: cmEntry?.avgEur) else (cmEntry?.avgEur ?: cmEntry?.avgHoloEur))?.times(eurPlnRate)
                             ?: row.card.effectiveUnitPricePln(variant, eurPlnRate, CardmarketPriceType.AVG, prefs.usdPlnRate, MarketPriceSource.CARDMARKET)
                             ?: 0.0
                         dayTotalPln += unitPln * qty
                     }
                     for (row in ownedSealed) {
                         val qty = row.item.quantity.coerceAtLeast(1)
+                        val hasExplicitSource = !row.sealed.preferredPriceSource.isNullOrBlank()
+                        val manualPln = if (!hasExplicitSource) row.sealed.manualPricePln?.takeIf { it > 0.0 } else null
                         val cmEntry = row.sealed.cardmarketProductId?.let { dayResult.pricesByProductId[it] }
-                        val unitPln = row.sealed.manualPricePln?.takeIf { it > 0.0 }
+                        val unitPln = manualPln
                             ?: cmEntry?.avgEur?.times(eurPlnRate)
                             ?: row.sealed.effectiveUnitPricePln(eurPlnRate, CardmarketPriceType.AVG, prefs.usdPlnRate, MarketPriceSource.CARDMARKET)
                             ?: 0.0
@@ -2045,6 +2083,8 @@ class PokeVaultRepository(
         withContext(Dispatchers.IO) {
             snapshotDao.clearSnapshots()
             itemPriceSnapshotDao?.clearAll()
+            recordTodaySnapshot()
+            repoScope.launch { syncHistoricalCardmarketPricesForCollection() }
         }
     }
 
@@ -2861,15 +2901,11 @@ class PokeVaultRepository(
             val src = card.resolveEffectivePriceSource(globalSource, CardVariant.NORMAL, CardmarketPriceType.AVG)
             return if (src == MarketPriceSource.TCGPLAYER) {
                 val avgPln = card.tcgMarketUsd?.takeIf { it > 0.0 }?.times(usdPlnRate)
-                    ?: card.effectiveMarketPriceEur(CardVariant.NORMAL, CardmarketPriceType.AVG)?.times(eurPlnRate)?.takeIf { it > 0.0 }
                 val avgHoloPln = card.tcgMarketHoloUsd?.takeIf { it > 0.0 }?.times(usdPlnRate)
-                    ?: card.avgHoloEur?.takeIf { it > 0.0 }?.times(eurPlnRate)
                 Triple(avgPln, avgHoloPln, src.name)
             } else {
-                val avgPln = card.effectiveMarketPriceEur(CardVariant.NORMAL, CardmarketPriceType.AVG)?.times(eurPlnRate)?.takeIf { it > 0.0 }
-                    ?: card.tcgMarketUsd?.takeIf { it > 0.0 }?.times(usdPlnRate)
+                val avgPln = card.avg7Eur?.takeIf { it > 0.0 }?.times(eurPlnRate)
                 val avgHoloPln = card.avgHoloEur?.takeIf { it > 0.0 }?.times(eurPlnRate)
-                    ?: card.tcgMarketHoloUsd?.takeIf { it > 0.0 }?.times(usdPlnRate)
                 Triple(avgPln, avgHoloPln, src.name)
             }
         }
@@ -2878,10 +2914,8 @@ class PokeVaultRepository(
             val src = sealed.resolveEffectivePriceSource(globalSource, CardmarketPriceType.AVG)
             val avgPln = if (src == MarketPriceSource.TCGPLAYER) {
                 sealed.effectiveTcgplayerPriceUsd(CardmarketPriceType.AVG)?.times(usdPlnRate)?.takeIf { it > 0.0 }
-                    ?: sealed.effectiveMarketPriceEur(CardmarketPriceType.AVG)?.times(eurPlnRate)?.takeIf { it > 0.0 }
             } else {
                 sealed.effectiveMarketPriceEur(CardmarketPriceType.AVG)?.times(eurPlnRate)?.takeIf { it > 0.0 }
-                    ?: sealed.effectiveTcgplayerPriceUsd(CardmarketPriceType.AVG)?.times(usdPlnRate)?.takeIf { it > 0.0 }
             }
             return avgPln to src.name
         }
