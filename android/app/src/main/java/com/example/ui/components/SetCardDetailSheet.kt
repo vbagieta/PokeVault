@@ -353,6 +353,28 @@ fun SetCardDetailSheet(
                 label = "entryHintBorderAlpha"
             )
 
+            val cardOverlayScope = rememberCoroutineScope()
+            val cardCustomImagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+                contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
+            ) { uri ->
+                if (uri != null) {
+                    cardOverlayScope.launch {
+                        val saved = com.example.data.remote.HiResImageManager.saveCustomImage(
+                            context = context,
+                            itemId = activeCard.cardId,
+                            isSealed = false,
+                            sourceUri = uri
+                        )
+                        if (saved == null) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "Nie udało się zapisać zdjęcia.",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -443,57 +465,6 @@ fun SetCardDetailSheet(
                                         }
                                     }
                                 )
-                                val scope = rememberCoroutineScope()
-                                val cardCustomImagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
-                                    contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
-                                ) { uri ->
-                                    if (uri != null) {
-                                        scope.launch {
-                                            val saved = com.example.data.remote.HiResImageManager.saveCustomImage(
-                                                context = context,
-                                                itemId = activeCard.cardId,
-                                                isSealed = false,
-                                                sourceUri = uri
-                                            )
-                                            if (saved == null) {
-                                                android.widget.Toast.makeText(
-                                                    context,
-                                                    "Nie udało się zapisać zdjęcia.",
-                                                    android.widget.Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        }
-                                    }
-                                }
-                                if (showFullscreenHiRes) {
-                                    val rawRarity = activeCard.rarity.trim().lowercase()
-                                    val showHoloShimmer = rawRarity !in setOf("common", "c", "uncommon", "u")
-                                    FullscreenHiResImageDialog(
-                                        imageUri = previewImageUri,
-                                        contentDescription = activeCard.name,
-                                        isSealed = false,
-                                        isJapanese = activeCard.cardLanguage() == CardLanguage.JAPANESE,
-                                        hasHoloEffect = showHoloShimmer,
-                                        onDeleteHiRes = if (activeHiResUri != null) {
-                                            {
-                                                showFullscreenHiRes = false
-                                                scope.launch {
-                                                    com.example.data.remote.HiResImageManager.deleteItem(
-                                                        context = context,
-                                                        itemId = activeCard.cardId,
-                                                        isSealed = false
-                                                    )
-                                                }
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                        onAddCustomImage = {
-                                            cardCustomImagePicker.launch("image/*")
-                                        },
-                                        onDismiss = { showFullscreenHiRes = false }
-                                    )
-                                }
                             }
 
                             AnimatedVisibility(
@@ -1408,6 +1379,36 @@ fun SetCardDetailSheet(
                 showBottom = scrollState.canScrollForward,
                 backdrop = sheetBackdrop
             )
+            if (showFullscreenHiRes) {
+                val rawRarity = activeCard.rarity.trim().lowercase()
+                val showHoloShimmer = rawRarity !in setOf("common", "c", "uncommon", "u")
+                FullscreenHiResImageDialog(
+                    imageUri = previewImageUri,
+                    contentDescription = activeCard.name,
+                    isSealed = false,
+                    isJapanese = activeCard.cardLanguage() == CardLanguage.JAPANESE,
+                    hasHoloEffect = showHoloShimmer,
+                    backdrop = sheetBackdrop,
+                    onDeleteHiRes = if (activeHiResUri != null) {
+                        {
+                            showFullscreenHiRes = false
+                            cardOverlayScope.launch {
+                                com.example.data.remote.HiResImageManager.deleteItem(
+                                    context = context,
+                                    itemId = activeCard.cardId,
+                                    isSealed = false
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    onAddCustomImage = {
+                        cardCustomImagePicker.launch("image/*")
+                    },
+                    onDismiss = { showFullscreenHiRes = false }
+                )
+            }
             }
         }
     }
@@ -1740,6 +1741,28 @@ fun SetSealedDetailSheet(
                 label = "sealedEntryHintBorderAlpha"
             )
 
+            val sealedOverlayScope = rememberCoroutineScope()
+            val sealedCustomImagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+                contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
+            ) { uri ->
+                if (uri != null) {
+                    sealedOverlayScope.launch {
+                        val saved = com.example.data.remote.HiResImageManager.saveCustomImage(
+                            context = context,
+                            itemId = sealed.sealedId,
+                            isSealed = true,
+                            sourceUri = uri
+                        )
+                        if (saved == null) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "Nie udało się zapisać zdjęcia.",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1830,63 +1853,6 @@ fun SetSealedDetailSheet(
                                     matchImageRatio = true,
                                     modifier = Modifier
                                 )
-                                val scope = rememberCoroutineScope()
-                                val sealedCustomImagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
-                                    contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
-                                ) { uri ->
-                                    if (uri != null) {
-                                        scope.launch {
-                                            val saved = com.example.data.remote.HiResImageManager.saveCustomImage(
-                                                context = context,
-                                                itemId = sealed.sealedId,
-                                                isSealed = true,
-                                                sourceUri = uri
-                                            )
-                                            if (saved == null) {
-                                                android.widget.Toast.makeText(
-                                                    context,
-                                                    "Nie udało się zapisać zdjęcia.",
-                                                    android.widget.Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        }
-                                    }
-                                }
-                                if (showFullscreenHiRes) {
-                                    LaunchedEffect(context) {
-                                        SealedPlateColorStore.ensureLoaded(context)
-                                    }
-                                    val customPlateColors by SealedPlateColorStore.colors.collectAsState()
-                                    val currentPlateArgb = customPlateColors[sealed.sealedId]
-                                    FullscreenHiResImageDialog(
-                                        imageUri = previewImageUri,
-                                        contentDescription = sealed.name,
-                                        isSealed = true,
-                                        hasHoloEffect = false,
-                                        whiteboxPlateColorArgb = currentPlateArgb,
-                                        onChangeWhiteboxColor = { newArgb ->
-                                            SealedPlateColorStore.setColor(context, sealed.sealedId, newArgb)
-                                        },
-                                        onDeleteHiRes = if (activeHiResUri != null) {
-                                            {
-                                                showFullscreenHiRes = false
-                                                scope.launch {
-                                                    com.example.data.remote.HiResImageManager.deleteItem(
-                                                        context = context,
-                                                        itemId = sealed.sealedId,
-                                                        isSealed = true
-                                                    )
-                                                }
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                        onAddCustomImage = {
-                                            sealedCustomImagePicker.launch("image/*")
-                                        },
-                                        onDismiss = { showFullscreenHiRes = false }
-                                    )
-                                }
                             }
 
                             AnimatedVisibility(
@@ -2569,6 +2535,42 @@ fun SetSealedDetailSheet(
                 showBottom = scrollState.canScrollForward,
                 backdrop = sheetBackdrop
             )
+            if (showFullscreenHiRes) {
+                LaunchedEffect(context) {
+                    SealedPlateColorStore.ensureLoaded(context)
+                }
+                val customPlateColors by SealedPlateColorStore.colors.collectAsState()
+                val currentPlateArgb = customPlateColors[sealed.sealedId]
+                FullscreenHiResImageDialog(
+                    imageUri = previewImageUri,
+                    contentDescription = sealed.name,
+                    isSealed = true,
+                    hasHoloEffect = false,
+                    backdrop = sheetBackdrop,
+                    whiteboxPlateColorArgb = currentPlateArgb,
+                    onChangeWhiteboxColor = { newArgb ->
+                        SealedPlateColorStore.setColor(context, sealed.sealedId, newArgb)
+                    },
+                    onDeleteHiRes = if (activeHiResUri != null) {
+                        {
+                            showFullscreenHiRes = false
+                            sealedOverlayScope.launch {
+                                com.example.data.remote.HiResImageManager.deleteItem(
+                                    context = context,
+                                    itemId = sealed.sealedId,
+                                    isSealed = true
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    onAddCustomImage = {
+                        sealedCustomImagePicker.launch("image/*")
+                    },
+                    onDismiss = { showFullscreenHiRes = false }
+                )
+            }
             }
         }
     }
@@ -2763,6 +2765,7 @@ private fun FullscreenHiResImageDialog(
     isSealed: Boolean,
     isJapanese: Boolean = false,
     hasHoloEffect: Boolean = false,
+    backdrop: com.kyant.backdrop.backdrops.LayerBackdrop,
     whiteboxPlateColorArgb: Int? = null,
     onChangeWhiteboxColor: ((Int?) -> Unit)? = null,
     onDeleteHiRes: (() -> Unit)?,
@@ -2871,43 +2874,14 @@ private fun FullscreenHiResImageDialog(
         )
     }
 
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true,
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        val dialogWindow = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
-        val dialogLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-        val applyDialogBlur: (android.view.Window) -> Unit = { w ->
-            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            w.setDimAmount(if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) 0.56f else 0.82f)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                w.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                val attrs = w.attributes
-                attrs.blurBehindRadius = 96
-                w.attributes = attrs
-            }
-        }
-        LaunchedEffect(dialogWindow) {
-            dialogWindow?.let(applyDialogBlur)
-        }
-        androidx.compose.runtime.DisposableEffect(dialogWindow, dialogLifecycleOwner) {
-            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                    dialogWindow?.let(applyDialogBlur)
-                }
-            }
-            dialogLifecycleOwner.lifecycle.addObserver(observer)
-            onDispose {
-                dialogLifecycleOwner.lifecycle.removeObserver(observer)
-            }
-        }
+    androidx.activity.compose.BackHandler(enabled = !showWhiteboxColorDialog) {
+        onDismiss()
+    }
+    androidx.activity.compose.BackHandler(enabled = showWhiteboxColorDialog) {
+        showWhiteboxColorDialog = false
+    }
 
+    run {
         val tapInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
         val request = remember(imageUri, context) {
             if (imageUri.isNullOrBlank()) {
@@ -2927,12 +2901,16 @@ private fun FullscreenHiResImageDialog(
 
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight()
-                .background(
-                    Color.Black.copy(
-                        alpha = (if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) 0.28f else 0.72f) * appearAnim.value
-                    )
+                .fillMaxSize()
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { androidx.compose.ui.graphics.RectangleShape },
+                    effects = {
+                        blur((24f * appearAnim.value).dp.toPx().coerceAtLeast(0.1f))
+                    },
+                    onDrawSurface = {
+                        drawRect(Color.Black.copy(alpha = 0.44f * appearAnim.value))
+                    }
                 )
                 .clickable(
                     interactionSource = tapInteraction,

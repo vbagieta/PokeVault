@@ -1254,6 +1254,7 @@ Ten dokument opisuje pełną specyfikację paczek modułów `.zip` obsługiwanyc
 1. Otwórz aplikację **PokéVault** i przejdź do **Ustawienia** (ikona koła zębatego w prawym górnym rogu).
 2. Przewiń do sekcji **Dane** → **Katalogi i import**.
 3. Obok dużego przycisku **„Instaluj katalogi kart”** (który służy do pobierania oficjalnych er online z GitHuba) znajduje się okrągły przycisk **`+`** po prawej stronie.
+   - Przykładowe źródło manifestu oficjalnych modułów: `https://vbagieta.github.io/pokevault-assets/manifest.json`
 4. Kliknij przycisk **`+`** — otworzy się systemowy wybór plików Androida.
 5. Wybierz jeden lub **kilka plików `.zip` naraz** z pamięci telefonu.
 6. Aplikacja automatycznie zweryfikuje strukturę archiwum, wypakuje grafiki WebP/JPG/PNG i zapisze sety, karty oraz produkty sealed w lokalnej bazie danych:

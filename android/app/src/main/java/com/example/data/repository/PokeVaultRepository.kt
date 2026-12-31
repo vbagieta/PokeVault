@@ -1372,24 +1372,48 @@ class PokeVaultRepository(
 
             val totalCatalogCards = cardsByCmId.values.sumOf { it.size }
             val totalCatalogSealed = sealedByCmId.values.sumOf { it.size }
-            val missingDates = index.dates.filter { dateKey ->
+            val existingPortfolioDates = snapshotDao.getSnapshotsForSourceOnce("CARDMARKET")
+                .map { it.dateKey }
+                .toHashSet()
+            val todayKey = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+            val hasOwnedCmItems = ownedCardIds.isNotEmpty() || ownedSealedIds.isNotEmpty()
+
+            val itemsMissingDates = HashSet<String>()
+            val portfolioOnlyMissingDates = ArrayList<String>()
+            for (dateKey in index.dates) {
                 val ownedCardDateMissing = ownedCardIds.isNotEmpty() && dateKey !in existingOwnedCardDates
                 val ownedSealedDateMissing = ownedSealedIds.isNotEmpty() && dateKey !in existingOwnedSealedDates
                 val catalogCardsIncomplete = totalCatalogCards > 0 &&
                     (existingCardCountByDate[dateKey] ?: 0) < (totalCatalogCards * 0.5).toInt().coerceAtLeast(1)
                 val catalogSealedIncomplete = totalCatalogSealed > 0 &&
                     (existingSealedCountByDate[dateKey] ?: 0) < (totalCatalogSealed * 0.5).toInt().coerceAtLeast(1)
-                ownedCardDateMissing || ownedSealedDateMissing || catalogCardsIncomplete || catalogSealedIncomplete
+                val portfolioDateMissing = hasOwnedCmItems && dateKey != todayKey && dateKey !in existingPortfolioDates
+                if (ownedCardDateMissing || ownedSealedDateMissing || catalogCardsIncomplete || catalogSealedIncomplete) {
+                    itemsMissingDates.add(dateKey)
+                } else if (portfolioDateMissing) {
+                    portfolioOnlyMissingDates.add(dateKey)
+                }
             }
-            if (missingDates.isEmpty()) return@withContext
+            if (itemsMissingDates.isEmpty() && portfolioOnlyMissingDates.isEmpty()) return@withContext
 
             val prefs = preferences.getSnapshot()
             val fallbackEurPlnRate = prefs.eurPlnRate.takeIf { it in 2.5..8.0 } ?: 4.30
             val nowMs = System.currentTimeMillis()
-            val existingPortfolioDates = snapshotDao.getSnapshotsForSourceOnce("CARDMARKET")
-                .map { it.dateKey }
-                .toHashSet()
-            val todayKey = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+            if (portfolioOnlyMissingDates.isNotEmpty()) {
+                refreshBackfilledPortfolioSnapshots(
+                    ownedCards = ownedCards,
+                    ownedSealed = ownedSealed,
+                    todayKey = todayKey,
+                    eurPlnRateFallback = fallbackEurPlnRate,
+                    usdPlnRate = prefs.usdPlnRate,
+                    nowMs = nowMs
+                )
+                existingPortfolioDates.addAll(
+                    snapshotDao.getSnapshotsForSourceOnce("CARDMARKET").map { it.dateKey }
+                )
+            }
+            val missingDates = index.dates.filter { it in itemsMissingDates }
+            if (missingDates.isEmpty()) return@withContext
             val earliestMissing = runCatching { LocalDate.parse(missingDates.first()).minusDays(7).toString() }
                 .getOrDefault(missingDates.first())
             val latestMissing = missingDates.last()
@@ -2877,7 +2901,9 @@ class PokeVaultRepository(
     ) {
         val itemDao = itemPriceSnapshotDao ?: return
         val zone = java.time.ZoneId.systemDefault()
-        val backfilledPast = snapshotDao.getSnapshotsForSourceOnce("CARDMARKET")
+        val allCmPortfolio = snapshotDao.getSnapshotsForSourceOnce("CARDMARKET")
+        val existingCmByDate = allCmPortfolio.associateBy { it.dateKey }
+        val backfilledDates = allCmPortfolio
             .filter { snap ->
                 if (snap.dateKey >= todayKey) return@filter false
                 val recordedDate = runCatching {
@@ -2886,7 +2912,21 @@ class PokeVaultRepository(
                 // Only refresh past days that were synthesized/backfilled AFTER that date (never real historical days)
                 recordedDate > snap.dateKey
             }
-        if (backfilledPast.isEmpty()) return
+            .map { it.dateKey }
+            .toMutableSet()
+
+        // Also synthesize any missing past portfolio dates that already exist in item_price_snapshots
+        if (ownedCards.isNotEmpty() || ownedSealed.isNotEmpty()) {
+            val itemDates = itemDao.getDateCountsForSourceOnce("CARDMARKET")
+                .map { it.dateKey }
+                .distinct()
+            for (dateKey in itemDates) {
+                if (dateKey < todayKey && dateKey !in existingCmByDate) {
+                    backfilledDates.add(dateKey)
+                }
+            }
+        }
+        if (backfilledDates.isEmpty()) return
 
         val cardIds = ownedCards.map { it.card.cardId }.distinct()
         val sealedIds = ownedSealed.map { it.sealed.sealedId }.distinct()
@@ -2895,9 +2935,8 @@ class PokeVaultRepository(
         val totalCount = ownedCards.sumOf { it.item.quantity.coerceAtLeast(1) } +
             ownedSealed.sumOf { it.item.quantity.coerceAtLeast(1) }
 
-        for (pastSnap in backfilledPast) {
-            val dateKey = pastSnap.dateKey
-            val dayRate = pastSnap.eurPlnRate.takeIf { it in 2.5..8.0 } ?: eurPlnRateFallback
+        for (dateKey in backfilledDates.sorted()) {
+            val pastSnap = existingCmByDate[dateKey]
             val cardSnapsById = if (cardIds.isNotEmpty()) {
                 cardIds.chunked(400).flatMap { chunk ->
                     itemDao.getSnapshotsForItemsOnDateOnce("card", dateKey, chunk, "CARDMARKET")
@@ -2912,6 +2951,14 @@ class PokeVaultRepository(
             } else {
                 emptyMap()
             }
+            if (pastSnap == null && cardSnapsById.isEmpty() && sealedSnapsById.isEmpty()) continue
+
+            val storedItemRate = (cardSnapsById.values.firstOrNull()?.eurPlnRate
+                ?: sealedSnapsById.values.firstOrNull()?.eurPlnRate)
+                ?.takeIf { it in 2.5..8.0 }
+            val dayRate = pastSnap?.eurPlnRate?.takeIf { it in 2.5..8.0 }
+                ?: storedItemRate
+                ?: eurPlnRateFallback
 
             var dayTotalPln = 0.0
             for (row in ownedCards) {
@@ -2946,12 +2993,22 @@ class PokeVaultRepository(
             }
             if (dayTotalPln > 0.0) {
                 snapshotDao.upsertSnapshot(
-                    pastSnap.copy(
+                    pastSnap?.copy(
                         totalValuePln = dayTotalPln,
                         totalValueEur = dayTotalPln / dayRate,
                         totalCostPln = totalCostPln,
                         totalCardsCount = totalCount,
+                        eurPlnRate = dayRate,
                         recordedAt = nowMs
+                    ) ?: PortfolioSnapshotEntity(
+                        dateKey = dateKey,
+                        totalValuePln = dayTotalPln,
+                        totalValueEur = dayTotalPln / dayRate,
+                        totalCostPln = totalCostPln,
+                        eurPlnRate = dayRate,
+                        totalCardsCount = totalCount,
+                        recordedAt = nowMs,
+                        priceSource = "CARDMARKET"
                     )
                 )
             }
