@@ -21,8 +21,10 @@ import {
 import {
   currencySuffix,
   formatDateKeyNatural,
+  formatInt,
   formatPrice,
   formatPriceNumber,
+  formatRate4Pln,
   formatTrendBadge,
 } from '../utils/formatters';
 import { MonotoneChart } from '../components/MonotoneChart';
@@ -170,63 +172,117 @@ export const ChartScreen: React.FC<ChartScreenProps> = ({
           </div>
         </div>
       ) : (
-        <>
-          <div style={{ marginBottom: 16 }}>
-            <div className="tnum" style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginBottom: 4 }}>
-              {activePoint ? formatDateKeyNatural(activePoint.dateKey) : ''}
-            </div>
-            <div className="tnum" style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-              <span style={{ fontSize: 'clamp(34px, 7vw, 46px)', fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1.05 }}>
-                {formatPriceNumber(activePoint?.totalValuePln ?? 0)}
-              </span>
-              <span style={{ fontSize: 20, fontWeight: 500, color: 'var(--text-secondary)' }}>
-                {currencySuffix().trim()}
-              </span>
-            </div>
-
-            {hasMultiple && (
-              <div className="tnum" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, fontSize: 14, fontWeight: 600 }}>
-                <span style={{ color: trendColor }}>
-                  {delta > 0.005 ? '+' : ''}{formatPrice(delta)}
-                  {deltaPct != null ? ` (${deltaPct > 0.005 ? '+' : ''}${deltaPct.toFixed(1).replace('.', ',')}%)` : ''}
-                </span>
-                <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>{rangeLabel}</span>
+        <div className="chart-desktop-layout">
+          <div className="chart-main-card">
+            <div style={{ marginBottom: 16 }}>
+              <div className="tnum" style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginBottom: 4 }}>
+                {activePoint ? formatDateKeyNatural(activePoint.dateKey) : ''}
               </div>
-            )}
+              <div className="tnum" style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+                <span style={{ fontSize: 'clamp(34px, 7vw, 46px)', fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1.05 }}>
+                  {formatPriceNumber(activePoint?.totalValuePln ?? 0)}
+                </span>
+                <span style={{ fontSize: 20, fontWeight: 500, color: 'var(--text-secondary)' }}>
+                  {currencySuffix().trim()}
+                </span>
+              </div>
 
-            <div className="tnum" style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
-              Zysk całkowity:{' '}
-              <span style={{ fontWeight: 600, color: totalProfitPln >= 0 ? 'var(--text-primary)' : 'var(--loss)' }}>
-                {totalProfitPln >= 0 ? '+' : ''}{formatPrice(totalProfitPln)}
-              </span>
+              {hasMultiple && (
+                <div className="tnum" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, fontSize: 14, fontWeight: 600 }}>
+                  <span style={{ color: trendColor }}>
+                    {delta > 0.005 ? '+' : ''}{formatPrice(delta)}
+                    {deltaPct != null ? ` (${deltaPct > 0.005 ? '+' : ''}${deltaPct.toFixed(1).replace('.', ',')}%)` : ''}
+                  </span>
+                  <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>{rangeLabel}</span>
+                </div>
+              )}
+
+              <div className="tnum" style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
+                Zysk całkowity:{' '}
+                <span style={{ fontWeight: 600, color: totalProfitPln >= 0 ? 'var(--text-primary)' : 'var(--loss)' }}>
+                  {totalProfitPln >= 0 ? '+' : ''}{formatPrice(totalProfitPln)}
+                </span>
+              </div>
+            </div>
+
+            <div style={{ marginBottom: 14 }}>
+              <MonotoneChart
+                points={filtered.map((p) => ({ dateKey: p.dateKey, value: p.totalValuePln }))}
+                trendColor={trendColor}
+                height={250}
+                selectedIndex={selectedIdx}
+                onSelectIndex={setSelectedIdx}
+              />
+            </div>
+
+            <div className="segmented" style={{ maxWidth: 520 }}>
+              {CHART_RANGES.map((r) => (
+                <button
+                  key={r.value}
+                  className={`segmented-btn ${range === r.value ? 'active' : ''}`}
+                  onClick={() => {
+                    setRange(r.value);
+                    setSelectedIdx(null);
+                  }}
+                >
+                  {r.label}
+                </button>
+              ))}
             </div>
           </div>
 
-          <div style={{ marginBottom: 14 }}>
-            <MonotoneChart
-              points={filtered.map((p) => ({ dateKey: p.dateKey, value: p.totalValuePln }))}
-              trendColor={trendColor}
-              height={230}
-              selectedIndex={selectedIdx}
-              onSelectIndex={setSelectedIdx}
-            />
-          </div>
+          <aside className="chart-side-panel">
+            <div className="chart-stat-card">
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>Podsumowanie</div>
+              <div className="chart-stat-row">
+                <span>Wartość</span>
+                <strong className="tnum">{formatPrice(activePoint?.totalValuePln ?? 0)}</strong>
+              </div>
+              <div className="chart-stat-row">
+                <span>Koszt zakupu</span>
+                <strong className="tnum">{formatPrice(activePoint?.totalCostPln ?? 0)}</strong>
+              </div>
+              <div className="chart-stat-row">
+                <span>Zysk / Strata</span>
+                <strong className={`tnum ${totalProfitPln > 0.005 ? 'profit-text' : totalProfitPln < -0.005 ? 'loss-text' : ''}`}>
+                  {totalProfitPln >= 0 ? '+' : ''}{formatPrice(totalProfitPln)}
+                </strong>
+              </div>
+              <div className="chart-stat-row">
+                <span>Liczba sztuk</span>
+                <strong className="tnum">{formatInt(activePoint?.totalCardsCount ?? 0)}</strong>
+              </div>
+              <div className="chart-stat-row">
+                <span>Średnia / szt.</span>
+                <strong className="tnum">
+                  {(activePoint?.totalCardsCount ?? 0) > 0
+                    ? formatPrice((activePoint?.totalValuePln ?? 0) / activePoint!.totalCardsCount)
+                    : formatPrice(0)}
+                </strong>
+              </div>
+            </div>
 
-          <div className="segmented" style={{ marginBottom: 28, maxWidth: 520 }}>
-            {CHART_RANGES.map((r) => (
-              <button
-                key={r.value}
-                className={`segmented-btn ${range === r.value ? 'active' : ''}`}
-                onClick={() => {
-                  setRange(r.value);
-                  setSelectedIdx(null);
-                }}
-              >
-                {r.label}
-              </button>
-            ))}
-          </div>
-        </>
+            <div className="chart-stat-card">
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>Parametry wyceny</div>
+              <div className="chart-stat-row">
+                <span>Źródło</span>
+                <strong>{prefs.priceSourceMode === 'TCGPLAYER' ? 'TCGplayer' : 'Cardmarket'}</strong>
+              </div>
+              <div className="chart-stat-row">
+                <span>Tryb ceny</span>
+                <strong>{prefs.priceMetricMode}</strong>
+              </div>
+              <div className="chart-stat-row">
+                <span>EUR/PLN</span>
+                <strong className="tnum">{formatRate4Pln(prefs.eurPlnRate)}</strong>
+              </div>
+              <div className="chart-stat-row">
+                <span>USD/PLN</span>
+                <strong className="tnum">{formatRate4Pln(prefs.usdPlnRate)}</strong>
+              </div>
+            </div>
+          </aside>
+        </div>
       )}
 
       {top10.length > 0 && (

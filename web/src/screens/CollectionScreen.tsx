@@ -20,7 +20,7 @@ import {
   rarityDisplayPriority,
   trendKey,
 } from '../domain/models';
-import { formatInt, formatPrice, formatTrendBadge } from '../utils/formatters';
+import { formatInt, formatPrice, formatRate4Pln, formatTrendBadge } from '../utils/formatters';
 import { MediaImage } from '../components/MediaImage';
 import { IconCamera, IconPlus, IconSettings } from '../components/Icons';
 
@@ -175,6 +175,24 @@ export const CollectionScreen: React.FC<CollectionScreenProps> = ({
   const totalCardsQty = groupedCards.reduce((a, g) => a + g.totalQuantity, 0);
   const totalSealedQty = groupedSealed.reduce((a, g) => a + g.totalQuantity, 0);
 
+  const kpiStats = useMemo(() => {
+    let val = 0;
+    let cost = 0;
+    for (const g of groupedCards) {
+      for (const e of g.entries) {
+        const p = effectiveCardPricePln(g.card, e.variant, prefs.eurPlnRate, prefs.priceMetricMode, prefs.usdPlnRate, prefs.priceSourceMode) ?? 0;
+        val += p * Math.max(1, e.quantity);
+        cost += e.purchasePricePln * Math.max(1, e.quantity);
+      }
+    }
+    for (const g of groupedSealed) {
+      const p = effectiveSealedPricePln(g.sealed, prefs.eurPlnRate, prefs.priceMetricMode, prefs.usdPlnRate, prefs.priceSourceMode) ?? 0;
+      val += p * Math.max(1, g.totalQuantity);
+      for (const e of g.entries) cost += e.purchasePricePln * Math.max(1, e.quantity);
+    }
+    return { val, cost, profit: val - cost };
+  }, [groupedCards, groupedSealed, prefs]);
+
   return (
     <div className="page-container">
       <header className="page-header">
@@ -191,6 +209,39 @@ export const CollectionScreen: React.FC<CollectionScreenProps> = ({
           </button>
         </div>
       </header>
+
+      {hasAny && (
+        <div className="desktop-kpi-strip">
+          <div className="desktop-kpi-card">
+            <span className="desktop-kpi-label">Wartość kolekcji</span>
+            <span className="desktop-kpi-value tnum">{formatPrice(kpiStats.val)}</span>
+            <span className="desktop-kpi-sub">
+              {prefs.priceSourceMode === 'TCGPLAYER' ? 'TCGplayer' : 'Cardmarket'} · {prefs.priceMetricMode}
+            </span>
+          </div>
+          <div className="desktop-kpi-card">
+            <span className="desktop-kpi-label">Zysk całkowity</span>
+            <span className={`desktop-kpi-value tnum ${kpiStats.profit > 0.005 ? 'profit-text' : kpiStats.profit < -0.005 ? 'loss-text' : ''}`}>
+              {kpiStats.profit >= 0 ? '+' : ''}{formatPrice(kpiStats.profit)}
+            </span>
+            <span className="desktop-kpi-sub tnum">Koszt: {formatPrice(kpiStats.cost)}</span>
+          </div>
+          <div className="desktop-kpi-card">
+            <span className="desktop-kpi-label">Karty / Produkty</span>
+            <span className="desktop-kpi-value tnum">
+              {formatInt(totalCardsQty)} / {formatInt(totalSealedQty)}
+            </span>
+            <span className="desktop-kpi-sub tnum">
+              {formatInt(groupedCards.length)} unikalnych kart
+            </span>
+          </div>
+          <div className="desktop-kpi-card">
+            <span className="desktop-kpi-label">Kurs EUR/PLN</span>
+            <span className="desktop-kpi-value tnum">{formatRate4Pln(prefs.eurPlnRate)}</span>
+            <span className="desktop-kpi-sub tnum">USD: {formatRate4Pln(prefs.usdPlnRate)}</span>
+          </div>
+        </div>
+      )}
 
       {!hasAny ? (
         <div className="empty-state">

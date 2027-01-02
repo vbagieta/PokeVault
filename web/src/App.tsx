@@ -66,6 +66,8 @@ export const App: React.FC = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [addCustomOpen, setAddCustomOpen] = useState(false);
+  const [editingCustomCard, setEditingCustomCard] = useState<CardCatalogEntity | null>(null);
+  const [editingCustomSealed, setEditingCustomSealed] = useState<SealedProductEntity | null>(null);
 
   const [detailCard, setDetailCard] = useState<{ card: CardCatalogEntity; siblings: CardCatalogEntity[] } | null>(null);
   const [detailSealed, setDetailSealed] = useState<SealedProductEntity | null>(null);
@@ -376,6 +378,21 @@ export const App: React.FC = () => {
           onSetHistorySourcePref={async (k, src) => {
             await updatePrefs({ itemHistorySources: { ...prefs.itemHistorySources, [k]: src } });
           }}
+          onEditCustom={
+            liveDetailCard?.cardId.startsWith('custom_')
+              ? () => {
+                  setEditingCustomCard(liveDetailCard);
+                  setEditingCustomSealed(null);
+                  setAddCustomOpen(true);
+                }
+              : liveDetailSealed?.sealedId.startsWith('custom_')
+                ? () => {
+                    setEditingCustomSealed(liveDetailSealed);
+                    setEditingCustomCard(null);
+                    setAddCustomOpen(true);
+                  }
+                : undefined
+          }
           onMediaChanged={() => setMediaVersion((v) => v + 1)}
           onToast={pushToast}
         />
@@ -404,18 +421,24 @@ export const App: React.FC = () => {
 
       {addCustomOpen && (
         <AddCustomItemModal
+          editCard={editingCustomCard}
+          editSealed={editingCustomSealed}
           onSaveCard={async (card, init) => {
             await upsertCustomCard(card, init);
             await reloadAll();
-            pushToast('Dodano własną kartę.');
+            pushToast(editingCustomCard ? 'Zapisano zmiany w karcie.' : 'Dodano własną kartę.');
           }}
           onSaveSealed={async (sp, init) => {
             await upsertCustomSealed(sp, init);
             await reloadAll();
-            pushToast('Dodano własny produkt.');
+            pushToast(editingCustomSealed ? 'Zapisano zmiany w produkcie.' : 'Dodano własny produkt.');
           }}
           onMediaChanged={() => setMediaVersion((v) => v + 1)}
-          onDismiss={() => setAddCustomOpen(false)}
+          onDismiss={() => {
+            setAddCustomOpen(false);
+            setEditingCustomCard(null);
+            setEditingCustomSealed(null);
+          }}
         />
       )}
 

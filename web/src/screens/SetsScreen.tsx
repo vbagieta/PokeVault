@@ -442,42 +442,44 @@ export const SetsScreen: React.FC<SetsScreenProps> = ({
         </button>
       </header>
 
-      <div className="search-bar">
-        <IconSearch size={17} className="muted-text" />
-        <input
-          value={setSearch}
-          onChange={(e) => setSetSearch(e.target.value)}
-          placeholder="Szukaj seta po nazwie lub kodzie…"
-        />
-        {setSearch && (
-          <button onClick={() => setSetSearch('')} aria-label="Wyczyść">
-            <IconClose size={16} className="muted-text" />
-          </button>
-        )}
-      </div>
-
-      <div className="controls-row">
-        <div className="chip-scroll">
-          <button className={`chip ${langFilter === 'ALL' ? 'active' : ''}`} onClick={() => setLangFilter('ALL')}>
-            Wszystkie
-          </button>
-          {availableLangs.map((lang) => (
-            <button key={lang} className={`chip ${langFilter === lang ? 'active' : ''}`} onClick={() => setLangFilter(lang)}>
-              {lang}
+      <div className="sets-toolbar-desktop">
+        <div className="search-bar sets-search-inline">
+          <IconSearch size={17} className="muted-text" />
+          <input
+            value={setSearch}
+            onChange={(e) => setSetSearch(e.target.value)}
+            placeholder="Szukaj seta po nazwie lub kodzie…"
+          />
+          {setSearch && (
+            <button onClick={() => setSetSearch('')} aria-label="Wyczyść">
+              <IconClose size={16} className="muted-text" />
             </button>
-          ))}
+          )}
         </div>
 
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          <select className="select-pill" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'STARTED' | 'COMPLETED')}>
-            <option value="ALL">Wszystkie</option>
-            <option value="STARTED">Rozpoczęte</option>
-            <option value="COMPLETED">Kompletne</option>
-          </select>
-          <select className="select-pill" value={sortOrder} onChange={(e) => setSortOrder(e.target.value as 'NEWEST' | 'OLDEST')}>
-            <option value="NEWEST">Najnowsze</option>
-            <option value="OLDEST">Najstarsze</option>
-          </select>
+        <div className="controls-row" style={{ flex: 1, marginBottom: 0 }}>
+          <div className="chip-scroll">
+            <button className={`chip ${langFilter === 'ALL' ? 'active' : ''}`} onClick={() => setLangFilter('ALL')}>
+              Wszystkie
+            </button>
+            {availableLangs.map((lang) => (
+              <button key={lang} className={`chip ${langFilter === lang ? 'active' : ''}`} onClick={() => setLangFilter(lang)}>
+                {lang}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+            <select className="select-pill" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'STARTED' | 'COMPLETED')}>
+              <option value="ALL">Wszystkie</option>
+              <option value="STARTED">Rozpoczęte</option>
+              <option value="COMPLETED">Kompletne</option>
+            </select>
+            <select className="select-pill" value={sortOrder} onChange={(e) => setSortOrder(e.target.value as 'NEWEST' | 'OLDEST')}>
+              <option value="NEWEST">Najnowsze</option>
+              <option value="OLDEST">Najstarsze</option>
+            </select>
+          </div>
         </div>
       </div>
 

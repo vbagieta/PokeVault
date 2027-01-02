@@ -92,16 +92,25 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const importImagesZipRef = useRef<HTMLInputElement | null>(null);
   const [importReplaceMode, setImportReplaceMode] = useState(false);
   const [showImportChoice, setShowImportChoice] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 900 : false
+  );
+  useEffect(() => {
+    const onResize = () => setIsDesktop(window.innerWidth >= 900);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const effectiveSub: SubPage = isDesktop && sub === 'ROOT' ? 'PRICING' : sub;
 
   useEffect(() => {
     void countAndSizeCustomImages().then(setCustomImgInfo);
   }, [sub, busy]);
 
   useEffect(() => {
-    if (sub === 'MODULES' && remoteEras.length === 0 && !loadingCatalog) {
+    if (effectiveSub === 'MODULES' && remoteEras.length === 0 && !loadingCatalog) {
       void loadCatalog();
     }
-  }, [sub]);
+  }, [effectiveSub]);
 
   const loadCatalog = async () => {
     setLoadingCatalog(true);
@@ -268,8 +277,19 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     DEV: 'Ustawienia dewelopera',
   };
 
+  const desktopNavItems: Array<{ id: SubPage; label: string; icon: React.ReactNode }> = [
+    { id: 'SORTING', label: 'Sortowanie', icon: <IconSliders size={17} /> },
+    { id: 'PRICING', label: 'Wycena', icon: <IconDollar size={17} /> },
+    { id: 'APPEARANCE', label: 'Wygląd', icon: <IconRefresh size={17} /> },
+    { id: 'DATA', label: 'Dane i backup', icon: <IconCloud size={17} /> },
+    { id: 'MODULES', label: 'Pobierane moduły', icon: <IconDownload size={17} /> },
+    ...(prefs.developerModeEnabled
+      ? [{ id: 'DEV' as SubPage, label: 'Deweloper', icon: <IconCode size={17} /> }]
+      : []),
+  ];
+
   return (
-    <div className="page-container" style={{ maxWidth: 760 }}>
+    <div className="page-container settings-page-container" style={{ maxWidth: 760 }}>
       <input ref={importJsonRef} type="file" accept="application/json,.json" hidden onChange={(e) => {
         const f = e.target.files?.[0];
         e.target.value = '';
@@ -289,12 +309,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <button
             className="icon-circle-btn sm"
-            onClick={() => (sub === 'ROOT' ? onClose() : sub === 'MODULES' ? setSub('DATA') : setSub('ROOT'))}
+            onClick={() => (isDesktop || sub === 'ROOT' ? onClose() : sub === 'MODULES' ? setSub('DATA') : setSub('ROOT'))}
             aria-label="Wróć"
           >
             <IconBack size={18} />
           </button>
-          <h1 className="page-title" style={{ fontSize: 22 }}>{subTitles[sub]}</h1>
+          <h1 className="page-title" style={{ fontSize: 22 }}>
+            {isDesktop ? `Ustawienia — ${subTitles[effectiveSub]}` : subTitles[sub]}
+          </h1>
         </div>
       </header>
 
@@ -304,9 +326,39 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </div>
       )}
 
-      {/* ROOT */}
-      {sub === 'ROOT' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div className="settings-desktop-shell">
+        <nav className="settings-desktop-nav" aria-label="Sekcje ustawień">
+          {desktopNavItems.map((item) => (
+            <button
+              key={item.id}
+              className={`settings-nav-item ${effectiveSub === item.id ? 'active' : ''}`}
+              onClick={() => setSub(item.id)}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          ))}
+          <button
+            className="settings-desktop-version"
+            onClick={() => {
+              const next = versionTaps + 1;
+              if (next >= 7) {
+                setVersionTaps(0);
+                void onUpdatePrefs({ developerModeEnabled: !prefs.developerModeEnabled });
+                onToast(!prefs.developerModeEnabled ? 'Ustawienia dewelopera włączone.' : 'Ustawienia dewelopera wyłączone.');
+              } else {
+                setVersionTaps(next);
+              }
+            }}
+          >
+            PokéVault Web v1.0.6
+          </button>
+        </nav>
+
+        <div className="settings-desktop-content">
+      {/* ROOT (Mobile only) */}
+      {effectiveSub === 'ROOT' && (
+        <div className="settings-mobile-only" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="settings-group">
             <button className="settings-row" onClick={() => setSub('SORTING')}>
               <IconSliders size={19} />
@@ -383,7 +435,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       )}
 
       {/* SORTING */}
-      {sub === 'SORTING' && (
+      {effectiveSub === 'SORTING' && (
         <div className="settings-group" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
             <label className="field-label">Domyślne sortowanie kart w kolekcji</label>
@@ -450,7 +502,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       )}
 
       {/* PRICING */}
-      {sub === 'PRICING' && (
+      {effectiveSub === 'PRICING' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="settings-group" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div>
@@ -518,7 +570,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       )}
 
       {/* APPEARANCE */}
-      {sub === 'APPEARANCE' && (
+      {effectiveSub === 'APPEARANCE' && (
         <div className="settings-group" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div>
             <label className="field-label">Kolumny siatki na telefonie</label>
@@ -570,7 +622,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       )}
 
       {/* DATA & BACKUP */}
-      {sub === 'DATA' && (
+      {effectiveSub === 'DATA' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div className="settings-section-title">Katalogi kart</div>
           <div className="settings-group">
@@ -703,7 +755,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       )}
 
       {/* REMOTE MODULES */}
-      {sub === 'MODULES' && (
+      {effectiveSub === 'MODULES' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
@@ -772,7 +824,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       )}
 
       {/* DEVELOPER SETTINGS */}
-      {sub === 'DEV' && (
+      {effectiveSub === 'DEV' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="settings-group" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
@@ -811,6 +863,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </div>
         </div>
       )}
+
+        </div>
+      </div>
 
       {/* Import JSON Choice Modal */}
       {showImportChoice && (

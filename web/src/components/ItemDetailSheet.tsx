@@ -330,11 +330,11 @@ export const ItemDetailSheet: React.FC<ItemDetailSheetProps> = ({
         if (e.target === e.currentTarget) onDismiss();
       }}
     >
-      <div className="sheet-panel">
+      <div className="sheet-panel detail-sheet-panel">
         <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={handleUploadPhoto} />
 
         {/* Top back bar */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
           <button className="icon-circle-btn sm" onClick={onDismiss} aria-label="Zamknij">
             <IconBack size={18} />
           </button>
@@ -344,61 +344,71 @@ export const ItemDetailSheet: React.FC<ItemDetailSheetProps> = ({
           <div style={{ width: 34 }} />
         </div>
 
-        {/* Hero artwork with ambient glow (ALWAYS clickable!) */}
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'center',
-            padding: '10px 0 18px',
-            position: 'relative',
-          }}
-        >
-          <div
-            style={{
-              position: 'absolute',
-              width: 240,
-              height: 240,
-              borderRadius: '50%',
-              background: glowColor,
-              filter: 'blur(72px)',
-              opacity: 0.28,
-              top: '50%',
-              left: '50%',
-              transform: 'translate(-50%, -50%)',
-              pointerEvents: 'none',
-            }}
-          />
-          <button
-            onClick={() => {
-              setFlipDeg(0);
-              setTilt({ x: 0, y: 0 });
-              setFullscreenOpen(true);
-            }}
-            style={{
-              position: 'relative',
-              width: isSealed ? 210 : 200,
-              borderRadius: 14,
-              overflow: 'hidden',
-              background: isSealed ? whiteboxPlate : 'transparent',
-              padding: isSealed ? 10 : 0,
-              cursor: 'pointer',
-              boxShadow: '0 16px 40px rgba(0,0,0,0.6)',
-            }}
-            title="Dotknij, aby powiększyć lub zmienić zdjęcie"
-          >
-            <div style={{ aspectRatio: isSealed ? '1 / 1' : '2.5 / 3.5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <MediaImage
-                rawUrl={rawImgUrl}
-                customKey={`${itemType}|${itemId}`}
-                tcgplayerId={tcgId || null}
-                preferHiRes
-                alt={itemName}
-                mediaVersion={mediaVersion}
-                style={{ width: '100%', height: '100%', objectFit: isSealed ? 'contain' : 'cover', borderRadius: 10 }}
+        <div className="detail-split-layout">
+          <div className="detail-left-col">
+            {/* Hero artwork with ambient glow (ALWAYS clickable!) */}
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'center',
+                padding: '10px 0 12px',
+                position: 'relative',
+                width: '100%',
+              }}
+            >
+              <div
+                style={{
+                  position: 'absolute',
+                  width: 240,
+                  height: 240,
+                  borderRadius: '50%',
+                  background: glowColor,
+                  filter: 'blur(72px)',
+                  opacity: 0.28,
+                  top: '50%',
+                  left: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  pointerEvents: 'none',
+                }}
               />
+              <button
+                onClick={() => {
+                  setFlipDeg(0);
+                  setTilt({ x: 0, y: 0 });
+                  setFullscreenOpen(true);
+                }}
+                style={{
+                  position: 'relative',
+                  width: isSealed ? 240 : 230,
+                  maxWidth: '100%',
+                  borderRadius: 14,
+                  overflow: 'hidden',
+                  background: isSealed ? whiteboxPlate : 'transparent',
+                  padding: isSealed ? 10 : 0,
+                  cursor: 'pointer',
+                  boxShadow: '0 16px 40px rgba(0,0,0,0.6)',
+                }}
+                title="Dotknij, aby powiększyć lub zmienić zdjęcie"
+              >
+                <div style={{ aspectRatio: isSealed ? '1 / 1' : '2.5 / 3.5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <MediaImage
+                    rawUrl={rawImgUrl}
+                    customKey={`${itemType}|${itemId}`}
+                    tcgplayerId={tcgId || null}
+                    preferHiRes
+                    alt={itemName}
+                    mediaVersion={mediaVersion}
+                    style={{ width: '100%', height: '100%', objectFit: isSealed ? 'contain' : 'cover', borderRadius: 10 }}
+                  />
+                </div>
+              </button>
             </div>
-          </button>
-        </div>
+            <div className="detail-desktop-hint">
+              Kliknij grafikę, aby otworzyć podgląd 3D{isSealed ? ', zmienić tło' : ''} lub wgrać własne zdjęcie.
+            </div>
+          </div>
+
+          <div className="detail-right-col">
 
         {/* Title & Metadata */}
         <div style={{ marginBottom: 14 }}>
@@ -480,6 +490,13 @@ export const ItemDetailSheet: React.FC<ItemDetailSheetProps> = ({
                 {isManual && liveNormalPln != null && liveNormalPln > 0 && (
                   <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                     Rynkowa {activeSource === 'TCGPLAYER' ? 'TCGplayer' : 'Cardmarket'}: {formatPrice(liveNormalPln)}
+                  </div>
+                )}
+
+                {(cmId > 0 || tcgId > 0) && (
+                  <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                    {cmId > 0 && <span>CM ID: {cmId}</span>}
+                    {tcgId > 0 && <span>TCG ID: {tcgId}</span>}
                   </div>
                 )}
 
@@ -844,6 +861,8 @@ export const ItemDetailSheet: React.FC<ItemDetailSheetProps> = ({
               ))}
             </div>
           )}
+        </div>
+        </div>
         </div>
       </div>
 
