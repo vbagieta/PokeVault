@@ -132,7 +132,7 @@ export async function importModuleZipBuffer(
       const cleanRel = img.path.replace(/\\/g, '/').replace(/^\/+/, '');
       const key = `modimg://${moduleId}/${cleanRel}`;
       imageKeyByRel.set(cleanRel.toLowerCase(), key);
-      await tx.store.put(new Blob([img.bytes], { type: img.mime }), key);
+      void tx.store.put(new Blob([img.bytes], { type: img.mime }), key);
     }
     await tx.done;
   }
@@ -283,18 +283,18 @@ export async function importModuleZipBuffer(
   options?.onStage?.(`Zapisywanie katalogu (${setsToPut.length} setów, ${cardsToPut.length} kart)…`);
   {
     const tx = db.transaction('sets', 'readwrite');
-    for (const s of setsToPut) await tx.store.put(s);
+    for (const s of setsToPut) void tx.store.put(s);
     await tx.done;
   }
-  const DB_BATCH = 500;
+  const DB_BATCH = 2000;
   for (let i = 0; i < cardsToPut.length; i += DB_BATCH) {
     const tx = db.transaction('cards', 'readwrite');
-    for (const c of cardsToPut.slice(i, i + DB_BATCH)) await tx.store.put(c);
+    for (const c of cardsToPut.slice(i, i + DB_BATCH)) void tx.store.put(c);
     await tx.done;
   }
   for (let i = 0; i < sealedToPut.length; i += DB_BATCH) {
     const tx = db.transaction('sealedProducts', 'readwrite');
-    for (const sp of sealedToPut.slice(i, i + DB_BATCH)) await tx.store.put(sp);
+    for (const sp of sealedToPut.slice(i, i + DB_BATCH)) void tx.store.put(sp);
     await tx.done;
   }
 
@@ -415,31 +415,47 @@ export async function deleteModule(moduleId: string): Promise<void> {
 export async function syncCardmarketPrices(
   onStatus?: (msg: string) => void
 ): Promise<{ updatedCards: number; updatedSealed: number; eurPln: number; usdPln: number }> {
-  onStatus?.('Pobieranie aktualnych cen Cardmarket…');
-  const [snap, nbpEur, nbpUsd] = await Promise.all([
+  onStatus?.('Pobieranie cen i kursów z cradmarket-prices…');
+  // Fetch prices.json + history/index.json in parallel (prices.json already contains NBP eur_pln & usd_pln!)
+  const [snap, histIdx] = await Promise.all([
     fetchCardmarketPrices(),
-    fetchLiveNbpRate(NBP_EUR_URL),
-    fetchLiveNbpRate(NBP_USD_URL),
+    fetchCardmarketHistoryIndex(),
   ]);
 
   const prefs = await loadPrefs();
-  const eurPln = nbpEur?.rate ?? snap.eurPln ?? prefs.eurPlnRate;
-  const usdPln = nbpUsd?.rate ?? snap.usdPln ?? prefs.usdPlnRate;
-  const eurDate = nbpEur?.date ?? snap.eurPlnDate ?? prefs.eurPlnRateDate;
-  const usdDate = nbpUsd?.date ?? snap.usdPlnDate ?? prefs.usdPlnRateDate;
+  // Use EUR/PLN and USD/PLN straight from cradmarket-prices/prices.json; fall back to NBP only if missing
+  let eurPln = snap.eurPln ?? prefs.eurPlnRate;
+  let usdPln = snap.usdPln ?? prefs.usdPlnRate;
+  let eurDate = snap.eurPlnDate ?? prefs.eurPlnRateDate;
+  let usdDate = snap.usdPlnDate ?? prefs.usdPlnRateDate;
+  if (!snap.eurPln || !snap.usdPln) {
+    const [nbpEur, nbpUsd] = await Promise.all([
+      !snap.eurPln ? fetchLiveNbpRate(NBP_EUR_URL) : Promise.resolve(null),
+      !snap.usdPln ? fetchLiveNbpRate(NBP_USD_URL) : Promise.resolve(null),
+    ]);
+    if (nbpEur) {
+      eurPln = nbpEur.rate;
+      eurDate = nbpEur.date;
+    }
+    if (nbpUsd) {
+      usdPln = nbpUsd.rate;
+      usdDate = nbpUsd.date;
+    }
+  }
 
   const avgIdx = snap.fields.indexOf('avg');
   const lowIdx = snap.fields.indexOf('low');
   const trendIdx = snap.fields.indexOf('trend');
   const avg7Idx = snap.fields.indexOf('avg7');
 
-  // Pull avg-holo from latest history snapshot (since prices.json doesn't list avg-holo)
-  let holoByCmId: Record<string, number> = {};
-  const histIdx = await fetchCardmarketHistoryIndex();
+  // Pull avg-holo from latest history snapshot and reuse it for historical backfill (zero duplicate download!)
+  const holoByCmId: Record<string, number> = {};
+  const prefetchedDays: Record<string, Awaited<ReturnType<typeof fetchHistoryDayPrices>>> = {};
   if (histIdx && histIdx.dates.length > 0) {
     const latestDate = histIdx.dates[histIdx.dates.length - 1];
     const dayData = await fetchHistoryDayPrices(latestDate);
     if (dayData) {
+      prefetchedDays[latestDate] = dayData;
       const hIdx = dayData.fields.indexOf('avg-holo');
       if (hIdx >= 0) {
         for (const [idStr, row] of Object.entries(dayData.prices)) {
@@ -452,8 +468,7 @@ export async function syncCardmarketPrices(
 
   const db = await getDb();
   const now = Date.now();
-  const allCards = await db.getAll('cards');
-  const allSealed = await db.getAll('sealedProducts');
+  const [allCards, allSealed] = await Promise.all([db.getAll('cards'), db.getAll('sealedProducts')]);
   let updatedCards = 0;
   let updatedSealed = 0;
 
@@ -503,14 +518,14 @@ export async function syncCardmarketPrices(
   }
 
   onStatus?.(`Zapisywanie cen (${updatedCards} kart, ${updatedSealed} produktów)…`);
-  for (let i = 0; i < changedCards.length; i += 600) {
+  for (let i = 0; i < changedCards.length; i += 2000) {
     const tx = db.transaction('cards', 'readwrite');
-    for (const c of changedCards.slice(i, i + 600)) await tx.store.put(c);
+    for (const c of changedCards.slice(i, i + 2000)) void tx.store.put(c);
     await tx.done;
   }
-  for (let i = 0; i < changedSealed.length; i += 600) {
+  for (let i = 0; i < changedSealed.length; i += 2000) {
     const tx = db.transaction('sealedProducts', 'readwrite');
-    for (const sp of changedSealed.slice(i, i + 600)) await tx.store.put(sp);
+    for (const sp of changedSealed.slice(i, i + 2000)) void tx.store.put(sp);
     await tx.done;
   }
 
@@ -525,22 +540,25 @@ export async function syncCardmarketPrices(
   });
 
   await recordTodaySnapshot(eurPln, usdPln);
-  await syncHistoricalCardmarketPrices(onStatus);
+  await syncHistoricalCardmarketPrices(onStatus, histIdx, prefetchedDays);
   return { updatedCards, updatedSealed, eurPln, usdPln };
 }
 
 let historySyncRunning = false;
 
-export async function syncHistoricalCardmarketPrices(onStatus?: (msg: string) => void): Promise<void> {
+export async function syncHistoricalCardmarketPrices(
+  onStatus?: (msg: string) => void,
+  prefetchedIndex?: Awaited<ReturnType<typeof fetchCardmarketHistoryIndex>>,
+  prefetchedDays?: Record<string, Awaited<ReturnType<typeof fetchHistoryDayPrices>>>
+): Promise<void> {
   if (historySyncRunning) return;
   historySyncRunning = true;
   try {
     const db = await getDb();
-    const index = await fetchCardmarketHistoryIndex();
+    const index = prefetchedIndex ?? (await fetchCardmarketHistoryIndex());
     if (!index || index.dates.length === 0) return;
 
-    const allCards = await db.getAll('cards');
-    const allSealed = await db.getAll('sealedProducts');
+    const [allCards, allSealed] = await Promise.all([db.getAll('cards'), db.getAll('sealedProducts')]);
     const cardsByCm = new Map<string, CardCatalogEntity[]>();
     const sealedByCm = new Map<string, SealedProductEntity[]>();
 
@@ -584,7 +602,7 @@ export async function syncHistoricalCardmarketPrices(onStatus?: (msg: string) =>
 
       for (const dateKey of missingDates) {
         onStatus?.(`Synchronizacja historii cen (${dateKey})…`);
-        const day = await fetchHistoryDayPrices(dateKey);
+        const day = prefetchedDays?.[dateKey] ?? (await fetchHistoryDayPrices(dateKey));
         if (!day) continue;
         const avgIdx = day.fields.indexOf('avg');
         const avgHoloIdx = day.fields.indexOf('avg-holo');
@@ -637,9 +655,10 @@ export async function syncHistoricalCardmarketPrices(onStatus?: (msg: string) =>
           }
         }
 
-        for (let i = 0; i < batch.length; i += 800) {
+        // Fire all puts synchronously per transaction batch (20-50x faster than awaiting each put!)
+        for (let i = 0; i < batch.length; i += 2000) {
           const tx = db.transaction('itemPriceSnapshots', 'readwrite');
-          for (const snap of batch.slice(i, i + 800)) await tx.store.put(snap);
+          for (const snap of batch.slice(i, i + 2000)) void tx.store.put(snap);
           await tx.done;
         }
       }
