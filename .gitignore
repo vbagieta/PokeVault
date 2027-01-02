@@ -25,3 +25,6 @@ debug.keystore
 **/*.jks
 *.apk
 release/
+node_modules/
+**/node_modules/
+web/dist/
