@@ -221,7 +221,7 @@ export const ItemDetailSheet: React.FC<ItemDetailSheetProps> = ({
     return () => {
       active = false;
     };
-  }, [itemType, itemId, activeSource, currentPricePln]);
+  }, [itemType, itemId, activeSource, currentPricePln, prefs.lastPriceSyncAtMillis]);
 
   const historySourceKey = `${itemType}|${itemId}`;
   const hasMarketHistory = !!(liveNormalPln || rawHistory.some((r) => (r.avgPricePln ?? r.avgHoloPricePln ?? 0) > 0));
@@ -239,19 +239,19 @@ export const ItemDetailSheet: React.FC<ItemDetailSheetProps> = ({
       ? demoItemHistory(itemType, itemId, currentPricePln!, prefs.eurPlnRate)
       : rawHistory;
     const isHolo = !isSealed && isHoloVariant(selectedVariant);
-    const hasDedHolo = isHolo && (activeCard?.avgHoloEur ?? 0) > 0;
+    const hasHoloSeries = isHolo && (activeCard?.avgHoloEur ?? 0) > 0 && baseSnaps.some((s) => (s.avgHoloPricePln ?? 0) > 0);
     const pts = baseSnaps
       .map((s) => {
         if (effectiveHistSrc === 'MANUAL') {
           return s.manualPricePln && s.manualPricePln > 0 ? { dateKey: s.dateKey, value: s.manualPricePln } : null;
         }
-        const val = hasDedHolo
+        const val = hasHoloSeries
           ? prefs.priceMetricMode === 'LOW'
-            ? s.lowHoloPricePln ?? s.avgHoloPricePln
-            : s.avgHoloPricePln ?? s.lowHoloPricePln
+            ? s.lowHoloPricePln ?? s.avgHoloPricePln ?? s.avgPricePln
+            : s.avgHoloPricePln ?? s.lowHoloPricePln ?? s.avgPricePln
           : prefs.priceMetricMode === 'LOW'
-            ? s.lowPricePln ?? s.avgPricePln
-            : s.avgPricePln ?? s.lowPricePln;
+            ? s.lowPricePln ?? s.avgPricePln ?? s.avgHoloPricePln
+            : s.avgPricePln ?? s.lowPricePln ?? s.avgHoloPricePln;
         return val && val > 0 ? { dateKey: s.dateKey, value: val } : null;
       })
       .filter((x): x is { dateKey: string; value: number } => x !== null);

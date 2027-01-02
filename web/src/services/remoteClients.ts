@@ -109,31 +109,18 @@ export async function fetchHistoryDayPrices(dateKey: string): Promise<HistoryDay
   try {
     const resp = await fetch(`${CARDMARKET_HISTORY_BASE_URL}/${dateKey}.json.gz`, { cache: 'no-cache' });
     if (!resp.ok) return null;
-    let jsonText = '';
-    if (typeof DecompressionStream !== 'undefined' && resp.body) {
-      try {
-        const stream = resp.body.pipeThrough(new DecompressionStream('gzip'));
-        jsonText = await new Response(stream).text();
-      } catch {
-        // Sometimes GitHub Pages transparently decodes gzip when Content-Encoding is set
-        const fallbackResp = await fetch(`${CARDMARKET_HISTORY_BASE_URL}/${dateKey}.json.gz`);
-        jsonText = await fallbackResp.text();
-      }
-    } else {
-      const buf = new Uint8Array(await resp.arrayBuffer());
-      if (buf[0] === 0x1f && buf[1] === 0x8b) {
-        jsonText = new TextDecoder('utf-8').decode(gunzipSync(buf));
-      } else {
-        jsonText = new TextDecoder('utf-8').decode(buf);
-      }
-    }
+    const rawBuf = new Uint8Array(await resp.arrayBuffer());
+    if (rawBuf.length === 0) return null;
+    const jsonBytes = rawBuf[0] === 0x1f && rawBuf[1] === 0x8b ? gunzipSync(rawBuf) : rawBuf;
+    const jsonText = new TextDecoder('utf-8').decode(jsonBytes);
     const parsed = JSON.parse(jsonText);
     return {
       date: String(parsed.date ?? dateKey),
       fields: Array.isArray(parsed.fields) ? parsed.fields : ['avg', 'avg7', 'avg30', 'avg-holo'],
       prices: parsed.prices ?? {},
     };
-  } catch {
+  } catch (err) {
+    console.warn(`[PokeVault] Failed to load history ${dateKey}:`, err);
     return null;
   }
 }
@@ -152,10 +139,19 @@ export async function fetchLiveNbpRate(url: string): Promise<{ rate: number; dat
   }
 }
 
+const nbpRangeCache = new Map<string, { ts: number; rates: Record<string, number> }>();
+const NBP_CACHE_TTL_MS = 10 * 60 * 1000;
+
 export async function fetchHistoricalEurPlnRates(
   startDate: string,
   endDate: string
 ): Promise<Record<string, number>> {
+  const cacheKey = `${startDate}|${endDate}`;
+  const cached = nbpRangeCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < NBP_CACHE_TTL_MS) {
+    return cached.rates;
+  }
+
   const out: Record<string, number> = {};
   const start = new Date(`${startDate}T00:00:00Z`);
   const end = new Date(`${endDate}T00:00:00Z`);
@@ -163,8 +159,7 @@ export async function fetchHistoricalEurPlnRates(
 
   const cursor = new Date(start);
   while (cursor <= end) {
-    const windowEnd = new Date(cursor);
-    windowEnd.setUTCDate(windowEnd.getUTCDate() + 89);
+    const windowEnd = new Date(cursor.getTime() + 89 * 86_400_000);
     const actualEnd = windowEnd > end ? end : windowEnd;
     const s = cursor.toISOString().slice(0, 10);
     const e = actualEnd.toISOString().slice(0, 10);
@@ -180,11 +175,18 @@ export async function fetchHistoricalEurPlnRates(
             out[d] = mid;
           }
         }
+      } else if (resp.status === 429) {
+        // Respect rate limit and stop retrying; caller falls back to cradmarket-prices eur_pln rate
+        break;
       }
     } catch {
-      // Ignore individual window failures
+      // Ignore individual window failures; caller falls back to cradmarket-prices eur_pln rate
+      break;
     }
-    cursor.setUTCDate(actualEnd.getUTCDate() + 1);
+    cursor.setTime(actualEnd.getTime() + 86_400_000);
+  }
+  if (Object.keys(out).length > 0) {
+    nbpRangeCache.set(cacheKey, { ts: Date.now(), rates: out });
   }
   return out;
 }

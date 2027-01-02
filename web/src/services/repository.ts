@@ -544,16 +544,15 @@ export async function syncCardmarketPrices(
   return { updatedCards, updatedSealed, eurPln, usdPln };
 }
 
-let historySyncRunning = false;
+let historySyncPromise: Promise<void> | null = null;
 
 export async function syncHistoricalCardmarketPrices(
   onStatus?: (msg: string) => void,
   prefetchedIndex?: Awaited<ReturnType<typeof fetchCardmarketHistoryIndex>>,
   prefetchedDays?: Record<string, Awaited<ReturnType<typeof fetchHistoryDayPrices>>>
 ): Promise<void> {
-  if (historySyncRunning) return;
-  historySyncRunning = true;
-  try {
+  if (historySyncPromise) return historySyncPromise;
+  historySyncPromise = (async () => {
     const db = await getDb();
     const index = prefetchedIndex ?? (await fetchCardmarketHistoryIndex());
     if (!index || index.dates.length === 0) return;
@@ -586,11 +585,11 @@ export async function syncHistoricalCardmarketPrices(
       (await db.getAllFromIndex('portfolioSnapshots', 'by_source', 'CARDMARKET')).map((s) => s.dateKey)
     );
 
-    // Check which dates already have snapshots in itemPriceSnapshots
+    const totalMapped = cardsByCm.size + sealedByCm.size;
     const missingDates: string[] = [];
     for (const dateKey of index.dates) {
       const existingCount = await db.countFromIndex('itemPriceSnapshots', 'by_date_source', [dateKey, 'CARDMARKET']);
-      const targetMin = Math.max(1, Math.floor((cardsByCm.size + sealedByCm.size) * 0.4));
+      const targetMin = Math.max(1, Math.floor(totalMapped * 0.65));
       if (existingCount < targetMin) missingDates.push(dateKey);
     }
 
@@ -605,17 +604,25 @@ export async function syncHistoricalCardmarketPrices(
         const day = prefetchedDays?.[dateKey] ?? (await fetchHistoryDayPrices(dateKey));
         if (!day) continue;
         const avgIdx = day.fields.indexOf('avg');
+        const avg7Idx = day.fields.indexOf('avg7');
+        const avg30Idx = day.fields.indexOf('avg30');
         const avgHoloIdx = day.fields.indexOf('avg-holo');
         const dayRate = resolveRateForDate(dateKey, nbpRates, prefs.eurPlnRate);
         const batch: ItemPriceSnapshotEntity[] = [];
 
+        const pickPos = (row: Array<number | null>, idx: number): number | null => {
+          if (idx < 0) return null;
+          const v = row[idx];
+          return typeof v === 'number' && v > 0 ? v : null;
+        };
+
         for (const [cmId, cards] of cardsByCm) {
           const row = day.prices[cmId];
           if (!row) continue;
-          const avgEur = avgIdx >= 0 ? row[avgIdx] : null;
-          const avgHoloEur = avgHoloIdx >= 0 ? row[avgHoloIdx] : null;
-          const avgPln = avgEur && avgEur > 0 ? avgEur * dayRate : null;
-          const avgHoloPln = avgHoloEur && avgHoloEur > 0 ? avgHoloEur * dayRate : null;
+          const avgEur = pickPos(row, avgIdx) ?? pickPos(row, avg7Idx) ?? pickPos(row, avg30Idx);
+          const avgHoloEur = pickPos(row, avgHoloIdx);
+          const avgPln = avgEur != null ? avgEur * dayRate : null;
+          const avgHoloPln = avgHoloEur != null ? avgHoloEur * dayRate : null;
           const eff = avgPln ?? avgHoloPln;
           if (!eff) continue;
           for (const c of cards) {
@@ -637,8 +644,8 @@ export async function syncHistoricalCardmarketPrices(
         for (const [cmId, sps] of sealedByCm) {
           const row = day.prices[cmId];
           if (!row) continue;
-          const avgEur = avgIdx >= 0 ? row[avgIdx] : null;
-          if (!avgEur || avgEur <= 0) continue;
+          const avgEur = pickPos(row, avgIdx) ?? pickPos(row, avg7Idx) ?? pickPos(row, avg30Idx);
+          if (avgEur == null) continue;
           const avgPln = avgEur * dayRate;
           for (const sp of sps) {
             batch.push({
@@ -668,9 +675,10 @@ export async function syncHistoricalCardmarketPrices(
     if (missingDates.length > 0 || index.dates.some((d) => d < todayKey && !existingPortfolioDates.has(d))) {
       await refreshBackfilledPortfolioSnapshots(todayKey, prefs.eurPlnRate, prefs.usdPlnRate);
     }
-  } finally {
-    historySyncRunning = false;
-  }
+  })().finally(() => {
+    historySyncPromise = null;
+  });
+  return historySyncPromise;
 }
 
 export async function refreshBackfilledPortfolioSnapshots(

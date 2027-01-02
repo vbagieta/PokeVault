@@ -1,4 +1,4 @@
-const CACHE = 'pokevault-web-v1.0.7';
+const CACHE = 'pokevault-web-v1.0.8';
 const SHELL = ['./', './index.html', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

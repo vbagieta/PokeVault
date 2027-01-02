@@ -289,7 +289,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   ];
 
   return (
-    <div className="page-container settings-page-container" style={{ maxWidth: 760 }}>
+    <div className="page-container settings-page-container">
       <input ref={importJsonRef} type="file" accept="application/json,.json" hidden onChange={(e) => {
         const f = e.target.files?.[0];
         e.target.value = '';
